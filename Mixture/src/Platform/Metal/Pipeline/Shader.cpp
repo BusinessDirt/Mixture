@@ -43,7 +43,7 @@ namespace Mixture::Metal
         if (!m_Function)
             OPAL_ERROR("Core/Metal", "Failed to find '{}' entry point in Metal shader library.", entryName);
         else
-            OPAL_LOG_DEBUG("Core/Metal", "Created Metal {} shader using '{}'.", static_cast<uint32_t>(stage), entryName);
+            OPAL_LOG_DEBUG("Core/Metal", "Created Metal {} shader using '{}'.", RHI::ToString(stage), entryName);
     }
 
     Shader::~Shader()

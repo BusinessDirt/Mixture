@@ -40,13 +40,13 @@ namespace Mixture::Metal
     Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
         RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
     {
-        OPAL_LOG_DEBUG("Core/Metal", "Creating {} shader ({} bytes).", static_cast<uint32_t>(stage), size);
+        OPAL_LOG_DEBUG("Core/Metal", "Creating {} shader ({} bytes).", RHI::ToString(stage), size);
         return CreateRef<Shader>(shared_from_this(), data, size, stage, identity, reflection);
     }
 
     Ref<RHI::IBuffer> Device::CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte> initialData)
     {
-        OPAL_LOG_DEBUG("Core/Metal", "Creating {} buffer '{}' ({} bytes).", static_cast<uint32_t>(desc.Usage), desc.DebugName, desc.Size);
+        OPAL_LOG_DEBUG("Core/Metal", "Creating {} buffer '{}' ({} bytes).", RHI::ToString(desc.Usage), desc.DebugName, desc.Size);
         if (!RHI::IsBufferUploadValid(desc, initialData))
         {
             OPAL_ERROR("Core/Metal", "Rejected buffer '{}' with invalid size or initial-data length", desc.DebugName);
@@ -73,4 +73,4 @@ namespace Mixture::Metal
     }
 }
 
-#endif
+#endif // defined(OPAL_PLATFORM_DARWIN)

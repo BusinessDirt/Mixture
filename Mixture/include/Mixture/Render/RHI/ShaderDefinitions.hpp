@@ -40,4 +40,33 @@ namespace Mixture::RHI
         bool operator==(const ShaderIdentity&) const = default;
         explicit operator bool() const { return StableID != 0 && Version != 0; }
     };
+
+    inline std::string ToString(ShaderStage stage)
+    {
+        uint32_t value = static_cast<uint32_t>(stage);
+
+        if (value == 0)
+            return "None";
+
+        std::string result;
+
+        if (value & static_cast<uint32_t>(ShaderStage::Vertex))
+        {
+            result += "Vertex";
+        }
+
+        if (value & static_cast<uint32_t>(ShaderStage::Fragment))
+        {
+            if (!result.empty()) result += " | ";
+            result += "Fragment";
+        }
+
+        if (value & static_cast<uint32_t>(ShaderStage::Compute))
+        {
+            if (!result.empty()) result += " | ";
+            result += "Compute";
+        }
+
+        return result.empty() ? "Unknown" : result;
+    }
 }

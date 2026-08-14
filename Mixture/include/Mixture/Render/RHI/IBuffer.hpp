@@ -98,4 +98,19 @@ namespace Mixture::RHI
          */
         virtual BufferUsage GetUsage() const = 0;
     };
+
+    inline std::string_view ToString(BufferUsage usage)
+    {
+        switch(usage)
+        {
+            case BufferUsage::Vertex: return "Vertex Buffer"; break;
+            case BufferUsage::Index: return "Index Buffer"; break;
+            case BufferUsage::Uniform: return "Uniform Buffer"; break;
+            case BufferUsage::Storage: return "Storage Buffer"; break;
+            case BufferUsage::TransferSrc: return "Transfer Source Buffer"; break;
+            case BufferUsage::TransferDst: return "Transfer Destination Buffer"; break;
+        }
+
+        return "Undefined";
+    }
 }

@@ -10,6 +10,7 @@
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 #include <QuartzCore/CAMetalLayer.hpp>
+#include <Opal/Formatters/MetalFormatters.hpp>
 
 #if defined(__OBJC__)
 #import <Foundation/Foundation.h>
@@ -19,4 +20,4 @@
 
 #include "Mixture/Core/Base.hpp"
 
-#endif
+#endif // defined(OPAL_PLATFORM_DARWIN)
