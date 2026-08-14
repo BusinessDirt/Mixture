@@ -77,6 +77,9 @@ namespace Mixture::Metal
 
         uint32_t GetCurrentFrameIndex() const override { return m_CurrentFrame; }
 
+        Device& GetMetalDevice() const { return *m_Device; }
+        Swapchain* GetSwapchain() const { return m_Swapchain.get(); }
+
         /**
          * @brief Gets the singleton context instance.
          *

@@ -46,6 +46,7 @@ namespace Mixture::Metal
         void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
 
         MTL::CommandBuffer* GetCommandBuffer() const { return m_CommandBuffer; }
+        MTL::RenderCommandEncoder* GetEncoder() const { return m_Encoder; }
 
     private:
         MTL::CommandQueue* m_Queue = nullptr;

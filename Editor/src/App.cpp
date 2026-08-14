@@ -25,7 +25,7 @@ namespace Mixture
         desc.Height = 720;
         desc.Version = "1.0.0";
         desc.API = RHI::GraphicsAPI::Metal;
-        desc.EnableImGui = false;
+        desc.EnableImGui = true;
         desc.Args = args;
 
         const auto app = new ExampleApp(desc);

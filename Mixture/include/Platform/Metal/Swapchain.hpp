@@ -30,6 +30,7 @@ namespace Mixture::Metal
         uint32_t GetHeight() const { return m_Height; }
         MTL::PixelFormat GetPixelFormat() const { return m_PixelFormat; }
         CA::MetalLayer* GetLayer() const { return m_Layer; }
+        RHI::ITexture* GetCurrentTexture() const { return m_CurrentTexture.get(); }
 
     private:
         Device& m_Device;
