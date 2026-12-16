@@ -1,8 +1,7 @@
 name: Build
 
 on:
-  pull_request:
-    branches: [ "master" ]
+  # Manual only during CI repairs. See REWORK_PLAN.md for reactivation criteria.
   workflow_dispatch:
 
 env:
