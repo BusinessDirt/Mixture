@@ -77,7 +77,8 @@ jobs:
       uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1
       with:
         vulkan_version: 1.4.335.0
-        cache: true
+        # Restoring SDK files alone omits Windows runtime installation.
+        cache: ${{ runner.os != 'Windows' }}
         optional_components: com.lunarg.vulkan.vma
 
     - name: Cache Premake

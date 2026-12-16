@@ -50,6 +50,12 @@ def main() -> int:
         cwd=repository_root,
         check=False,
     )
+    if result.returncode:
+        code = result.returncode & 0xFFFFFFFF
+        print(f"{executable.name} exited with {result.returncode} (0x{code:08X})", file=sys.stderr)
+        if code == 0xC0000135:
+            print("A required DLL was not found. Check the Vulkan runtime and SDK Bin directory.",
+                  file=sys.stderr)
     return result.returncode
 
 
