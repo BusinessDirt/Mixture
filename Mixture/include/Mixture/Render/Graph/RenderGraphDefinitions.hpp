@@ -113,6 +113,7 @@ namespace Mixture
          * @brief Prevents culling when the pass performs work outside declared resources.
          */
         bool HasSideEffects = false;
+        size_t RecordingIndex = 0;
 
         /**
          * @brief The actual execution logic (Recorded lambda).

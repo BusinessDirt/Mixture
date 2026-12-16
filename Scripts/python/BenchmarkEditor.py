@@ -3,6 +3,7 @@
 import argparse
 import json
 import mmap
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -11,13 +12,17 @@ import subprocess
 import tempfile
 
 
-def measure(editor: Path) -> dict:
+def measure(editor: Path, disable_reuse: bool = False) -> dict:
     with editor.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data.find(b"MIX_BENCHMARK_V2") < 0:
             raise RuntimeError("Rebuild the Release Editor target before running the benchmark")
     with tempfile.TemporaryDirectory() as root:
         shutil.copytree(Path(__file__).resolve().parents[2] / "Assets", Path(root) / "Assets")
-        run = subprocess.run([editor.resolve(), "--benchmark"], cwd=root, text=True,
+        env = os.environ.copy()
+        env.pop("MIXTURE_DISABLE_PLAN_REUSE", None)
+        if disable_reuse:
+            env["MIXTURE_DISABLE_PLAN_REUSE"] = "1"
+        run = subprocess.run([editor.resolve(), "--benchmark"], cwd=root, text=True, env=env,
                              stdout=subprocess.PIPE, timeout=90, check=True)
     rows = [list(map(float, line.split()[1:])) for line in run.stdout.splitlines()
             if line.startswith("MIX_FRAME ")]
@@ -43,5 +48,12 @@ def measure(editor: Path) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("editor", type=Path)
+    parser.add_argument("--compare-plans", action="store_true")
     args = parser.parse_args()
+    if args.compare_plans:
+        results = {"host": platform.platform(), "compiled": [], "reused": []}
+        for disabled in (True, False, False, True, True, False):
+            results["compiled" if disabled else "reused"].append(measure(args.editor, disabled))
+        print(json.dumps(results, indent=2))
+        raise SystemExit(0)
     print(json.dumps({"host": platform.platform(), "runs": [measure(args.editor) for _ in range(3)]}, indent=2))
