@@ -4,21 +4,50 @@ on:
   # Manual only during CI repairs. See REWORK_PLAN.md for reactivation criteria.
   workflow_dispatch:
 
-env:
-  # Customize this to match the name of the solution/project Premake generates
-  PROJECT_NAME: "Mixture"
-  BUILD_CONFIG: "Release"
-  CI: "true"
+    inputs:
+      native:
+        description: Also build and test native targets
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  quick:
+    name: Setup tests and workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test setup utilities
+        run: python -m unittest discover -s Scripts/python/tests -v
+      - name: Check workflows
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint
+
   build:
+    needs: quick
+    if: inputs.native
+    timeout-minutes: 35
     name: Build on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-late1st
+          - os: ubuntu-24.04
             name: Ubuntu 24.04
             setup_script: bash ./Scripts/Setup-Unix.sh
             build_command: make -j$(nproc) config=release
@@ -60,9 +89,6 @@ jobs:
 
     - name: Run Setup Script
       run: ${{ matrix.setup_script }}
-
-    - name: Test Setup Utilities
-      run: python -m unittest discover -s Scripts/python/tests -v
 
     - name: Setup MSBuild
       if: runner.os == 'Windows'
