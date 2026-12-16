@@ -12,6 +12,16 @@ import subprocess
 import tempfile
 
 
+def parse_timestamp(output: str, marker: str) -> float:
+    line = next((line for line in output.splitlines() if line.startswith(marker + " ")), None)
+    if line is None:
+        raise RuntimeError(f"Benchmark output is missing timing marker {marker}")
+    try:
+        return float(line.split()[1])
+    except (IndexError, ValueError) as error:
+        raise RuntimeError(f"Benchmark output has an invalid timing marker {marker}") from error
+
+
 def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False) -> dict:
     with editor.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data.find(b"MIX_BENCHMARK_V2") < 0:
@@ -43,10 +53,7 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
     def summary(samples):
         return {"median": statistics.median(samples), "p95": sorted(samples)[569]}
 
-    def timestamp(name):
-        return float(next(line.split()[1] for line in run.stdout.splitlines() if line.startswith(name)))
-
-    return {"startup_ms": timestamp("MIX_BENCHMARK_V2"), "first_draw_ms": timestamp("MIX_FIRST_DRAW"),
+    return {"startup_ms": parse_timestamp(run.stdout, "MIX_BENCHMARK_V2"), "first_draw_ms": parse_timestamp(run.stdout, "MIX_FIRST_DRAW"),
             "frame_ms": summary(frames), "compile_ms": summary(graph), "render_cpu_ms": summary(cpu),
             "gpu_ms": summary(gpu) if min(gpu) > 0 else None,
             "transient_allocations": sum(allocations),
