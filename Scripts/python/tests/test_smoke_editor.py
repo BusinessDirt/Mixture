@@ -12,7 +12,8 @@ class SmokeEditorRecoveryTests(unittest.TestCase):
         lines = [
             "Reloaded Shader Asset: 7 generation 1",
             "Smoke scene draw",
-            "Shader Compilation Failed",
+            "[/ERROR] Shader compile error: invalid shader",
+            "[/ERROR] Shader Compilation Failed",
             "Smoke scene draw",
             "Reactive Reloading asset: Default.slang",
             "Reloaded Shader Asset: 7 generation 2",
@@ -26,6 +27,10 @@ class SmokeEditorRecoveryTests(unittest.TestCase):
     def test_recovery_requires_reactive_reload_baseline(self):
         self.assertTrue(validate_output(self.recovery_log(), 0, recovery=True))
         self.assertFalse(validate_output(self.recovery_log(reactive=False), 0, recovery=True))
+
+    def test_recovery_allows_expected_shader_error_lines(self):
+        self.assertTrue(validate_output(self.recovery_log(), 0, recovery=True))
+        self.assertFalse(validate_output(self.recovery_log(), 0, recovery=False))
 
 
 if __name__ == "__main__":

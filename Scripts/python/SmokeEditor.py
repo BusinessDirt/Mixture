@@ -15,7 +15,7 @@ def validate_output(output: str, returncode: int, recovery: bool = False,
     passed = (returncode == 0 and "Editor smoke test passed" in output
               and "Reactive Reloading asset" in output
               and output.count("Reloaded Shader Asset") >= 2
-              and "/ERROR]" not in output)
+              and (recovery or "/ERROR]" not in output))
     if recovery:
         initial, failed, after = output.partition("Shader Compilation Failed")
         fallback, restored, final = after.partition("generation 2")
@@ -39,7 +39,7 @@ def smoke(executable: Path, no_ui: bool = False, recovery: bool = False, stress:
     env = os.environ.copy()
     if sys.platform == "darwin":
         env["MTL_DEBUG_LAYER"] = "1"
-    if capture:
+    if capture is not None:
         if sys.platform != "darwin" or capture.exists() or capture.suffix != ".gputrace":
             raise ValueError("Metal capture requires a new .gputrace path on macOS")
         env.update(MTL_CAPTURE_ENABLED="1", MIXTURE_METAL_CAPTURE=str(capture.resolve()))
