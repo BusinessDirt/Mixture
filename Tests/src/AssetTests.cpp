@@ -16,51 +16,6 @@
 
 using namespace Mixture;
 
-namespace
-{
-    bool IsPathWithin(const std::filesystem::path& root, const std::filesystem::path& candidate)
-    {
-        auto rootIt = root.begin();
-        auto candidateIt = candidate.begin();
-        for (; rootIt != root.end(); ++rootIt, ++candidateIt)
-        {
-            if (candidateIt == candidate.end() || *candidateIt != *rootIt) return false;
-        }
-        return true;
-    }
-
-    class TestFileSystemAssetResolver final : public IAssetFileResolver
-    {
-    public:
-        explicit TestFileSystemAssetResolver(std::filesystem::path root) : m_Root(std::move(root)) {}
-
-        std::optional<std::filesystem::path> Resolve(
-            AssetType type, const std::filesystem::path& path) const override
-        {
-            if (path.empty() || path.is_absolute() || type <= AssetType::None || type >= AssetType::Count)
-                return std::nullopt;
-
-            std::error_code error;
-            const auto typeRoot = std::filesystem::weakly_canonical(
-                m_Root / Utils::AssetTypeToString(type), error);
-            if (error) return std::nullopt;
-
-            const auto candidate = std::filesystem::weakly_canonical(typeRoot / path, error);
-            if (error || !IsPathWithin(typeRoot, candidate)) return std::nullopt;
-            return candidate;
-        }
-
-    private:
-        std::filesystem::path m_Root;
-    };
-
-    void ConfigureTestAssetRoot(AssetManager& manager, const std::filesystem::path& root)
-    {
-        manager.SetAssetRoot(root);
-        manager.SetAssetFileResolver(CreateRef<TestFileSystemAssetResolver>(root));
-    }
-}
-
 TEST(UUIDTests, ConcurrentGenerationIsSafeAndProducesValidValues)
 {
     constexpr size_t threadCount = 8;
@@ -261,7 +216,7 @@ TEST(AssetFileResolverTests, DefaultResolverPreservesTypedRootAndRejectsEscapes)
         / ("MixtureAssetStrategy-" + std::to_string(static_cast<uint64_t>(UUID())));
     std::filesystem::create_directories(root / "Shader");
 
-    const auto resolver = CreateRef<TestFileSystemAssetResolver>(root);
+    const auto resolver = IAssetFileResolver::Create(root);
     const auto resolved = resolver->Resolve(AssetType::Shader, "Nested/Test.spv");
     ASSERT_TRUE(resolved.has_value());
     EXPECT_EQ(*resolved, std::filesystem::weakly_canonical(root / "Shader/Nested/Test.spv"));
@@ -366,7 +321,7 @@ TEST_F(AssetManagerTests, LoadsAssetsOnOwnedExecutorAndWaitsForIdle)
         stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
     ASSERT_TRUE(pending.ID.IsValid());
     EXPECT_EQ(pending.Magic, 0u);
@@ -413,7 +368,7 @@ TEST_F(AssetManagerTests, ShutdownJoinsActiveReadsBeforeReturning)
 
     std::atomic<size_t> callbackCount = 0;
     manager.AddReloadCallback([&callbackCount](AssetType, UUID) { ++callbackCount; });
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
     ASSERT_TRUE(pending.ID.IsValid());
 
@@ -446,7 +401,7 @@ TEST_F(AssetManagerTests, ConcurrentRequestsShareOneCacheEntry)
     metadata.FilePath = shaderPath;
     AssetSerializer::WriteMetadata(metadata);
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     std::array<AssetHandle, 16> handles;
     std::vector<std::thread> workers;
     for (auto& handle : handles)
@@ -476,7 +431,7 @@ TEST_F(AssetManagerTests, RejectsPathsOutsideAssetTypeRoot)
         stream << "outside";
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     EXPECT_FALSE(manager.GetAsset(AssetType::Shader, outside));
     EXPECT_FALSE(manager.GetAsset(AssetType::Shader, "../../" + outside.filename().string()));
 
@@ -506,7 +461,7 @@ TEST_F(AssetManagerTests, RejectsSymlinkEscapesWhenSupported)
         GTEST_SKIP() << "Symbolic links are unavailable: " << error.message();
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     EXPECT_FALSE(manager.GetAsset(AssetType::Shader, link.filename()));
 
     manager.Shutdown();
@@ -528,7 +483,7 @@ TEST_F(AssetManagerTests, SteadyStateLookupAvoidsMetadataFileAccess)
         stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     manager.GetAsset(AssetType::Shader, shaderPath.filename());
     manager.WaitForIdle();
     const uint64_t coldPathAccesses = manager.GetMetadataFileAccessCount();
@@ -784,4 +739,30 @@ TEST(ShaderCompilerTests, MetalRetainsLogicalSetsAndDistinctNativeSlots)
     ASSERT_EQ(result.Reflection.Textures.size(), 1u);
     EXPECT_EQ(result.Reflection.Textures.front().Set, 1u);
     EXPECT_EQ(result.Reflection.Textures.front().Binding, 3u);
+}
+
+TEST(AssetSerializerTests, ConcurrentFirstLoadAndRenamePreserveSidecarIdentity)
+{
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+    std::filesystem::create_directories(root);
+    const auto path = root / "start.slang";
+    std::ofstream(path) << "source";
+    std::array<AssetMetadata, 8> results;
+    std::vector<std::thread> requests;
+    for (auto& result : results)
+        requests.emplace_back([&path, &result] {
+            EXPECT_TRUE(AssetSerializer::ResolveMetadata(path, AssetType::Shader, result));
+        });
+    for (auto& request : requests) request.join();
+    EXPECT_TRUE(results.front().ID.IsValid());
+    for (const auto& result : results) EXPECT_EQ(result.ID, results.front().ID);
+
+    const auto moved = root / "moved.slang";
+    std::filesystem::rename(path, moved);
+    std::filesystem::rename(path.string() + ".meta", moved.string() + ".meta");
+    AssetMetadata restored;
+    EXPECT_TRUE(AssetSerializer::ResolveMetadata(moved, AssetType::Shader, restored));
+    EXPECT_EQ(restored.ID, results.front().ID);
+    EXPECT_EQ(restored.FilePath, moved);
+    std::filesystem::remove_all(root);
 }
