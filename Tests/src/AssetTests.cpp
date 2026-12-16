@@ -384,9 +384,11 @@ TEST_F(AssetManagerTests, HotReloadKeepsExistingHandleValid)
     }
 
     manager.SetAssetRoot(root);
-    const auto handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    ASSERT_TRUE(handle.ID.IsValid());
+    const auto pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+    ASSERT_TRUE(pending.ID.IsValid());
     manager.WaitForIdle();
+    const auto handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+    ASSERT_NE(handle.Magic, 0u);
     auto initial = manager.GetResource<ShaderAsset>(handle);
     ASSERT_TRUE(initial);
     ASSERT_EQ(initial->GetBufferSize(), 4u);
