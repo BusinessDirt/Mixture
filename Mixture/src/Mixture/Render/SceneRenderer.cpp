@@ -52,7 +52,7 @@ namespace Mixture
 
         scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform) {
             if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({ transform.GetTransform(), mesh.MaterialAsset });
+                view.Draws.push_back({ transform.GetTransform(), mesh.MaterialAsset->GetData() });
         });
         return view;
     }
@@ -84,14 +84,34 @@ namespace Mixture
         struct Draw { glm::mat4 Model; RHI::IBuffer* Uniform; };
         Vector<Draw> draws;
         draws.reserve(view.Draws.size());
+        // Share identical uploads without changing draw order. Retire unused
+        // entries when this completed frame slot is recorded again.
+        MaterialBuffers used;
         for (const auto& draw : view.Draws)
         {
-            if (auto* uniform = draw.Surface->GetUniformBuffer(m_Device, frameIndex))
+            MaterialKey key;
+            std::memcpy(key.data(), &draw.Surface, key.size());
+            auto [entry, first] = used.try_emplace(key);
+            auto& uniform = entry->second;
+            if (first)
             {
-                graph.Retain(draw.Surface);
-                draws.push_back({ draw.Model, uniform });
+                auto existing = frame.Materials.find(key);
+                if (existing != frame.Materials.end())
+                    uniform = std::move(existing->second);
+                else
+                {
+                    RHI::BufferDesc desc;
+                    desc.Size = key.size();
+                    desc.Usage = RHI::BufferUsage::Uniform;
+                    desc.DebugName = "MaterialUBO";
+                    uniform = m_Device.CreateBuffer(desc, key);
+                }
+                if (uniform) graph.Retain(uniform);
             }
+            if (uniform) draws.push_back({ draw.Model, uniform.get() });
+            else used.erase(entry);
         }
+        frame.Materials = std::move(used);
         graph.Retain(vertices);
         graph.Retain(frame.Camera);
         graph.Retain(frame.Lights);
