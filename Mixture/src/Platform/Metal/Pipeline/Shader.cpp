@@ -7,25 +7,31 @@ namespace Mixture::Metal
 {
     Shader::Shader(Ref<Device> device, const void* data, size_t size, RHI::ShaderStage stage,
                    RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
-        : m_Device(device), m_Stage(stage), m_ReflectionData(&reflection), m_Identity(identity)
+        : m_Device(device), m_Stage(stage), m_ReflectionData(reflection), m_Identity(identity)
     {
-        if (!m_Device || !data || size == 0)
+        if (!m_Device || !m_Device->GetHandle() || !data || size == 0)
         {
             OPAL_ERROR("Core/Metal", "Cannot create a Metal shader from empty data or without a device.");
             return;
         }
 
         NS::Error* error = nullptr;
-        dispatch_data_t dispatchData = dispatch_data_create(data, size, nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-        m_Library = m_Device->GetHandle()->newLibrary(dispatchData, &error);
-        if (error || !m_Library)
+        if (size >= 4 && std::memcmp(data, "MTLB", 4) == 0)
         {
-            if (error) OPAL_LOG_DEBUG("Core/Metal", "Metal binary library load failed; trying source: {}", error->localizedDescription()->utf8String());
-
-            std::string safeSource((const char*)data, size);
-            NS::String* nsSource = NS::String::string(safeSource.c_str(), NS::UTF8StringEncoding);
-
-            m_Library = m_Device->GetHandle()->newLibrary(nsSource, nullptr, &error);
+            auto binary = dispatch_data_create(data, size, nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+            m_Library = m_Device->GetHandle()->newLibrary(binary, &error);
+            dispatch_release(binary);
+        }
+        else
+        {
+            std::string source(static_cast<const char*>(data), size);
+            auto* text = NS::String::string(source.c_str(), NS::UTF8StringEncoding);
+            if (!text)
+            {
+                OPAL_ERROR("Core/Metal", "Invalid UTF-8 shader source for {}", RHI::ToString(stage));
+                return;
+            }
+            m_Library = m_Device->GetHandle()->newLibrary(text, nullptr, &error);
         }
 
         if (!m_Library)
