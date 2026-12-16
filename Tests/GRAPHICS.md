@@ -63,3 +63,14 @@ Both runs completed on Apple M2 with API validation on 2026-12-16. The
 capture run emitted no engine errors. The recovery run reported the expected
 shader error and continued rendering. Traces and raw logs stay local because
 they can contain machine paths and shader contents.
+
+Use `--compare-materials` with BenchmarkEditor.py to add a grid of 256
+cubes to the default scene. The shared case uses one material, the distinct
+case varies roughness per cube. The [M2 runs](Benchmarks/metal-m2-materials.json)
+alternated forced rebinding and skipping adjacent duplicate bindings.
+Both cases kept 265 reported draws including UI. Shared median GPU time
+fell from 0.679 to 0.671 ms across the three runs per mode. Distinct medians
+were 0.679 and 0.677 ms. CPU timings varied more than the shared-case
+difference. Keep the small redundant binding check, retain order and avoid
+drawing multiple objects in a single instance batch without further evidence.
+No pixel equivalence measurement was made.

@@ -5,6 +5,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstring>
+#include <cstdlib>
 
 namespace Mixture
 {
@@ -164,9 +165,15 @@ namespace Mixture
                 cmd->BindVertexBuffer(vertex, 0);
                 cmd->SetUniformBuffer(0, camera, 0);
                 cmd->SetUniformBuffer(0, lights, 2);
+                static const bool forceBind = std::getenv("MIXTURE_FORCE_MATERIAL_BIND") != nullptr;
+                RHI::IBuffer* bound = nullptr;
                 for (const auto& draw : draws)
                 {
-                    cmd->SetUniformBuffer(0, draw.Uniform, 1);
+                    if (forceBind || draw.Uniform != bound)
+                    {
+                        cmd->SetUniformBuffer(0, draw.Uniform, 1);
+                        bound = draw.Uniform;
+                    }
                     cmd->PushConstants(data.Pipeline, RHI::ShaderStage::Vertex, &draw.Model, sizeof(draw.Model));
                     cmd->Draw(count, 1, 0, 0);
                     m_DrewScene = true;
