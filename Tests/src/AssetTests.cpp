@@ -594,7 +594,7 @@ TEST(AssetSerializerTests, ResolveMetadataDoesNotOverlapSidecarWrites)
     reader.join();
     EXPECT_EQ(failures.load(), 0);
     std::filesystem::remove(assetPath);
-    std::filesystem::remove(AssetSerializer::GetMetadataPath(assetPath));
+    std::filesystem::remove(std::filesystem::path(assetPath.string() + ".meta"));
 }
 
 TEST(AssetSerializerTests, RejectsMalformedMissingAndOutOfRangeMetadata)
