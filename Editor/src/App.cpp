@@ -3,6 +3,7 @@
 
 #include "MainLayer.hpp"
 #include "UILayer.hpp"
+#include "SmokeLayer.hpp"
 #include <cstdio>
 #include <chrono>
 
@@ -57,15 +58,17 @@ namespace Mixture
         explicit ExampleApp(const ApplicationDescription& appDescription)
             : Application(appDescription)
         {
-            bool smokeTest = false, benchmark = false;
+            bool smokeTest = false, benchmark = false, stress = false;
             for (int i = 1; i < appDescription.Args.Count; ++i)
             {
                 const std::string_view arg(appDescription.Args[i]);
                 if (arg == "--smoke-test") smokeTest = true;
+                if (arg == "--stress-resources") stress = true;
                 if (arg == "--benchmark") benchmark = true;
             }
             auto& scene = PushLayer<MainLayer>(smokeTest);
             if (appDescription.EnableImGui) PushOverlay<UILayer>(scene.GetScene());
+            if (smokeTest && stress) PushOverlay<SmokeLayer>();
             if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
         }
     };

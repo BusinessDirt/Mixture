@@ -10,18 +10,32 @@ import tempfile
 import time
 
 
-def smoke(executable: Path, no_ui: bool = False, recovery: bool = False) -> int:
+def smoke(executable: Path, no_ui: bool = False, recovery: bool = False, stress: bool = False, capture=None) -> int:
     assets = Path(__file__).resolve().parents[2] / "Assets"
     env = os.environ.copy()
     if sys.platform == "darwin":
         env["MTL_DEBUG_LAYER"] = "1"
+    if capture:
+        if sys.platform != "darwin" or capture.exists() or capture.suffix != ".gputrace":
+            raise ValueError("Metal capture requires a new .gputrace path on macOS")
+        env.update(MTL_CAPTURE_ENABLED="1", MIXTURE_METAL_CAPTURE=str(capture.resolve()))
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         shutil.copytree(assets, root / "Assets", ignore=shutil.ignore_patterns("*.meta"))
         shader = root / "Assets/Shader/Default.slang"
+        texture = root / "Assets/Texture/Smoke.tga"
+        args = [executable.resolve(), "--smoke-test"]
+        if no_ui:
+            args.append("--no-ui")
+        if stress:
+            args.append("--stress-resources")
+            texture.parent.mkdir(exist_ok=True)
+            # Uncompressed 1x1 BGR TGA with a green pixel.
+            header = bytes([0, 0, 2] + [0] * 9 + [1, 0, 1, 0, 24, 0])
+            texture.write_bytes(header + bytes([0, 255, 0]))
         log = root / "editor.log"
         with log.open("wb") as stream:
-            with subprocess.Popen([executable.resolve(), "--smoke-test"] + (["--no-ui"] if no_ui else []), cwd=root, env=env,
+            with subprocess.Popen(args, cwd=root, env=env,
                                   stdout=stream, stderr=subprocess.STDOUT) as editor:
                 deadline = time.monotonic() + 30
                 try:
@@ -29,6 +43,8 @@ def smoke(executable: Path, no_ui: bool = False, recovery: bool = False) -> int:
                         if shader.with_suffix(".slang.meta").exists():
                             # Allow the initial decode and watcher scan to finish.
                             time.sleep(1)
+                            if stress:
+                                texture.write_bytes(header + bytes([0, 0, 255]))
                             if recovery:
                                 original = shader.read_bytes()
                                 shader.write_bytes(b"invalid shader !!!")
@@ -60,6 +76,11 @@ def smoke(executable: Path, no_ui: bool = False, recovery: bool = False) -> int:
                       and "Smoke scene draw" in initial and failed and restored
                       and "Smoke scene draw" in fallback and "Smoke scene draw" in final
                       and "Editor smoke test passed" in final and "/ERROR]" not in final)
+        if stress:
+            passed = (passed and "Smoke texture green" in output and "Smoke texture red" in output
+                      and "Smoke resize complete" in output)
+        if capture:
+            passed = passed and "Metal frame captured" in output and capture.exists()
         return 0 if passed else 1
 
 
@@ -68,5 +89,7 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("--no-ui", action="store_true")
     parser.add_argument("--recovery", action="store_true")
+    parser.add_argument("--stress", action="store_true")
+    parser.add_argument("--capture", type=Path)
     args = parser.parse_args()
-    raise SystemExit(smoke(args.executable, args.no_ui, args.recovery))
+    raise SystemExit(smoke(args.executable, args.no_ui, args.recovery, args.stress, args.capture))

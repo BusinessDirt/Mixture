@@ -20,6 +20,12 @@ namespace Mixture
 		}
 	}
 
+    void Window::SetSize(int width, int height) const
+    {
+        if (width <= 0 || height <= 0) throw std::invalid_argument("Invalid window size");
+        glfwSetWindowSize(m_WindowHandle, width, height);
+    }
+
     Window::Window(const WindowProps& props)
     {
         if (props.Width <= 0 || props.Height <= 0)

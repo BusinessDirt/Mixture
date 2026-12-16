@@ -41,3 +41,25 @@ The median of the three compile p95s fell from 6.96 to 1.58 microseconds.
 Median peak sampled RAM went from 177.3 to 177.7 MB. Frame times stayed
 near 16.6 ms. These measurements support a compiler improvement only.
 Set `MIXTURE_DISABLE_PLAN_REUSE=1` to diagnose a rendering difference.
+
+## Metal frame and live texture check
+
+After building Release, create an output directory and choose a new trace path.
+
+```sh
+mkdir -p test-results/metal
+python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --stress --capture test-results/metal/frame.gputrace
+```
+
+Open the trace in Xcode. The opt-in capture records a frame after startup.
+The stress layer uploads a disposable 1×1 TGA to a preview, changes it from
+green to red through the watcher and waits for six framebuffer resize events.
+This checks decoded values, device upload and preview registration. It does
+not compare pixels on the presented surface. Use a separate run with
+`--stress --recovery` to combine resize and texture replacement with the
+intentional shader compilation error.
+
+Both runs completed on Apple M2 with API validation on 2026-12-16. The
+capture run emitted no engine errors. The recovery run reported the expected
+shader error and continued rendering. Traces and raw logs stay local because
+they can contain machine paths and shader contents.
