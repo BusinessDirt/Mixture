@@ -32,3 +32,12 @@ ImGui. The script edits only disposable assets and checks for scene draws
 before and after the expected compiler error and after generation 2 commits.
 The pipeline cache test separately rejects a failed device pipeline and checks
 that an unrelated shader's pipeline stays cached.
+
+Use `--compare-plans` with BenchmarkEditor.py to alternate reuse off and on
+in the same executable. [Separate builds](Benchmarks/metal-m2-graph.json)
+showed higher overall CPU times after the change. The [controlled repeat](Benchmarks/metal-m2-alternating.json)
+on M2 showed median CPU rendering of 3.120 ms compiled and 3.119 ms reused.
+The median of the three compile p95s fell from 6.96 to 1.58 microseconds.
+Median peak sampled RAM went from 177.3 to 177.7 MB. Frame times stayed
+near 16.6 ms. These measurements support a compiler improvement only.
+Set `MIXTURE_DISABLE_PLAN_REUSE=1` to diagnose a rendering difference.
