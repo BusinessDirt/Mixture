@@ -1,3 +1,4 @@
+#include "mxpch.hpp"
 #include "Mixture/Scene/Entity.hpp"
 #include "Mixture/Scene/Scene.hpp"
 
