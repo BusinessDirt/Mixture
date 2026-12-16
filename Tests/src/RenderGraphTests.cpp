@@ -4,6 +4,7 @@
 
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
+#include "../../Editor/include/Panels/SceneHierarchyPanel.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphResourceCache.hpp"
 #include "Mixture/Render/Graph/RenderGraphRegistry.hpp"
@@ -197,6 +198,12 @@ namespace Mixture::Tests
 
         static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
     }
+
+    static_assert(std::is_constructible_v<SceneHierarchyPanel, Ref<Scene>>);
+    static_assert(requires(SceneHierarchyPanel& panel, const Ref<Scene>& scene)
+    {
+        panel.SetContext(scene);
+    });
 
     static_assert(std::is_same_v<decltype(std::declval<Material&>().GetUniformBuffer(
         std::declval<RHI::IGraphicsDevice&>(), uint32_t{})), RHI::IBuffer*>);

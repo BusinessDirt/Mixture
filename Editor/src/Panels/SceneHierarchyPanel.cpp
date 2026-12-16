@@ -10,6 +10,16 @@ namespace Mixture
     {
     }
 
+    SceneHierarchyPanel::SceneHierarchyPanel(Ref<Scene> scene)
+        : SceneHierarchyPanel(CreateRef<EditorContext>(std::move(scene)))
+    {
+    }
+
+    void SceneHierarchyPanel::SetContext(const Ref<Scene>& scene)
+    {
+        m_Context->SetScene(scene);
+    }
+
     Entity SceneHierarchyPanel::CreateEntity(const std::string& name)
     {
         return GetContext() ? GetContext()->CreateEntity(name) : Entity{};

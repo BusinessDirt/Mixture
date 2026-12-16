@@ -23,6 +23,10 @@ namespace Mixture
     {
     public:
         explicit SceneHierarchyPanel(Ref<EditorContext> context);
+        explicit SceneHierarchyPanel(Ref<Scene> scene = nullptr);
+
+        /** Replaces the scene while clearing selection. */
+        void SetContext(const Ref<Scene>& scene);
         ~SceneHierarchyPanel() override = default;
 
         void OnDrawImGui() override;
