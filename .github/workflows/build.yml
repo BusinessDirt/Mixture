@@ -1,7 +1,6 @@
 name: Build
 
 on:
-  # Manual only during CI repairs. See REWORK_PLAN.md for reactivation criteria.
   workflow_dispatch:
     inputs:
       scope:
@@ -19,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.scope || 'quick' }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +47,7 @@ jobs:
     timeout-minutes: 35
     # Preserve the three check names required by the master ruleset. Each
     # status represents a real build on its OS. Runner versions stay pinned.
-    name: Build on ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu-latest' || startsWith(matrix.os, 'windows-') && 'windows-latest' || matrix.os }}
+    name: Build on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

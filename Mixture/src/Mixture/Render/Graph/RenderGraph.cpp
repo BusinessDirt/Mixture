@@ -513,6 +513,8 @@ namespace Mixture
 
     void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
     {
+        if (!cmdList) throw std::invalid_argument("RenderGraph::Execute requires a command list");
+        if (!context) throw std::invalid_argument("RenderGraph::Execute requires a graphics context");
         if (m_Plan.Releases.size() != m_Plan.Passes.size())
             throw std::logic_error("Compile the render graph before execution");
         auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
@@ -711,6 +713,8 @@ namespace Mixture
     {
         const RGResourceHandle handle = NextResourceHandle();
 
+        if (m_ResourceLookup.contains(name))
+            throw std::invalid_argument("Render graph resource name already exists: " + name);
         RGResourceNode node;
         node.Handle = handle;
         node.Name = name;
@@ -726,6 +730,8 @@ namespace Mixture
     {
         const RGResourceHandle handle = NextResourceHandle();
 
+        if (m_ResourceLookup.contains(name))
+            throw std::invalid_argument("Render graph resource name already exists: " + name);
         RGResourceNode node;
         node.Handle = handle;
         node.Name = name;

@@ -111,8 +111,9 @@ namespace Mixture
         if (m_SmokeTest && m_Renderer && m_Renderer->DrewScene()
             && int((m_SmokeSeconds + dt) * 4) != int(m_SmokeSeconds * 4))
             OPAL_INFO("Client", "Smoke scene draw");
-        if (m_SmokeTest && (m_SmokeSeconds += dt) >= 4.0f)
+        if (m_SmokeTest && !m_SmokeTestFinished && (m_SmokeSeconds += dt) >= 4.0f)
         {
+            m_SmokeTestFinished = true;
             if (m_DrewScene)
                 OPAL_INFO("Client", "Editor smoke test passed");
             else

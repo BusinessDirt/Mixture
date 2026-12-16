@@ -42,6 +42,7 @@ namespace Mixture
 
     private:
         bool m_SmokeTest = false;
+        bool m_SmokeTestFinished = false;
         float m_SmokeSeconds = 0.0f;
         bool m_DrewScene = false;
         Ref<Scene> m_Scene;
