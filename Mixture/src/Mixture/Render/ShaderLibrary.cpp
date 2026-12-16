@@ -60,7 +60,7 @@ namespace Mixture
         return s_Device != nullptr;
     }
 
-    RHI::IShader* ShaderLibrary::GetShader(AssetHandle handle, RHI::ShaderStage stage)
+    Ref<RHI::IShader> ShaderLibrary::GetShader(AssetHandle handle, RHI::ShaderStage stage)
     {
         if (!handle) return nullptr;
 
@@ -73,7 +73,7 @@ namespace Mixture
             version = s_Versions.try_emplace(handle.ID, 1).first->second;
             auto it = s_Cache.find(key);
             if (it != s_Cache.end())
-                return it->second.get();
+                return it->second;
 
             device = s_Device;
             if (!device) return nullptr;
@@ -89,7 +89,7 @@ namespace Mixture
                 shaderAsset->GetReflectionData());
             if (!shader) return nullptr;
 
-            RHI::IShader* result = nullptr;
+            Ref<RHI::IShader> result;
             bool versionChanged = false;
             {
                 std::lock_guard<std::mutex> lock(s_Mutex);
@@ -97,7 +97,7 @@ namespace Mixture
                 if (!versionChanged)
                 {
                     auto it = s_Cache.try_emplace(key, shader).first;
-                    result = it->second.get();
+                    result = it->second;
                 }
             }
 

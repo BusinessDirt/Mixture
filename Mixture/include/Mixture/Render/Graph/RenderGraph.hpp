@@ -213,6 +213,8 @@ namespace Mixture
     private:
         ArenaAllocator m_PassAllocator;
 
+        friend class RenderGraphBuilder;
+        Vector<Ref<void>> m_FrameResources;
         RGExecutionPlan m_Plan;
         std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
         std::unordered_map<std::string, std::string> m_Aliases;

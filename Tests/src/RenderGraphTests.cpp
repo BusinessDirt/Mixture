@@ -164,6 +164,7 @@ namespace Mixture::Tests
             uint32_t GetSwapchainWidth() const override { return 0; }
             uint32_t GetSwapchainHeight() const override { return 0; }
             uint32_t GetCurrentFrameIndex() const override { return 0; }
+            std::optional<uint32_t> CompletedFrameSlot() const override { return 0; }
 
         private:
             mutable MockGraphicsDevice m_Device;
@@ -598,6 +599,27 @@ namespace Mixture::Tests
         auto execute = [](const RenderGraphRegistry&, const LargePassData&, RHI::ICommandList*) {};
         graph.AddPass<LargePassData>("Fits", setup, execute);
         EXPECT_THROW(graph.AddPass<LargePassData>("Exhausts", setup, execute), std::bad_alloc);
+    }
+
+    TEST(RenderGraphResourceCacheTests, WaitsForTheOwningSlotAndSeparatesTextureUsage)
+    {
+        MockGraphicsDevice device;
+        RenderGraphResourceCache cache(device);
+        auto resource = std::make_shared<int>(42);
+        std::weak_ptr<int> observed = resource;
+        cache.BeginFrame(0, { resource });
+        resource.reset();
+        RHI::TextureDesc desc;
+        auto sampled = cache.GetOrCreateTexture(desc);
+        EXPECT_THROW(cache.BeginFrame(std::nullopt), std::logic_error);
+        EXPECT_FALSE(cache.GetOrCreateTexture(desc));
+        cache.BeginFrame(1);
+        EXPECT_FALSE(observed.expired());
+        EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
+        cache.BeginFrame(0);
+        EXPECT_TRUE(observed.expired());
+        desc.Usage |= RHI::TextureUsage::ColorAttachment;
+        EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
     }
 
     TEST(RenderGraphResourceCacheTests, ReusesDescriptorsWithoutDependingOnLogicalNames)

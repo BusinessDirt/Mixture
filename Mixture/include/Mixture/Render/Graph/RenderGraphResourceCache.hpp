@@ -9,6 +9,7 @@
 #include "Mixture/Render/RHI/RHI.hpp"
 #include "Mixture/Util/Util.hpp"
 #include <unordered_map>
+#include <optional>
 
 namespace Mixture
 {
@@ -33,7 +34,7 @@ namespace Mixture
          *
          * Entries unused for two completed uses of the same slot are retired.
          */
-        void BeginFrame(uint32_t frameIndex);
+        void BeginFrame(std::optional<uint32_t> completedSlot, Vector<Ref<void>> retained = {});
 
         /** @brief Retrieves a pooled texture or creates one if necessary. */
         Ref<RHI::ITexture> GetOrCreateTexture(const RHI::TextureDesc& desc);
@@ -60,12 +61,13 @@ namespace Mixture
             uint32_t Height;
             RHI::Format PixelFormat;
             RHI::ResourceState InitialState;
+            RHI::TextureUsage Usage;
             bool operator==(const TextureKey&) const = default;
         };
         struct TextureKeyHash {
             std::size_t operator()(const TextureKey& key) const {
                 size_t seed = 0;
-                Util::HashCombine(seed, key.Width, key.Height, key.PixelFormat, key.InitialState);
+                Util::HashCombine(seed, key.Width, key.Height, key.PixelFormat, key.InitialState, key.Usage);
                 return seed;
             }
         };
@@ -91,6 +93,7 @@ namespace Mixture
             bool UsedInLastFrame = true;
         };
 
+        std::unordered_map<uint32_t, Vector<Ref<void>>> m_Retained;
         uint32_t m_CurrentFrameIndex = 0;
         size_t m_FrameAllocations = 0;
         bool m_FrameActive = false;

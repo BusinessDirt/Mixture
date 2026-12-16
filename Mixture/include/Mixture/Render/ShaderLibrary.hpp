@@ -53,7 +53,7 @@ namespace Mixture
          * @brief Retrieves an RHI shader for the given asset handle.
          * Creates the shader if it doesn't exist in the library.
          */
-        static RHI::IShader* GetShader(AssetHandle handle, RHI::ShaderStage stage);
+        static Ref<RHI::IShader> GetShader(AssetHandle handle, RHI::ShaderStage stage);
 
         /**
          * @brief Forces a reload of a shader from its asset.

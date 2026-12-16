@@ -6,6 +6,7 @@
  */
 
 #include "Mixture/Core/Base.hpp"
+#include <optional>
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
 
@@ -106,6 +107,9 @@ namespace Mixture::RHI
          * BeginFrame has waited for its previous GPU submission to complete.
          */
         virtual uint32_t GetCurrentFrameIndex() const = 0;
+
+        /** Only available between a successful BeginFrame wait and submission. */
+        virtual std::optional<uint32_t> CompletedFrameSlot() const = 0;
 
         /** Duration of a completed GPU submission, or zero when unavailable. */
         virtual double LastGpuMilliseconds() const { return 0; }

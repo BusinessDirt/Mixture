@@ -43,7 +43,7 @@ namespace Mixture {
         return s_Device != nullptr;
     }
 
-    RHI::IPipeline* PipelineCache::GetPipeline(const RHI::PipelineDesc& desc)
+    Ref<RHI::IPipeline> PipelineCache::AcquirePipeline(const RHI::PipelineDesc& desc)
     {
         const PipelineKey key = MakeKey(desc);
         if (!key.VertexShader || (desc.FragmentShader && !key.FragmentShader))
@@ -55,7 +55,7 @@ namespace Mixture {
         std::lock_guard<std::mutex> lock(s_Mutex);
         auto it = s_Cache.find(key);
         if (it != s_Cache.end())
-            return it->second.get();
+            return it->second;
 
         if (!s_Device)
         {
@@ -67,7 +67,7 @@ namespace Mixture {
         if (!pipeline || !pipeline->IsValid()) return nullptr;
 
         s_Cache[key] = pipeline;
-        return pipeline.get();
+        return pipeline;
     }
 
     void PipelineCache::InvalidateShader(uint64_t stableShaderID)

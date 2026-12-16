@@ -39,7 +39,8 @@ namespace Mixture {
          * @param desc The description of the pipeline to get/create.
          * @return RHI::IPipeline* Pointer to the pipeline.
          */
-        static RHI::IPipeline* GetPipeline(const RHI::PipelineDesc& desc);
+        static Ref<RHI::IPipeline> AcquirePipeline(const RHI::PipelineDesc& desc);
+        static RHI::IPipeline* GetPipeline(const RHI::PipelineDesc& desc) { return AcquirePipeline(desc).get(); }
 
         /** @brief Releases pipelines that depend on the given logical shader. */
         static void InvalidateShader(uint64_t stableShaderID);
