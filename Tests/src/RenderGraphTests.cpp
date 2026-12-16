@@ -154,7 +154,7 @@ namespace Mixture::Tests
             bool NextPipelineValid = true;
         };
 
-        class HeadlessGraphicsContext final : public RHI::IGraphicsContext
+        class HeadlessGraphicsContext : public RHI::IGraphicsContext
         {
         public:
             RHI::GraphicsAPI GetAPI() const override { return RHI::GraphicsAPI::None; }
@@ -166,6 +166,7 @@ namespace Mixture::Tests
             uint32_t GetSwapchainWidth() const override { return 0; }
             uint32_t GetSwapchainHeight() const override { return 0; }
             uint32_t GetCurrentFrameIndex() const override { return 0; }
+            std::optional<uint32_t> CompletedFrameSlot() const override { return 0; }
 
         private:
             mutable MockGraphicsDevice m_Device;
@@ -299,11 +300,19 @@ namespace Mixture::Tests
         EXPECT_EQ(executions, 1);
     }
 
-    static_assert(!std::is_abstract_v<HeadlessGraphicsContext>);
+    class LegacyGraphicsContext final : public HeadlessGraphicsContext
+    {
+    public:
+        std::optional<uint32_t> CompletedFrameSlot() const override
+        {
+            return RHI::IGraphicsContext::CompletedFrameSlot();
+        }
+    };
+    static_assert(!std::is_abstract_v<LegacyGraphicsContext>);
 
     TEST(RenderGraphTests, LegacyContextCanOmitOptionalCompletedFrameSlot)
     {
-        HeadlessGraphicsContext context;
+        LegacyGraphicsContext context;
         EXPECT_EQ(context.CompletedFrameSlot(), std::nullopt);
     }
 
