@@ -89,6 +89,9 @@ namespace Mixture
          */
         Scope<Layer> PopLayer(Layer* layer);
 
+        /** Reverse-order delivery. New or reattached layers start on the next event. */
+        void Dispatch(Event& event);
+
         /**
          * @brief Pops an overlay from the stack.
          *
@@ -138,6 +141,7 @@ namespace Mixture
 
     private:
         Vector<Scope<Layer>> m_Layers;
+        uint64_t m_NextAttachment = 1;
         unsigned int m_LayerInsertIndex = 0;
     };
 }

@@ -65,7 +65,7 @@ namespace Mixture
         {
             std::lock_guard<std::mutex> lock(m_CallbackMutex);
             m_ReloadCallbacks.clear();
-            m_NextReloadCallbackHandle = 1;
+            m_Notifications.clear();
         }
 
         AssetRegistry::Get().Clear();
@@ -390,20 +390,32 @@ namespace Mixture
             m_AssetCache.Put(id, asset, asset->GetMemoryUsage());
         }
 
-        {
-            Vector<AssetReloadCallback> callbacks;
-            {
-                std::lock_guard<std::mutex> lock(m_CallbackMutex);
-                callbacks.reserve(m_ReloadCallbacks.size());
-                for (const auto& [handle, callback] : m_ReloadCallbacks)
-                {
-                    callbacks.push_back(callback);
-                }
-            }
+        std::lock_guard lock(m_CallbackMutex);
+        if (m_ReloadCallbacks.empty()) return;
+        auto& pending = m_Notifications.emplace_back(Notification{ type, id, {} });
+        for (const auto& [handle, callback] : m_ReloadCallbacks)
+            pending.Subscribers.push_back(handle);
+    }
 
-            for (const auto& callback : callbacks)
+    void AssetManager::DispatchReloadCallbacks()
+    {
+        Vector<Notification> ready;
+        {
+            std::lock_guard lock(m_CallbackMutex);
+            ready.swap(m_Notifications);
+        }
+        for (const auto& notification : ready)
+        {
+            for (auto handle : notification.Subscribers)
             {
-                callback(type, id);
+                AssetReloadCallback callback;
+                {
+                    std::lock_guard lock(m_CallbackMutex);
+                    auto it = m_ReloadCallbacks.find(handle);
+                    if (it == m_ReloadCallbacks.end()) continue;
+                    callback = it->second;
+                }
+                callback(notification.Type, notification.ID);
             }
         }
     }

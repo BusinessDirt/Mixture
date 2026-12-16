@@ -25,6 +25,7 @@ namespace Mixture
         Layer& result = *layer;
         m_Layers.emplace(m_Layers.begin() + m_LayerInsertIndex, std::move(layer));
         m_LayerInsertIndex++;
+        result.m_Attachment = m_NextAttachment++;
         result.OnAttach();
         return result;
     }
@@ -34,8 +35,26 @@ namespace Mixture
         if (!layer) throw std::invalid_argument("Cannot push a null overlay");
         Layer& result = *layer;
         m_Layers.emplace_back(std::move(layer));
+        result.m_Attachment = m_NextAttachment++;
         result.OnAttach();
         return result;
+    }
+
+    void LayerStack::Dispatch(Event& event)
+    {
+        if (event.Handled) return;
+        Vector<uint64_t> recipients;
+        recipients.reserve(m_Layers.size());
+        for (auto it = rbegin(); it != rend(); ++it)
+            recipients.push_back((*it)->m_Attachment);
+
+        for (auto id : recipients)
+        {
+            if (event.Handled) break;
+            auto current = std::find_if(begin(), end(),
+                [id](const auto& layer) { return layer->m_Attachment == id; });
+            if (current != end()) (*current)->OnEvent(event);
+        }
     }
 
     Scope<Layer> LayerStack::PopLayer(Layer* layer)

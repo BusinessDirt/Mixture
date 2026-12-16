@@ -6,6 +6,7 @@
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Opal/Log.hpp"
+#include "Mixture/Events/ApplicationEvent.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
@@ -129,6 +130,31 @@ namespace Mixture::Tests {
         int AttachCount = 0;
         int DetachCount = 0;
     };
+
+    TEST(CoreTests, EventDispatchSkipsRemovedAndNewLayers)
+    {
+        struct Receiver : MockLayer
+        {
+            Receiver() : MockLayer("Receiver") {}
+            std::function<void()> Receive;
+            void OnEvent(Event&) override { Receive(); }
+        };
+        LayerStack stack;
+        auto& first = stack.PushLayer<Receiver>();
+        auto& second = stack.PushOverlay<Receiver>();
+        first.Receive = [] { ADD_FAILURE(); };
+        int calls = 0;
+        second.Receive = [&] {
+            if (++calls != 1) return;
+            stack.PopLayer(&first);
+            stack.PushLayer<Receiver>().Receive = [&] { calls += 10; };
+        };
+        WindowCloseEvent event;
+        stack.Dispatch(event);
+        EXPECT_EQ(calls, 1);
+        stack.Dispatch(event);
+        EXPECT_EQ(calls, 12);
+    }
 
     TEST(CoreTests, LayerStackPushPop) {
         LayerStack stack;
