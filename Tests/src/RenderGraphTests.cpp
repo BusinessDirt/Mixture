@@ -847,6 +847,38 @@ namespace Mixture::Tests
         EXPECT_EQ(device.PipelineDestructionCount, 2u);
     }
 
+    TEST(PipelineCacheTests, ReplacementIsTransactionalAndLeavesOtherShadersAlone)
+    {
+        MockGraphicsDevice device;
+        PipelineCache::Init(device);
+        MockShader oldStage({ 42, 1, RHI::ShaderStage::Vertex });
+        MockShader newStage({ 42, 2, RHI::ShaderStage::Vertex });
+        MockShader unrelated({ 77, 1, RHI::ShaderStage::Vertex });
+        RHI::PipelineDesc desc, other;
+        desc.VertexShader = &oldStage;
+        other.VertexShader = &unrelated;
+        auto initial = PipelineCache::AcquirePipeline(desc);
+        auto untouched = PipelineCache::AcquirePipeline(other);
+        auto resolve = [&](RHI::ShaderIdentity identity) {
+            EXPECT_EQ(identity.StableID, 42u);
+            return &newStage;
+        };
+        device.NextPipelineValid = false;
+        EXPECT_FALSE(PipelineCache::PrepareReplacement(42, resolve));
+        EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
+        device.NextPipelineValid = true;
+        auto commit = PipelineCache::PrepareReplacement(42, resolve);
+        ASSERT_TRUE(commit);
+        EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
+        commit();
+        desc.VertexShader = &newStage;
+        EXPECT_NE(PipelineCache::AcquirePipeline(desc), initial);
+        EXPECT_EQ(PipelineCache::AcquirePipeline(other), untouched);
+        EXPECT_EQ(device.PipelineCreationCount, 4u);
+        EXPECT_TRUE(initial->IsValid());
+        PipelineCache::Shutdown();
+    }
+
     TEST(PipelineCacheTests, DoesNotCacheInvalidPipelines)
     {
         MockGraphicsDevice device;
