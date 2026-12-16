@@ -145,6 +145,11 @@ namespace Mixture::Tests
         RHI::TextureDesc texture;
         texture.PixelFormat = RHI::Format::R32G32B32_FLOAT;
         EXPECT_FALSE(device->CreateTexture(texture, {}));
+        texture.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+        const std::array<std::byte, 3> truncated{};
+        EXPECT_FALSE(device->CreateTexture(texture, truncated));
+        texture.Usage = RHI::TextureUsage::DepthStencilAttachment;
+        EXPECT_FALSE(device->CreateTexture(texture, {}));
         EXPECT_FALSE(device->CreateBuffer({}, {}));
         EXPECT_FALSE(device->CreatePipeline({}));
         const auto stage = RHI::ShaderStage::Vertex;
@@ -152,12 +157,18 @@ namespace Mixture::Tests
         EXPECT_FALSE(device->CreateShader(Source.data(), Source.size(), stage, {}, {}));
     }
 
-    TEST_P(MetalGraphicsTests, ClearThenSampleWithDepthTest)
+    TEST_P(MetalGraphicsTests, SampleWithDepthTest)
     {
         RHI::TextureDesc color;
         color.Width = color.Height = 4;
         color.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::Sampled;
-        auto source = device->CreateTexture(color, {});
+        // Use distinct rows for the upload cases to catch incorrect pitch.
+        std::array<uint8_t, 4 * 4 * 4> texels{};
+        texels[4 * 5 + 1] = texels[4 * 5 + 3] = 255;
+        const bool upload = !GetParam().indexed;
+        auto source = upload
+            ? device->CreateTexture(color, std::as_bytes(std::span(texels)))
+            : device->CreateTexture(color, {});
         auto target = device->CreateTexture(color, {});
         auto depthDesc = color;
         depthDesc.PixelFormat = RHI::Format::D32_FLOAT;
@@ -188,8 +199,11 @@ namespace Mixture::Tests
         auto& attachment = pass.ColorAttachments.emplace_back();
         attachment.Image = source.get();
         attachment.ClearColor[1] = 1;
-        commands.BeginRendering(pass);
-        commands.EndRendering();
+        if (!upload)
+        {
+            commands.BeginRendering(pass);
+            commands.EndRendering();
+        }
 
         attachment.Image = target.get();
         attachment.ClearColor[1] = 0;
