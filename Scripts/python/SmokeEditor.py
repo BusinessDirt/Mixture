@@ -1,0 +1,55 @@
+"""Run a bounded editor session against disposable copies of the project assets."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def smoke(executable: Path) -> int:
+    assets = Path(__file__).resolve().parents[2] / "Assets"
+    env = os.environ.copy()
+    if sys.platform == "darwin":
+        env["MTL_DEBUG_LAYER"] = "1"
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        shutil.copytree(assets, root / "Assets", ignore=shutil.ignore_patterns("*.meta"))
+        shader = root / "Assets/Shader/Default.slang"
+        log = root / "editor.log"
+        with log.open("wb") as stream:
+            with subprocess.Popen([executable.resolve(), "--smoke-test"], cwd=root, env=env,
+                                  stdout=stream, stderr=subprocess.STDOUT) as editor:
+                deadline = time.monotonic() + 30
+                try:
+                    while editor.poll() is None and time.monotonic() < deadline:
+                        if shader.with_suffix(".slang.meta").exists():
+                            # Allow the initial decode and watcher scan to finish.
+                            time.sleep(1)
+                            with shader.open("a", encoding="utf-8") as file:
+                                file.write("\n// smoke test reload\n")
+                            break
+                        time.sleep(0.05)
+                    editor.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    editor.kill()
+                    editor.wait()
+                    print("Editor timed out", file=sys.stderr)
+                finally:
+                    if editor.poll() is None:
+                        editor.kill()
+        output = log.read_text(errors="replace")
+        print(output)
+        passed = (editor.returncode == 0 and "Editor smoke test passed" in output
+                  and "Reactive Reloading asset" in output and output.count("Reloaded Shader Asset") >= 2
+                  and "/ERROR]" not in output)
+        return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    raise SystemExit(smoke(parser.parse_args().executable))

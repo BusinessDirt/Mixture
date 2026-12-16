@@ -12,7 +12,10 @@ namespace Mixture
         explicit ExampleApp(const ApplicationDescription& appDescription)
             : Application(appDescription)
         {
-            PushLayer<MainLayer>();
+            bool smokeTest = false;
+            for (int i = 1; i < appDescription.Args.Count; ++i)
+                if (std::string_view(appDescription.Args[i]) == "--smoke-test") smokeTest = true;
+            PushLayer<MainLayer>(smokeTest);
             if (appDescription.EnableImGui) PushOverlay<UILayer>();
         }
     };
