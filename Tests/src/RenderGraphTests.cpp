@@ -215,6 +215,69 @@ namespace Mixture::Tests
         ExpectOrder(passes, { "First", "Second", "Third" });
     }
 
+    TEST(RenderGraphTests, ReusesOnlyLayoutAndRefreshesImportsAndCallbacks)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        HeadlessGraphicsContext context;
+        RHI::TextureDesc desc;
+        MockTexture first(desc), second(desc);
+        desc.Width = 256;
+        MockTexture resized(desc);
+        int a = 0, b = 0;
+        auto record = [&](MockTexture& texture, int& executions, bool extra) {
+            graph.Clear();
+            graph.ImportResource("Scene", &texture);
+            graph.AddPass<StatefulTestPass>("Stateful", executions);
+            if (extra) graph.AddPass<StatefulTestPass>("Extra", executions);
+            graph.Compile();
+            EXPECT_EQ(graph.GetPlan().Resources.front().ExternalTexture, &texture);
+            graph.Execute(nullptr, &context);
+            return graph.ReusedPlan();
+        };
+        EXPECT_FALSE(record(first, a, false));
+        EXPECT_TRUE(record(second, b, false));
+        EXPECT_EQ(a, 1);
+        EXPECT_EQ(b, 1);
+        EXPECT_FALSE(record(resized, b, false));
+        EXPECT_FALSE(record(resized, b, true));
+        EXPECT_TRUE(record(resized, b, true));
+        EXPECT_EQ(b, 6);
+    }
+
+    TEST(RenderGraphTests, AttachmentLoadInvalidatesCachedCullingAndLifetimes)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        auto record = [&](RHI::LoadOp load) {
+            graph.Clear();
+            auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+            auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+            graph.AddPass<int>("First", [&](RenderGraphBuilder& builder, int&) {
+                builder.Write(color);
+            }, execute);
+            graph.AddPass<int>("Second", [&](RenderGraphBuilder& builder, int&) {
+                RGAttachmentInfo info;
+                info.Handle = color;
+                info.LoadOp = load;
+                builder.Write(info);
+                builder.SetSideEffect();
+            }, execute);
+            graph.Compile();
+            return graph.GetPlan().Passes.size();
+        };
+        EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
+        EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
+        EXPECT_TRUE(graph.ReusedPlan());
+        EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
+        EXPECT_FALSE(graph.ReusedPlan());
+        EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
+        EXPECT_TRUE(graph.ReusedPlan());
+        EXPECT_EQ(graph.GetPlan().Resources.front().LastPassIndex, 1);
+        ASSERT_EQ(graph.GetPlan().Releases.size(), 2u);
+        EXPECT_EQ(graph.GetPlan().Releases.back().size(), 1u);
+    }
+
     TEST(RenderGraphTests, ExecutesClassBasedPasses)
     {
         MockGraphicsDevice device;

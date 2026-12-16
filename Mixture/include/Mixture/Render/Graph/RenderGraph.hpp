@@ -112,6 +112,7 @@ namespace Mixture
         size_t FrameAllocations() const { return m_Cache.FrameAllocations(); }
 
         /** Valid until the next graph mutation or Clear. */
+        bool ReusedPlan() const { return m_ReusedPlan; }
         const RGExecutionPlan& GetPlan() const { return m_Plan; }
 
         /** Writes graph diagnostics as JSON to an explicit caller-selected path. */
@@ -217,6 +218,18 @@ namespace Mixture
 
         friend class RenderGraphBuilder;
         Vector<Ref<void>> m_FrameResources;
+        // A single structural plan. No external resources, callbacks or arena pointers.
+        struct CachedPass { size_t RecordingIndex; Vector<RGBarrier> Barriers; };
+        struct CompiledLayout
+        {
+            Vector<uint64_t> Key;
+            Vector<CachedPass> Passes;
+            Vector<std::pair<int32_t, int32_t>> Lifetimes;
+            Vector<Vector<RGResourceHandle>> Releases;
+        };
+        CompiledLayout m_Layout;
+        Vector<uint64_t> m_Key;
+        bool m_ReusedPlan = false;
         RGExecutionPlan m_Plan;
         std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
         std::unordered_map<std::string, std::string> m_Aliases;

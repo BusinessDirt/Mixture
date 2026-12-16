@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include <cstdlib>
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/RenderStats.hpp"
 
@@ -328,6 +329,7 @@ namespace Mixture
 
     void RenderGraph::Clear()
     {
+        m_ReusedPlan = false;
         m_PassAllocator.Reset();
         m_FrameResources.clear();
         m_Plan.Passes.clear();
@@ -434,7 +436,79 @@ namespace Mixture
 
     void RenderGraph::Compile()
     {
-        m_Plan.Compile();
+        static const bool disableReuse = std::getenv("MIXTURE_DISABLE_PLAN_REUSE") != nullptr;
+        if (disableReuse)
+        {
+            m_Plan.Compile();
+            return;
+        }
+        // Compare exact, length-prefixed compiler inputs. Render targets,
+        // clear values and execution closures come from this frame.
+        m_Key.clear();
+        auto append = [this](auto value) { m_Key.push_back(static_cast<uint64_t>(value)); };
+        append(m_Plan.Resources.size());
+        for (const auto& node : m_Plan.Resources)
+        {
+            append(node.Handle.ID);
+            append(node.Type);
+            append(node.TextureDesc.Width);
+            append(node.TextureDesc.Height);
+            append(node.TextureDesc.PixelFormat);
+            append(node.TextureDesc.InitialState);
+            append(node.TextureDesc.Usage);
+            append(node.BufferDesc.Size);
+            append(node.BufferDesc.Usage);
+        }
+
+        auto& passes = m_Plan.Passes;
+        append(passes.size());
+        for (size_t i = 0; i < passes.size(); ++i)
+        {
+            auto& pass = passes[i];
+            pass.RecordingIndex = i;
+            append(pass.HasSideEffects);
+            append(pass.Reads.size());
+            for (auto handle : pass.Reads) append(handle.ID);
+            append(pass.Writes.size());
+            for (const auto& write : pass.Writes)
+            {
+                append(write.Handle.ID);
+                append(write.LoadOp);
+                append(write.StoreOp);
+            }
+            append(pass.BufferWrites.size());
+            for (auto handle : pass.BufferWrites) append(handle.ID);
+        }
+
+        m_ReusedPlan = m_Key == m_Layout.Key;
+        if (!m_ReusedPlan)
+        {
+            m_Plan.Compile();
+            CompiledLayout next;
+            next.Key = m_Key;
+            for (const auto& pass : passes) next.Passes.push_back({ pass.RecordingIndex, pass.Barriers });
+            for (const auto& node : m_Plan.Resources)
+                next.Lifetimes.emplace_back(node.FirstPassIndex, node.LastPassIndex);
+            next.Releases = m_Plan.Releases;
+            m_Layout = std::move(next);
+            return;
+        }
+
+        Vector<RGPassNode> ordered;
+        ordered.reserve(m_Layout.Passes.size());
+        for (const auto& pass : m_Layout.Passes)
+        {
+            auto& current = ordered.emplace_back(std::move(passes[pass.RecordingIndex]));
+            current.Barriers = pass.Barriers;
+        }
+        passes.swap(ordered);
+        for (size_t i = 0; i < m_Plan.Resources.size(); ++i)
+        {
+            auto& node = m_Plan.Resources[i];
+            node.FirstPassIndex = m_Layout.Lifetimes[i].first;
+            node.LastPassIndex = m_Layout.Lifetimes[i].second;
+        }
+        m_Plan.Releases = m_Layout.Releases;
     }
 
     void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
