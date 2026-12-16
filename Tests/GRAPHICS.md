@@ -74,3 +74,7 @@ were 0.679 and 0.677 ms. CPU timings varied more than the shared-case
 difference. Keep the small redundant binding check, retain order and avoid
 drawing multiple objects in a single instance batch without further evidence.
 No pixel equivalence measurement was made.
+
+With UI enabled, `--stress` also closes and reopens the viewport. The smoke
+layer checks that the backbuffer alias switches to the swapchain while
+closed and returns to a valid offscreen viewport after reopening.

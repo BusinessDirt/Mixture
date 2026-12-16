@@ -4,6 +4,7 @@
 #include "MainLayer.hpp"
 #include "UILayer.hpp"
 #include "SmokeLayer.hpp"
+#include "Panels/ViewportPanel.hpp"
 #include <cstdio>
 #include <chrono>
 
@@ -86,8 +87,8 @@ namespace Mixture
             }
             auto& scene = PushLayer<MainLayer>(smokeTest);
             if (benchmark && grid) PopulateMaterialGrid(*scene.GetScene(), distinct);
-            if (appDescription.EnableImGui) PushOverlay<UILayer>(scene.GetScene());
-            if (smokeTest && stress) PushOverlay<SmokeLayer>();
+            auto* ui = appDescription.EnableImGui ? &PushOverlay<UILayer>(scene.GetScene()) : nullptr;
+            if (smokeTest && stress) PushOverlay<SmokeLayer>(ui ? ui->GetPanel<ViewportPanel>() : nullptr);
             if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
         }
     };

@@ -78,7 +78,8 @@ def smoke(executable: Path, no_ui: bool = False, recovery: bool = False, stress:
                       and "Editor smoke test passed" in final and "/ERROR]" not in final)
         if stress:
             passed = (passed and "Smoke texture green" in output and "Smoke texture red" in output
-                      and "Smoke resize complete" in output)
+                      and "Smoke resize complete" in output
+                      and (no_ui or "Smoke viewport reopened" in output))
         if capture:
             passed = passed and "Metal frame captured" in output and capture.exists()
         return 0 if passed else 1
