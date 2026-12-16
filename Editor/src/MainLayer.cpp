@@ -112,6 +112,14 @@ namespace Mixture
 
     void MainLayer::OnUpdate(float dt)
     {
+        if (m_SmokeTest && (m_SmokeSeconds += dt) >= 3.0f)
+        {
+            if (m_DrewScene)
+                OPAL_INFO("Client", "Editor smoke test passed");
+            else
+                OPAL_ERROR("Client", "Editor smoke test failed to draw the scene");
+            Application::Get().Close();
+        }
         if (m_Scene)
         {
             m_Scene->OnUpdate(dt);
@@ -295,6 +303,7 @@ namespace Mixture
                         glm::mat4 modelMatrix = transform.GetTransform();
                         cmd->PushConstants(data.Pipeline, RHI::ShaderStage::Vertex, &modelMatrix, sizeof(modelMatrix));
                         cmd->Draw(m_VertexCount, 1, 0, 0);
+                        if (m_SmokeTest && m_SmokeSeconds >= 2.0f) m_DrewScene = true;
                     });
                 }
             }

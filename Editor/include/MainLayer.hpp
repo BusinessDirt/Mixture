@@ -48,7 +48,7 @@ namespace Mixture
     {
     public:
         OPAL_NON_COPIABLE(MainLayer);
-        MainLayer() : Layer("MainLayer") {}
+        explicit MainLayer(bool smokeTest = false) : Layer("MainLayer"), m_SmokeTest(smokeTest) {}
         ~MainLayer() override = default;
 
         void OnAttach() override;
@@ -63,6 +63,9 @@ namespace Mixture
         OPAL_NODISCARD Ref<Scene> GetScene() const { return m_Scene; }
 
     private:
+        bool m_SmokeTest = false;
+        float m_SmokeSeconds = 0.0f;
+        bool m_DrewScene = false;
         Ref<Scene> m_Scene;
         Ref<RHI::IBuffer> m_VertexBuffer;
         Vector<Ref<RHI::IBuffer>> m_CameraBuffers;

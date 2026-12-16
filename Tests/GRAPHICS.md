@@ -15,3 +15,7 @@ The offscreen fixture uses the engine device and command list without a window. 
 | Context acquisition, resize, frame reuse, presentation and idle wait | Hidden GLFW window with resize and slot reuse, missing drawable and queue idle | Windowed test required |
 
 For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. A native Vulkan readback path is still required. Keep device initialization failures distinct from unavailable hardware.
+
+## Editor smoke test
+
+From the repository root, run `python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor` after building the Release editor. The script starts a windowed session, modifies a temporary copy of Default.slang and checks for a watcher event, a second shader load, a scene draw late in the session and a clean exit. It enables Metal validation on macOS. The editor must have access to a window server. Hardware frame captures and texture-file reloads are separate checks.
