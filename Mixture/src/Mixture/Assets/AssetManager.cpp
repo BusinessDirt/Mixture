@@ -161,17 +161,29 @@ namespace Mixture
             std::lock_guard lock(m_CacheMutex);
             executor = m_Executor;
             if (!executor) return false;
+            uint32_t stableMagic = 0;
             if (replace)
             {
-                if (!m_LoadingAssets.contains(pending->ID) && !m_AssetCache.Contains(pending->ID))
-                    return false;
+                if (auto loading = m_LoadingAssets.find(pending->ID); loading != m_LoadingAssets.end())
+                    stableMagic = loading->second->Magic;
+                if (auto resident = m_AssetCache.Get(pending->ID))
+                    stableMagic = resident->GetMagic();
+                if (!stableMagic) return false;
                 DropPending(pending->ID);
                 m_LoadingAssets.insert_or_assign(pending->ID, pending);
             }
             else if (m_AssetCache.Contains(pending->ID)
                 || !m_LoadingAssets.try_emplace(pending->ID, pending).second) return true;
-            static std::atomic<uint32_t> nextMagic{ 1 };
-            do { pending->Magic = nextMagic++; } while (!pending->Magic);
+
+            if (stableMagic)
+            {
+                pending->Magic = stableMagic;
+            }
+            else
+            {
+                static std::atomic<uint32_t> nextMagic{ 1 };
+                do { pending->Magic = nextMagic++; } while (!pending->Magic);
+            }
         }
 
         try

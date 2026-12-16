@@ -369,6 +369,44 @@ TEST_F(AssetManagerTests, ShutdownJoinsActiveReadsBeforeReturning)
     std::filesystem::remove_all(root);
 }
 
+TEST_F(AssetManagerTests, HotReloadKeepsExistingHandleValid)
+{
+    auto& manager = AssetManager::Get();
+    const auto root = std::filesystem::temp_directory_path()
+        / ("MixtureHotReloadHandle-" + std::to_string(static_cast<uint64_t>(UUID())));
+    const auto shaderDir = root / "Shader";
+    const auto shaderPath = shaderDir / "Stable.spv";
+    std::filesystem::create_directories(shaderDir);
+    {
+        std::ofstream stream(shaderPath, std::ios::binary);
+        const std::array<char, 4> bytes{ 3, 2, 35, 7 };
+        stream.write(bytes.data(), bytes.size());
+    }
+
+    manager.SetAssetRoot(root);
+    const auto handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+    ASSERT_TRUE(handle.ID.IsValid());
+    manager.WaitForIdle();
+    auto initial = manager.GetResource<ShaderAsset>(handle);
+    ASSERT_TRUE(initial);
+    ASSERT_EQ(initial->GetBufferSize(), 4u);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    {
+        std::ofstream stream(shaderPath, std::ios::binary | std::ios::trunc);
+        const std::array<char, 8> bytes{ 3, 2, 35, 7, 1, 0, 0, 0 };
+        stream.write(bytes.data(), bytes.size());
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(650));
+    manager.WaitForIdle();
+
+    auto reloaded = manager.GetResource<ShaderAsset>(handle);
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(reloaded->GetBufferSize(), 8u);
+    manager.Shutdown();
+    std::filesystem::remove_all(root);
+}
+
 TEST_F(AssetManagerTests, ConcurrentRequestsShareOneCacheEntry)
 {
     AssetManager& manager = AssetManager::Get();
