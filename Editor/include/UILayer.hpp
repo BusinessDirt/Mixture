@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixture.hpp"
+#include "EditorContext.hpp"
 #include "Panels/IEditorPanel.hpp"
 
 #include <concepts>
@@ -11,7 +12,9 @@ namespace Mixture
     {
     public:
         OPAL_NON_COPIABLE(UILayer);
-        UILayer() : Layer("UILayer") {}
+        explicit UILayer(Ref<Scene> scene)
+            : Layer("UILayer"), m_Context(CreateRef<EditorContext>(std::move(scene))) {}
+        void SetScene(Ref<Scene> scene) { m_Context->SetScene(std::move(scene)); }
         ~UILayer() override = default;
 
         void OnAttach() override;
@@ -78,6 +81,12 @@ namespace Mixture
 
     private:
         Vector<Ref<IEditorPanel>> m_Panels;
+        Ref<EditorContext> m_Context;
+        void* PrepareViewport(uint32_t width, uint32_t height);
+        void ReleaseViewport();
+        Ref<RHI::ITexture> m_ViewportTexture;
+        void* m_ViewportTextureID = nullptr;
+        uint32_t m_TextureWidth = 0, m_TextureHeight = 0;
         RGResourceHandle m_CurrentViewportTarget;
         bool m_IsAttached = false;
         bool m_ResetLayoutRequested = false;

@@ -1,4 +1,5 @@
 #pragma once
+#include "EditorContext.hpp"
 
 /**
  * @file SceneHierarchyPanel.hpp
@@ -21,19 +22,16 @@ namespace Mixture
     class SceneHierarchyPanel final : public IEditorPanel
     {
     public:
-        explicit SceneHierarchyPanel(Ref<Scene> context = nullptr);
+        explicit SceneHierarchyPanel(Ref<EditorContext> context);
         ~SceneHierarchyPanel() override = default;
 
         void OnDrawImGui() override;
 
-        /** Sets the active scene context for the panel. */
-        void SetContext(const Ref<Scene>& context);
-
         /** Gets the active scene context. */
-        OPAL_NODISCARD Ref<Scene> GetContext() const { return m_Context; }
+        OPAL_NODISCARD Ref<Scene> GetContext() const { return m_Context->GetScene(); }
 
         /** Gets the currently selected entity handle. */
-        OPAL_NODISCARD Entity GetSelectedEntity() const { return m_SelectedEntity; }
+        OPAL_NODISCARD Entity GetSelectedEntity() const { return m_Context->GetSelectedEntity(); }
 
         /** Sets the selected entity. */
         void SetSelectedEntity(Entity entity);
@@ -51,7 +49,6 @@ namespace Mixture
         void DrawEntityNode(Entity entity);
 
     private:
-        Ref<Scene> m_Context;
-        Entity m_SelectedEntity;
+        Ref<EditorContext> m_Context;
     };
 }

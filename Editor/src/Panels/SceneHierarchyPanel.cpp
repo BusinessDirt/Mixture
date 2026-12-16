@@ -5,79 +5,51 @@
 
 namespace Mixture
 {
-    SceneHierarchyPanel::SceneHierarchyPanel(Ref<Scene> context)
-        : IEditorPanel("Scene Hierarchy", true)
+    SceneHierarchyPanel::SceneHierarchyPanel(Ref<EditorContext> context)
+        : IEditorPanel("Scene Hierarchy", true), m_Context(std::move(context))
     {
-        SetContext(context);
-    }
-
-    void SceneHierarchyPanel::SetContext(const Ref<Scene>& context)
-    {
-        m_Context = context;
-        ClearSelection();
-
-        // If no context provided, initialize default scene with sample entities
-        if (!m_Context)
-        {
-            m_Context = Scene::Create("Main Scene");
-            
-            auto camera = m_Context->CreateEntity("Main Camera");
-            camera.AddComponent<CameraComponent>();
-            camera.GetComponent<TransformComponent>().Position = { 0.0f, 0.0f, 5.0f };
-
-            auto light = m_Context->CreateEntity("Point Light");
-            light.AddComponent<LightComponent>();
-            light.GetComponent<TransformComponent>().Position = { 2.0f, 4.0f, 2.0f };
-
-            auto cube = m_Context->CreateEntity("Cube");
-            cube.AddComponent<MeshRendererComponent>();
-        }
     }
 
     Entity SceneHierarchyPanel::CreateEntity(const std::string& name)
     {
-        if (!m_Context)
-        {
-            SetContext(nullptr);
-        }
-        return m_Context->CreateEntity(name);
+        return GetContext() ? GetContext()->CreateEntity(name) : Entity{};
     }
 
     void SceneHierarchyPanel::DeleteEntity(Entity entity)
     {
-        if (m_SelectedEntity == entity)
+        if (GetSelectedEntity() == entity)
         {
             ClearSelection();
         }
 
-        if (m_Context && entity.IsValid())
+        if (GetContext() && entity.GetScene() == GetContext().get() && entity.IsValid())
         {
-            m_Context->DestroyEntity(entity);
+            GetContext()->DestroyEntity(entity);
         }
     }
 
     void SceneHierarchyPanel::SetSelectedEntity(Entity entity)
     {
-        m_SelectedEntity = entity;
+        m_Context->Select(entity);
     }
 
     void SceneHierarchyPanel::ClearSelection()
     {
-        m_SelectedEntity = Entity{};
+        m_Context->Select({});
     }
 
     void SceneHierarchyPanel::OnDrawImGui()
     {
         ImGui::Begin(m_Name.c_str(), &m_IsOpen);
 
-        if (!m_Context)
+        if (!GetContext())
         {
             ImGui::TextDisabled("No Active Scene Context");
             ImGui::End();
             return;
         }
 
-        auto rootEntities = m_Context->GetRootEntities();
+        auto rootEntities = GetContext()->GetRootEntities();
         for (auto& entity : rootEntities)
         {
             DrawEntityNode(entity);
@@ -131,7 +103,7 @@ namespace Mixture
             name = entity.GetComponent<TagComponent>().Name;
         }
 
-        ImGuiTreeNodeFlags flags = (m_SelectedEntity == entity ? ImGuiTreeNodeFlags_Selected : 0) | ImGuiTreeNodeFlags_OpenOnArrow;
+        ImGuiTreeNodeFlags flags = (GetSelectedEntity() == entity ? ImGuiTreeNodeFlags_Selected : 0) | ImGuiTreeNodeFlags_OpenOnArrow;
         flags |= ImGuiTreeNodeFlags_SpanAvailWidth;
 
         auto children = entity.GetChildren();

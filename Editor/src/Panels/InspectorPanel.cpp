@@ -6,8 +6,8 @@
 
 namespace Mixture
 {
-    InspectorPanel::InspectorPanel(std::shared_ptr<SceneHierarchyPanel> hierarchyPanel)
-        : IEditorPanel("Inspector", true), m_HierarchyPanel(std::move(hierarchyPanel))
+    InspectorPanel::InspectorPanel(Ref<EditorContext> context)
+        : IEditorPanel("Inspector", true), m_Context(std::move(context))
     {
     }
 
@@ -15,7 +15,7 @@ namespace Mixture
     {
         ImGui::Begin(m_Name.c_str(), &m_IsOpen);
 
-        Entity selectedEntity = m_HierarchyPanel ? m_HierarchyPanel->GetSelectedEntity() : Entity{};
+        Entity selectedEntity = m_Context ? m_Context->GetSelectedEntity() : Entity{};
 
         if (selectedEntity.IsValid())
         {
