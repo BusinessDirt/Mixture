@@ -46,7 +46,9 @@ jobs:
     needs: quick
     if: inputs.scope == 'tests' || inputs.scope == 'full'
     timeout-minutes: 35
-    name: Build on ${{ matrix.os }}
+    # Preserve the three check names required by the master ruleset. Each
+    # status represents a real build on its OS. Runner versions stay pinned.
+    name: Build on ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu-latest' || startsWith(matrix.os, 'windows-') && 'windows-latest' || matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -54,7 +56,7 @@ jobs:
         os: ${{ fromJSON(inputs.platform == 'all' && '["ubuntu-24.04","windows-2022","macos-latest"]' || format('[{0}]', toJSON(inputs.platform))) }}
 
     steps:
-    - name: Checkout Repository
+    - name: Checkout repository on ${{ matrix.os }}
       uses: actions/checkout@v4
 
     - name: Install Linux build dependencies
@@ -72,7 +74,7 @@ jobs:
 
     # Both backends use Slang from the SDK.
     - name: Install Vulkan SDK
-      uses: jakoch/install-vulkan-sdk-action@v1
+      uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1
       with:
         vulkan_version: 1.4.335.0
         cache: true
