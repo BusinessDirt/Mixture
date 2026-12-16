@@ -70,6 +70,38 @@ namespace Mixture {
         return pipeline;
     }
 
+    std::function<void()> PipelineCache::PrepareReplacement(uint64_t id,
+        const std::function<RHI::IShader*(RHI::ShaderIdentity)>& resolve)
+    {
+        std::lock_guard lock(s_Mutex);
+        decltype(s_Cache) replacements;
+        for (const auto& [key, pipeline] : s_Cache)
+        {
+            if (key.VertexShader.StableID != id && key.FragmentShader.StableID != id) continue;
+            RHI::PipelineDesc desc;
+            desc.VertexShader = resolve(key.VertexShader);
+            if (key.FragmentShader) desc.FragmentShader = resolve(key.FragmentShader);
+            if (!desc.VertexShader || (key.FragmentShader && !desc.FragmentShader)) return {};
+            desc.Rasterizer = key.Rasterizer;
+            desc.DepthStencil = key.DepthStencil;
+            desc.Blend = key.Blend;
+            desc.Topology = key.Topology;
+            desc.ColorAttachmentFormats = key.ColorAttachmentFormats;
+            desc.DepthAttachmentFormat = key.DepthAttachmentFormat;
+            auto next = s_Device->CreatePipeline(desc);
+            if (!next || !next->IsValid()) return {};
+            replacements.emplace(MakeKey(desc), std::move(next));
+        }
+
+        return [id, replacements = std::move(replacements)]() mutable {
+            std::lock_guard lock(s_Mutex);
+            std::erase_if(s_Cache, [id](const auto& entry) {
+                return entry.first.VertexShader.StableID == id || entry.first.FragmentShader.StableID == id;
+            });
+            s_Cache.merge(replacements);
+        };
+    }
+
     void PipelineCache::InvalidateShader(uint64_t stableShaderID)
     {
         if (stableShaderID == 0) return;

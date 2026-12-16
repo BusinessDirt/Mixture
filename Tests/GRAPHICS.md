@@ -25,3 +25,10 @@ From the repository root, run `python3 Scripts/python/SmokeEditor.py bin/Release
 Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor`. The [M2 baseline](Benchmarks/metal-m2-release.json) uses the default 1280 × 720 editor, one cube, default lights, UI and Metal. Each of three fresh processes loads a disposable asset tree, waits for the first scene draw, skips 120 frames and measures 600. System file caches are left warm.
 
 Startup measures static initialization through the first update. First draw measures the additional wait for scene and shader readiness. CPU rendering covers graph construction through submission after drawable acquisition. GPU time comes from completed Metal submissions and is null when unavailable. Transient allocations count graph cache misses that created resources. Peak RAM is the maximum sampled process resident memory. Frame time includes presentation pacing. Compare the same machine and workload without competing builds.
+
+For a failed-then-repaired shader edit, pass `--recovery` to
+`Scripts/python/SmokeEditor.py`. Add `--no-ui` to exercise the scene without
+ImGui. The script edits only disposable assets and checks for scene draws
+before and after the expected compiler error and after generation 2 commits.
+The pipeline cache test separately rejects a failed device pipeline and checks
+that an unrelated shader's pipeline stays cached.

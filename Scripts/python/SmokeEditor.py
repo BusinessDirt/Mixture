@@ -10,7 +10,7 @@ import tempfile
 import time
 
 
-def smoke(executable: Path, no_ui: bool = False) -> int:
+def smoke(executable: Path, no_ui: bool = False, recovery: bool = False) -> int:
     assets = Path(__file__).resolve().parents[2] / "Assets"
     env = os.environ.copy()
     if sys.platform == "darwin":
@@ -29,6 +29,11 @@ def smoke(executable: Path, no_ui: bool = False) -> int:
                         if shader.with_suffix(".slang.meta").exists():
                             # Allow the initial decode and watcher scan to finish.
                             time.sleep(1)
+                            if recovery:
+                                original = shader.read_bytes()
+                                shader.write_bytes(b"invalid shader !!!")
+                                time.sleep(1.25)
+                                shader.write_bytes(original)
                             with shader.open("a", encoding="utf-8") as file:
                                 file.write("\n// smoke test reload\n")
                             break
@@ -46,6 +51,15 @@ def smoke(executable: Path, no_ui: bool = False) -> int:
         passed = (editor.returncode == 0 and "Editor smoke test passed" in output
                   and "Reactive Reloading asset" in output and output.count("Reloaded Shader Asset") >= 2
                   and "/ERROR]" not in output)
+        if recovery:
+            initial, failed, after = output.partition("Shader Compilation Failed")
+            fallback, restored, final = after.partition("generation 2")
+            unexpected = [line for line in output.splitlines() if "/ERROR]" in line
+                          and "Shader compile error" not in line and "Shader Compilation Failed" not in line]
+            passed = (not unexpected and editor.returncode == 0 and "generation 1" in initial
+                      and "Smoke scene draw" in initial and failed and restored
+                      and "Smoke scene draw" in fallback and "Smoke scene draw" in final
+                      and "Editor smoke test passed" in final and "/ERROR]" not in final)
         return 0 if passed else 1
 
 
@@ -53,5 +67,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--no-ui", action="store_true")
+    parser.add_argument("--recovery", action="store_true")
     args = parser.parse_args()
-    raise SystemExit(smoke(args.executable, args.no_ui))
+    raise SystemExit(smoke(args.executable, args.no_ui, args.recovery))

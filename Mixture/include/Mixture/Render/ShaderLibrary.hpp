@@ -67,7 +67,7 @@ namespace Mixture
 
     private:
         static RHI::IGraphicsDevice* s_Device;
-        static AssetManager::ReloadCallbackHandle s_ReloadCallbackHandle;
+        static AssetManager::CommitUpload Prepare(const Ref<IAsset>& candidate);
         static std::unordered_map<ShaderCacheKey, Ref<RHI::IShader>, ShaderCacheKeyHash> s_Cache;
         static std::unordered_map<UUID, uint64_t> s_Versions;
         static std::mutex s_Mutex;
