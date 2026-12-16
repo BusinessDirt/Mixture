@@ -355,47 +355,15 @@ namespace Mixture
             return AssetHandle{ UUID::Invalid(), 0 };
         }
 
-        // Note: Checking file existence on disk is slow and blocking.
-        // Optimally, we would trust the registry or metadata, but for now we keep it.
-        // However, we should avoid doing it inside a lock if possible.
-
-        // Try to load existing Metadata (Blocking I/O but small)
-        // We do this BEFORE locking because it involves I/O.
         if (!metadata.ID.IsValid())
         {
             ++m_MetadataFileAccessCount;
-            metadata.Type = type;
+            if (!AssetSerializer::ResolveMetadata(*fullPath, type, metadata))
+            {
+                OPAL_ERROR("AssetManager", "Cannot resolve asset or metadata for '{}'", fullPath->string());
+                return AssetHandle{ UUID::Invalid(), 0 };
+            }
             metadata.FilePath = resolvedPath;
-
-            if (AssetSerializer::HasMetadata(*fullPath))
-            {
-                AssetMetadata loadedMeta;
-                if (!AssetSerializer::TryLoadMetadata(*fullPath, loadedMeta) || loadedMeta.Type != type)
-                {
-                    OPAL_ERROR("AssetManager", "Invalid or mismatched asset metadata: {}.meta", fullPath->string());
-                    return AssetHandle{ UUID::Invalid(), 0 };
-                }
-                metadata.ID = loadedMeta.ID;
-            }
-
-            // If no ID (no metadata), generate new and save it
-            if (!metadata.ID.IsValid())
-            {
-                if (!std::filesystem::exists(*fullPath))
-                {
-                    OPAL_ERROR("AssetManager", "Asset file not found: {}", fullPath->string());
-                    return AssetHandle{ UUID(0), 0 };
-                }
-
-                metadata.ID = UUID();
-
-                AssetMetadata writeMeta = metadata;
-                writeMeta.FilePath = *fullPath;
-
-                AssetSerializer::WriteMetadata(writeMeta);
-                OPAL_INFO("AssetManager", "Generated new metadata for '{}' (ID: {})", resolvedPath.string(), (uint64_t)metadata.ID);
-            }
-
             if (!AssetRegistry::Get().RegisterAsset(metadata))
                 return AssetHandle{ UUID::Invalid(), 0 };
         }

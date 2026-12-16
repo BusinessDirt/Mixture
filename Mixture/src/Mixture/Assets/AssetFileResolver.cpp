@@ -48,45 +48,28 @@ namespace Mixture
             std::filesystem::path m_Root;
         };
 
-#if defined(OPAL_PLATFORM_DARWIN)
+    }
 
-    class AppBundleAssetFileResolver final : public IAssetFileResolver
+    std::filesystem::path IAssetFileResolver::DefaultRoot()
     {
-    public:
-        AppBundleAssetFileResolver() : m_Resolver(GetBundleAssetRoot()) {}
-
-        std::optional<std::filesystem::path> Resolve(AssetType type, const std::filesystem::path& path) const override
-        {
-            return m_Resolver.Resolve(type, path);
-        }
-
-    private:
-        FileSystemAssetFileResolver m_Resolver;
-
-        static std::filesystem::path GetBundleAssetRoot()
+        const std::filesystem::path local = "Assets";
+#if defined(OPAL_PLATFORM_DARWIN)
+        if (!std::filesystem::is_directory(local))
         {
             char path[PATH_MAX];
             uint32_t size = sizeof(path);
             if (_NSGetExecutablePath(path, &size) == 0)
             {
-                std::filesystem::path exePath = std::filesystem::weakly_canonical(path);
-                // Steps back from App.app/Contents/MacOS/App to App.app/Contents/Resources/Assets
-                return exePath.parent_path().parent_path() / "Resources" / "Assets";
+                const auto executable = std::filesystem::weakly_canonical(path);
+                return executable.parent_path().parent_path() / "Resources" / "Assets";
             }
-
-            // Fallback just in case
-            return std::filesystem::path("Assets");
         }
-    };
-#endif // defined(OPAL_PLATFORM_DARWIN)
+#endif
+        return local;
     }
 
     Ref<IAssetFileResolver> IAssetFileResolver::Create(const std::filesystem::path& root)
     {
-#if defined(OPAL_PLATFORM_DARWIN)
-        return CreateRef<AppBundleAssetFileResolver>();
-#else
         return CreateRef<FileSystemAssetFileResolver>(root);
-#endif
     }
 }
