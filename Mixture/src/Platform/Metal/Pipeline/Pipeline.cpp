@@ -80,14 +80,26 @@ namespace Mixture::Metal
 
             for (const auto& [st, name] : refl->EntryPoints) m_ReflectionData.EntryPoints[st] = name;
 
+            for (const auto* resources : { &refl->UniformBuffers, &refl->Textures })
+            {
+                for (const auto& resource : *resources)
+                {
+                    auto& slots = m_Slots[{ resource.Type, resource.Binding, resource.Set }];
+                    auto& slot = stage == RHI::ShaderStage::Vertex ? slots.Vertex : slots.Fragment;
+                    slot = resource.NativeBinding.value_or(resource.Binding);
+                }
+            }
+
             MergeResources(m_ReflectionData.UniformBuffers, refl->UniformBuffers);
             MergeResources(m_ReflectionData.StorageBuffers, refl->StorageBuffers);
             MergeResources(m_ReflectionData.Textures, refl->Textures);
             MergeResources(m_ReflectionData.StorageImages, refl->StorageImages);
             MergeResources(m_ReflectionData.Samplers, refl->Samplers);
 
-            for (const auto& pc : refl->PushConstants)
+            for (auto pc : refl->PushConstants)
             {
+                pc.ShaderStage &= static_cast<uint32_t>(stage);
+                if (!pc.ShaderStage) continue;
                 const auto it = std::find_if(m_ReflectionData.PushConstants.begin(), m_ReflectionData.PushConstants.end(),
                     [&](const auto& existing) {
                         return existing.Binding == pc.Binding && existing.Offset == pc.Offset && existing.Size == pc.Size;
@@ -116,6 +128,13 @@ namespace Mixture::Metal
                 }
             }
         }
+    }
+
+    Pipeline::Slots Pipeline::ResolveSlots(ShaderReflectionData::ResourceType type,
+        uint32_t binding, uint32_t set) const
+    {
+        const auto it = m_Slots.find({ type, binding, set });
+        return it == m_Slots.end() ? Slots{} : it->second;
     }
 
     const ShaderReflectionData::PushConstant* Pipeline::FindPushConstant(RHI::ShaderStage stage, uint32_t size) const

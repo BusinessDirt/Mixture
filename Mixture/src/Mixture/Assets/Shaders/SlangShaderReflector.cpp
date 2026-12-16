@@ -143,7 +143,10 @@ namespace Mixture
 
             data.UniformBuffers.push_back(std::move(resource));
         }
-        else if (type->getKind() == slang::TypeReflection::Kind::TextureBuffer)
+        else if (type->getKind() == slang::TypeReflection::Kind::TextureBuffer
+            || (type->getKind() == slang::TypeReflection::Kind::Resource
+                && (type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK) >= SLANG_TEXTURE_1D
+                && (type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK) <= SLANG_TEXTURE_CUBE))
         {
             if (type->getResourceAccess() == SLANG_RESOURCE_ACCESS_READ_WRITE)
             {

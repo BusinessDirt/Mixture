@@ -755,3 +755,33 @@ TEST_F(AssetManagerTests, ShaderCompilerPropagatesFailure)
     EXPECT_TRUE(result.Bytecode.empty());
     EXPECT_FALSE(result.Diagnostics.empty());
 }
+
+TEST(ShaderCompilerTests, MetalRetainsLogicalSetsAndDistinctNativeSlots)
+{
+    if (!ShaderCompiler::IsAvailable()) GTEST_SKIP() << "Slang unavailable";
+    const auto result = ShaderCompiler::CompileDetailed(R"(
+        struct Data { float4 value; };
+        [[vk::binding(0,0)]] ConstantBuffer<Data> camera;
+        [[vk::binding(0,1)]] ConstantBuffer<Data> material;
+        [[vk::binding(2,1)]] ConstantBuffer<Data> lights;
+        [[vk::binding(3,1)]] Texture2D<float4> image;
+        [shader("pixel")] float4 shade() : SV_Target {
+            return camera.value + material.value + lights.value + image.Load(int3(0,0,0));
+        }
+    )", RHI::GraphicsAPI::Metal);
+    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+    const auto& buffers = result.Reflection.UniformBuffers;
+    ASSERT_EQ(buffers.size(), 3u);
+    EXPECT_EQ(buffers[0].Set, 0u);
+    EXPECT_EQ(buffers[1].Set, 1u);
+    EXPECT_EQ(buffers[1].Binding, 0u);
+    EXPECT_EQ(buffers[2].Set, 1u);
+    EXPECT_EQ(buffers[2].Binding, 2u);
+    for (const auto& resource : buffers) ASSERT_TRUE(resource.NativeBinding.has_value());
+    EXPECT_NE(buffers[0].NativeBinding, buffers[1].NativeBinding);
+    EXPECT_NE(buffers[0].NativeBinding, buffers[2].NativeBinding);
+    EXPECT_NE(buffers[1].NativeBinding, buffers[2].NativeBinding);
+    ASSERT_EQ(result.Reflection.Textures.size(), 1u);
+    EXPECT_EQ(result.Reflection.Textures.front().Set, 1u);
+    EXPECT_EQ(result.Reflection.Textures.front().Binding, 3u);
+}

@@ -23,12 +23,12 @@ namespace Mixture::Tests
             #include <metal_stdlib>
             using namespace metal;
             struct Out { float4 position [[position]]; float size [[point_size]]; };
-            vertex Out fullscreen(uint i [[vertex_id]]) {
+            vertex Out fullscreen(uint i [[vertex_id]], constant float& z [[buffer(4)]]) {
                 float2 p[] = { {-0.75,0.75}, {0.75,0.75}, {-0.75,-0.75}, {0.75,-0.75} };
-                return {float4(p[i - 1], 0.5, 1), 1.0};
+                return {float4(p[i - 1], z, 1), 1.0};
             }
-            fragment float4 copyPixel(texture2d<float, access::read> src [[texture(0)]]) {
-                return src.read(uint2(1,1));
+            fragment float4 copyPixel(texture2d<float, access::read> src [[texture(0)]], constant float& scale [[buffer(2)]]) {
+                return src.read(uint2(1,1)) * scale;
             }
         )";
 
@@ -54,11 +54,13 @@ namespace Mixture::Tests
                 ASSERT_NE(device->GetCommandQueue(), nullptr);
                 reflection.EntryPoints[RHI::ShaderStage::Vertex] = "fullscreen";
                 reflection.EntryPoints[RHI::ShaderStage::Fragment] = "copyPixel";
-                reflection.Textures.push_back({ "src", ShaderReflectionData::ResourceType::SampledImage, 0, 0, 0, 1 });
+                reflection.PushConstants.push_back({ "depth", 0, 4, static_cast<uint32_t>(RHI::ShaderStage::Vertex), 4 });
+                reflection.PushConstants.push_back({ "scale", 0, 4, static_cast<uint32_t>(RHI::ShaderStage::Fragment), 2 });
                 auto shader = [&](RHI::ShaderStage stage) {
                     return device->CreateShader(Source.data(), Source.size(), stage, { 1, 1, stage }, reflection);
                 };
                 vertex = shader(RHI::ShaderStage::Vertex);
+                reflection.Textures.push_back({ "src", ShaderReflectionData::ResourceType::SampledImage, 2, 4, 0, 1, 0 });
                 fragment = shader(RHI::ShaderStage::Fragment);
                 ASSERT_TRUE(vertex && fragment);
             }
@@ -212,7 +214,10 @@ namespace Mixture::Tests
         pass.DepthAttachment = &depthAttachment;
         commands.BeginRendering(pass);
         commands.BindPipeline(pipeline.get());
-        commands.SetTexture(0, source.get());
+        commands.SetTexture(4, source.get(), 2);
+        constexpr float z = 0.5f, scale = 1.0f;
+        commands.PushConstants(pipeline.get(), RHI::ShaderStage::Vertex, &z, sizeof(z));
+        commands.PushConstants(pipeline.get(), RHI::ShaderStage::Fragment, &scale, sizeof(scale));
         if (GetParam().indexed)
         {
             commands.BindIndexBuffer(index.get());
