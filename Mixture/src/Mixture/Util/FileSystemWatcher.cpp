@@ -57,7 +57,11 @@ namespace Mixture
     {
         if (!m_Running) return;
 
-        m_Running = false;
+        {
+            std::lock_guard lock(m_WaitMutex);
+            m_Running = false;
+        }
+        m_StopRequested.notify_one();
         if (m_Thread.joinable()) m_Thread.join();
     }
 
@@ -66,9 +70,10 @@ namespace Mixture
         Opal::LogRegistry::SetThreadName("Watcher");
         while (m_Running)
         {
-            // Wait for a bit to avoid high CPU usage
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
+            std::unique_lock lock(m_WaitMutex);
+            if (m_StopRequested.wait_for(lock, std::chrono::milliseconds(500),
+                [this] { return !m_Running; })) return;
+            lock.unlock();
             ScanOnce();
         }
     }

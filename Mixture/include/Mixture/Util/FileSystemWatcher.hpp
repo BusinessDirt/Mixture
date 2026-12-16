@@ -1,4 +1,6 @@
 #pragma once
+#include <condition_variable>
+#include <mutex>
 
 /**
  * @file FileSystemWatcher.hpp
@@ -88,6 +90,8 @@ namespace Mixture
         bool m_Recursive;
 
         std::atomic<bool> m_Running;
+        std::mutex m_WaitMutex;
+        std::condition_variable m_StopRequested;
         std::thread m_Thread;
 
         // Map of filepath string to last write time
