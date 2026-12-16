@@ -1,5 +1,5 @@
 #pragma once
-#include "EditorContext.hpp"
+#include "../EditorContext.hpp"
 
 /**
  * @file SceneHierarchyPanel.hpp
