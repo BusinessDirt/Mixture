@@ -181,7 +181,7 @@ namespace Mixture::Metal
         }
 
         MTL::RenderPipelineDescriptor* pipeDesc = MTL::RenderPipelineDescriptor::alloc()->init();
-        MTL::VertexDescriptor* vertexDesc = MTL::VertexDescriptor::alloc()->init();
+        auto vertexDesc = NS::TransferPtr(MTL::VertexDescriptor::alloc()->init());
 
         if (!desc.VertexShader)
         {
@@ -222,7 +222,7 @@ namespace Mixture::Metal
             vertexDesc->layouts()->object(vertexBufferIndex)->setStepRate(1);
         }
 
-        pipeDesc->setVertexDescriptor(vertexDesc);
+        pipeDesc->setVertexDescriptor(vertexDesc.get());
 
         if (desc.FragmentShader)
         {

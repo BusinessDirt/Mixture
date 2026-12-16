@@ -80,6 +80,7 @@ namespace Mixture::Metal
 		void WaitForIdle() override {}
 
 	private:
+        bool SupportsFormat(RHI::Format format) const;
 		MTL::Device* m_Device = nullptr;
 		MTL::CommandQueue* m_CommandQueue = nullptr;
 	};

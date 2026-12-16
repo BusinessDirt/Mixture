@@ -27,7 +27,7 @@ namespace Mixture::Metal
         RHI::ShaderStage GetStage() const override { return m_Stage; }
         RHI::ShaderIdentity GetIdentity() const override { return m_Identity; }
 
-        const ShaderReflectionData* GetReflectionData() const { return m_ReflectionData; }
+        const ShaderReflectionData* GetReflectionData() const { return &m_ReflectionData; }
         bool IsValid() const { return m_Function != nullptr; }
 
         MTL::Function* GetFunction() const { return m_Function; }
@@ -36,7 +36,7 @@ namespace Mixture::Metal
     private:
         Ref<Device> m_Device;
         RHI::ShaderStage m_Stage;
-        const ShaderReflectionData* m_ReflectionData;
+        ShaderReflectionData m_ReflectionData;
         RHI::ShaderIdentity m_Identity;
         MTL::Library* m_Library = nullptr;
         MTL::Function* m_Function = nullptr;

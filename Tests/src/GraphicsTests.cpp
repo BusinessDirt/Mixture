@@ -61,6 +61,21 @@ namespace Mixture::Tests
         };
     }
 
+    TEST(MetalGraphicsTestsInvalid, InvalidDescriptorsFailBeforeEncoding)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto device = CreateRef<Metal::Device>();
+        if (!device->GetHandle()) GTEST_SKIP() << "Metal device unavailable";
+        RHI::TextureDesc texture;
+        texture.PixelFormat = RHI::Format::R32G32B32_FLOAT;
+        EXPECT_FALSE(device->CreateTexture(texture, {}));
+        EXPECT_FALSE(device->CreateBuffer({}, {}));
+        EXPECT_FALSE(device->CreatePipeline({}));
+        const auto stage = RHI::ShaderStage::Vertex;
+        EXPECT_FALSE(device->CreateShader(nullptr, 0, stage, { 1, 1, stage }, {}));
+        EXPECT_FALSE(device->CreateShader(Source.data(), Source.size(), stage, {}, {}));
+    }
+
     TEST_P(MetalGraphicsTests, ClearThenSampleWithDepthTest)
     {
         RHI::TextureDesc color;

@@ -87,6 +87,7 @@ namespace Mixture
             auto shader = device->CreateShader(
                 shaderAsset->GetBufferPointer(), shaderAsset->GetBufferSize(), stage, identity,
                 shaderAsset->GetReflectionData());
+            if (!shader) return nullptr;
 
             RHI::IShader* result = nullptr;
             bool versionChanged = false;
