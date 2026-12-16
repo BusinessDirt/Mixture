@@ -8,6 +8,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Assets/AssetExecutor.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Assets/AssetFileResolver.hpp"
 #include "Mixture/Core/Memory/LRUCache.hpp"
@@ -50,7 +51,7 @@ namespace Mixture
         /**
          * @brief Initializes the AssetManager, registers loaders, and starts the I/O thread.
          */
-        void Init();
+        void Init(Scope<IAssetExecutor> executor = {});
 
         /**
          * @brief Shuts down the I/O thread and cleans up resources.
@@ -168,9 +169,10 @@ namespace Mixture
 
         void OnAssetChange(const std::filesystem::path& path, FileAction action);
         bool EnqueueLoad(LoadRequest request);
-        bool IsLoadCancelled(UUID id);
+        bool IsCurrent(const Ref<LoadRequest>& request);
         std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
-        void LoadAssetInternal(AssetType type, const std::filesystem::path& path, UUID id, uint32_t magic);
+        Ref<IAsset> Decode(const Ref<LoadRequest>& request);
+        void Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset);
         Ref<IAsset> GetAssetFromCache(UUID id);
 
     private:
@@ -193,19 +195,10 @@ namespace Mixture
         // Cache State
         std::mutex m_CacheMutex;
         LRUCache<UUID, Ref<IAsset>> m_AssetCache;
-        std::unordered_map<UUID, uint32_t> m_LoadingAssets; // Protected by m_CacheMutex
+        std::unordered_map<UUID, Ref<LoadRequest>> m_LoadingAssets; // Protected by m_CacheMutex
         std::unordered_map<AssetType, Scope<AssetSerializer>> m_Serializers;
 
-        // I/O Thread State
-        std::thread m_WorkerThread;
-        std::mutex m_QueueMutex;
-        std::condition_variable m_QueueCV;
-        std::condition_variable m_IdleCV;
-        std::queue<LoadRequest> m_LoadQueue;
-        std::unordered_set<UUID> m_CancelledLoads;
-        UUID m_ActiveLoadID = UUID::Invalid();
-        bool m_ActiveLoadCancellable = false;
-        std::atomic<bool> m_Running = false;
+        Ref<IAssetExecutor> m_Executor; // Protected by m_CacheMutex
 
         std::mutex m_CallbackMutex;
         std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
