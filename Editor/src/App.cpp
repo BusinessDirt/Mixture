@@ -83,6 +83,8 @@ namespace Mixture
         desc.API = RHI::GraphicsAPI::Vulkan;
 #endif
         desc.EnableImGui = true;
+        for (int i = 1; i < args.Count; ++i)
+            if (std::string_view(args[i]) == "--no-ui") desc.EnableImGui = false;
         desc.Args = args;
 
         const auto app = new ExampleApp(desc);

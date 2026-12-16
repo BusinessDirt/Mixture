@@ -10,7 +10,7 @@ import tempfile
 import time
 
 
-def smoke(executable: Path) -> int:
+def smoke(executable: Path, no_ui: bool = False) -> int:
     assets = Path(__file__).resolve().parents[2] / "Assets"
     env = os.environ.copy()
     if sys.platform == "darwin":
@@ -21,7 +21,7 @@ def smoke(executable: Path) -> int:
         shader = root / "Assets/Shader/Default.slang"
         log = root / "editor.log"
         with log.open("wb") as stream:
-            with subprocess.Popen([executable.resolve(), "--smoke-test"], cwd=root, env=env,
+            with subprocess.Popen([executable.resolve(), "--smoke-test"] + (["--no-ui"] if no_ui else []), cwd=root, env=env,
                                   stdout=stream, stderr=subprocess.STDOUT) as editor:
                 deadline = time.monotonic() + 30
                 try:
@@ -52,4 +52,6 @@ def smoke(executable: Path) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
-    raise SystemExit(smoke(parser.parse_args().executable))
+    parser.add_argument("--no-ui", action="store_true")
+    args = parser.parse_args()
+    raise SystemExit(smoke(args.executable, args.no_ui))
