@@ -4,8 +4,8 @@
 
 namespace Mixture
 {
-    StatsPanel::StatsPanel()
-        : IEditorPanel("Performance Stats", true)
+    StatsPanel::StatsPanel(const RenderStats& stats)
+        : IEditorPanel("Performance Stats", true), m_Stats(stats)
     {
         m_FrameTimeHistory.fill(16.6f);
     }
@@ -20,7 +20,7 @@ namespace Mixture
     {
         ImGui::Begin(m_Name.c_str(), &m_IsOpen);
 
-        const auto& stats = RenderStats::Get().GetStats();
+        const auto& stats = m_Stats.GetStats();
 
         float framerate = stats.FPS > 0.0f ? stats.FPS : ImGui::GetIO().Framerate;
         float frameTime = stats.FrameTimeMs > 0.0f ? stats.FrameTimeMs : (1000.0f / (framerate > 0.0f ? framerate : 60.0f));

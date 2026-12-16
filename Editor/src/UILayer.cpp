@@ -24,7 +24,7 @@ namespace Mixture
             RegisterPanel<ViewportPanel>();
             RegisterPanel<ContentBrowserPanel>();
             RegisterPanel<ConsolePanel>();
-            RegisterPanel<StatsPanel>();
+            RegisterPanel<StatsPanel>(Application::Get().GetRenderStats());
 
             for (auto& layer : Application::Get().GetLayerStack())
             {

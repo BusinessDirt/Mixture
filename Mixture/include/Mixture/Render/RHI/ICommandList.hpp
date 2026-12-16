@@ -10,6 +10,7 @@
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include "Mixture/Render/RHI/ResourceStates.hpp"
 
+#include "Mixture/Render/RenderStats.hpp"
 #include <vector>
 
 namespace Mixture::RHI
@@ -91,6 +92,10 @@ namespace Mixture::RHI
          * Virtual destructor.
          */
         virtual ~ICommandList() = default;
+
+        /** The frame owner outlives this list. Standalone lists use the legacy collector. */
+        void SetStats(RenderStats& stats) { m_Stats = &stats; }
+        RenderStats& Stats() const { return m_Stats ? *m_Stats : RenderStats::Get(); }
 
         // ---------------------------------------------------------------------
         // Recording Control
@@ -234,5 +239,7 @@ namespace Mixture::RHI
          * @param firstInstance The instance ID of the first instance.
          */
         virtual void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) = 0;
+    private:
+        RenderStats* m_Stats = nullptr;
     };
 }

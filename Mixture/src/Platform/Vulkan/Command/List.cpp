@@ -317,7 +317,7 @@ namespace Mixture::Vulkan
     {
         if (!m_IsPipelineBound) return;
 
-        RenderStats::Get().RecordDraw(vertexCount, instanceCount);
+        Stats().RecordDraw(vertexCount, instanceCount);
 
         FlushDescriptors();
         m_CommandContext.graphicsCommandBuffer.draw(vertexCount, instanceCount, firstVertex, firstInstance);
@@ -327,7 +327,7 @@ namespace Mixture::Vulkan
     {
         if (!m_IsPipelineBound) return;
 
-        RenderStats::Get().RecordDrawIndexed(indexCount, instanceCount);
+        Stats().RecordDrawIndexed(indexCount, instanceCount);
 
         FlushDescriptors();
         m_CommandContext.graphicsCommandBuffer.drawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);

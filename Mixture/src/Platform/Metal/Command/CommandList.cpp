@@ -177,6 +177,7 @@ namespace Mixture::Metal
     {
         if (m_Encoder && m_BoundPipeline)
         {
+            Stats().RecordDraw(vertexCount, instanceCount);
             m_Encoder->drawPrimitives(m_BoundPipeline->GetPrimitiveType(), firstVertex, vertexCount, instanceCount, firstInstance);
         }
     }
@@ -185,6 +186,7 @@ namespace Mixture::Metal
     {
         if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
         {
+            Stats().RecordDrawIndexed(indexCount, instanceCount);
             m_Encoder->drawIndexedPrimitives(
                 m_BoundPipeline->GetPrimitiveType(),
                 indexCount,
