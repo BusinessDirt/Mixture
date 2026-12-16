@@ -55,3 +55,4 @@ Scripts/python/generated
 imgui.ini
 docs/
 *.meta
+/test-results/

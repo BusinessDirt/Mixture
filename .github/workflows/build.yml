@@ -3,12 +3,12 @@ name: Build
 on:
   # Manual only during CI repairs. See REWORK_PLAN.md for reactivation criteria.
   workflow_dispatch:
-
     inputs:
-      native:
-        description: Also build and test native targets
-        type: boolean
-        default: false
+      scope:
+        description: Select the checks to run
+        type: choice
+        options: [quick, tests, full]
+        default: quick
 
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
 
   build:
     needs: quick
-    if: inputs.native
+    if: inputs.scope == 'tests' || inputs.scope == 'full'
     timeout-minutes: 35
     name: Build on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -48,11 +48,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            build_command: make -j$(nproc) config=release
+            build_command: make -j$(nproc) config=release CC="ccache gcc" CXX="ccache g++"
+            target_flag: ""
           - os: windows-2022
-            build_command: msbuild Mixture.sln /p:Configuration=Release /p:Platform=x64
+            build_command: msbuild Mixture.sln /m /p:Configuration=Release /p:Platform=x64
+            target_flag: "/t:"
           - os: macos-latest
-            build_command: xcodebuild -workspace Mixture.xcworkspace -scheme Tests -configuration Release
+            build_command: xcodebuild -workspace Mixture.xcworkspace -configuration Release
+            target_flag: "-scheme "
 
     steps:
     - name: Checkout Repository
@@ -63,7 +66,7 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+          ccache libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev \
           libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
 
     - name: Setup Python
@@ -79,6 +82,12 @@ jobs:
         cache: true
         optional_components: com.lunarg.vulkan.vma
 
+    - name: Cache Premake
+      uses: actions/cache@v4
+      with:
+        path: vendor/premake/bin
+        key: premake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mixture.toml') }}
+
     - name: Run Setup Script
       # Setup initializes the pinned submodules once on every platform.
       run: python Scripts/python/Setup.py setup --yes
@@ -87,8 +96,23 @@ jobs:
       if: runner.os == 'Windows'
       uses: microsoft/setup-msbuild@v2
 
-    - name: Build
-      run: ${{ matrix.build_command }}
+    - name: Identify Linux compiler and dependency revisions
+      if: runner.os == 'Linux'
+      id: compiler
+      run: |
+        echo "key=${{ matrix.os }}-${{ runner.arch }}-gcc-$(g++ -dumpfullversion)-$(git rev-parse HEAD:vendor)-${{ hashFiles('.github/workflows/build.yml', 'mixture.toml') }}" >> "$GITHUB_OUTPUT"
+        ccache --set-config=max_size=400M
+
+    - name: Cache Linux compilation results
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ${{ steps.compiler.outputs.key }}-${{ github.sha }}
+        restore-keys: ${{ steps.compiler.outputs.key }}-
+
+    - name: Build Tests
+      run: ${{ matrix.build_command }} ${{ matrix.target_flag }}Tests
 
     - name: Run Tests
       run: python Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
@@ -100,3 +124,7 @@ jobs:
         name: test-results-${{ matrix.os }}
         path: test-results/results.xml
         if-no-files-found: warn
+
+    - name: Build Editor
+      if: inputs.scope == 'full'
+      run: ${{ matrix.build_command }} ${{ matrix.target_flag }}Editor
