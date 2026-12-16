@@ -24,7 +24,11 @@ namespace Mixture
         desc.Width = 1280;
         desc.Height = 720;
         desc.Version = "1.0.0";
+#if defined(OPAL_PLATFORM_DARWIN)
         desc.API = RHI::GraphicsAPI::Metal;
+#else
+        desc.API = RHI::GraphicsAPI::Vulkan;
+#endif
         desc.EnableImGui = true;
         desc.Args = args;
 

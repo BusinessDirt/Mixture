@@ -35,6 +35,9 @@ project "Mixture"
     targetdir ("%{wks.location}/bin/" .. outputdir .. "/%{prj.name}")
     objdir ("%{wks.location}/bin-int/" .. outputdir .. "/%{prj.name}")
 
+    filter "system:not macosx"
+        removefiles { "src/Platform/Metal/**" }
+
     filter "system:linux"
         buildoptions { "-fms-extensions" }
 
