@@ -77,6 +77,7 @@ namespace Mixture::Metal
 
         uint32_t GetCurrentFrameIndex() const override { return m_CurrentFrame; }
 
+        double LastGpuMilliseconds() const override { return m_LastGpuMs; }
         Device& GetMetalDevice() const { return *m_Device; }
         Swapchain* GetSwapchain() const { return m_Swapchain.get(); }
 
@@ -93,6 +94,7 @@ namespace Mixture::Metal
         NS::SharedPtr<NS::AutoreleasePool> m_FramePool;
         NS::SharedPtr<MTL::CommandBuffer> m_Recording;
         std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> m_InFlight;
+        double m_LastGpuMs = 0;
         uint32_t m_CurrentFrame = 0;
     };
 }

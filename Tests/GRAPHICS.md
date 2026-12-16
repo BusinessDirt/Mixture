@@ -19,3 +19,9 @@ For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-cap
 ## Editor smoke test
 
 From the repository root, run `python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor` after building the Release editor. The script starts a windowed session, modifies a temporary copy of Default.slang and checks for a watcher event, a second shader load, a scene draw late in the session and a clean exit. It enables Metal validation on macOS. The editor must have access to a window server. Hardware frame captures and texture-file reloads are separate checks.
+
+## Release editor benchmark
+
+Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor`. The [M2 baseline](Benchmarks/metal-m2-release.json) uses the default 1280 × 720 editor, one cube, default lights, UI and Metal. Each of three fresh processes loads a disposable asset tree, waits for the first scene draw, skips 120 frames and measures 600. System file caches are left warm.
+
+Startup measures static initialization through the first update. First draw measures the additional wait for scene and shader readiness. CPU rendering covers graph construction through submission after drawable acquisition. GPU time comes from completed Metal submissions and is null when unavailable. Transient allocations count graph cache misses that created resources. Peak RAM is the maximum sampled process resident memory. Frame time includes presentation pacing. Compare the same machine and workload without competing builds.

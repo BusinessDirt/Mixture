@@ -107,6 +107,9 @@ namespace Mixture::RHI
          */
         virtual uint32_t GetCurrentFrameIndex() const = 0;
 
+        /** Duration of a completed GPU submission, or zero when unavailable. */
+        virtual double LastGpuMilliseconds() const { return 0; }
+
         /**
          * @brief Factory method to create a graphics context.
          *

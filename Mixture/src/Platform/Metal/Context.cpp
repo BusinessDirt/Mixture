@@ -61,6 +61,8 @@ namespace Mixture::Metal
                 OPAL_ERROR("Core/Metal", "Frame failed: {}",
                     error ? error->localizedDescription()->utf8String() : "unknown error");
             }
+            m_LastGpuMs = pending->status() == MTL::CommandBufferStatusCompleted
+                ? (pending->GPUEndTime() - pending->GPUStartTime()) * 1000.0 : 0;
             pending.reset();
         }
 

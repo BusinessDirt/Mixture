@@ -181,6 +181,7 @@ namespace Mixture
 
             if (RHI::ITexture* backbufferTex = m_Context->BeginFrame())
             {
+                Timer renderTimer{};
                 m_RenderGraph->ImportResource("SwapchainBackbuffer", backbufferTex);
                 m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
@@ -194,7 +195,9 @@ namespace Mixture
                 for (const auto& layer : m_LayerStack) layer->OnPreRender(*m_RenderGraph);
                 for (const auto& layer : m_LayerStack) layer->OnRender(*m_RenderGraph);
 
+                Timer compileTimer{};
                 m_RenderGraph->Compile();
+                m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
                 if (auto commandList = m_Context->GetCommandBuffer())
                 {
@@ -205,6 +208,7 @@ namespace Mixture
                 }
 
                 m_Context->EndFrame();
+                m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
             }
         }
     }

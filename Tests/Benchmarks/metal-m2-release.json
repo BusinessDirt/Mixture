@@ -1,0 +1,74 @@
+{
+  "host": "macOS-26.5-arm64-arm-64bit",
+  "runs": [
+    {
+      "startup_ms": 144.837,
+      "first_draw_ms": 90.441,
+      "frame_ms": {
+        "median": 16.6137735,
+        "p95": 17.827168
+      },
+      "compile_ms": {
+        "median": 0.004375,
+        "p95": 0.010042
+      },
+      "render_cpu_ms": {
+        "median": 3.148063,
+        "p95": 3.943959
+      },
+      "gpu_ms": {
+        "median": 0.6585,
+        "p95": 0.667542
+      },
+      "transient_allocations": 0.0,
+      "peak_ram_mb": 178.594,
+      "median_draws": 9.0
+    },
+    {
+      "startup_ms": 136.164,
+      "first_draw_ms": 81.14,
+      "frame_ms": {
+        "median": 16.6272735,
+        "p95": 17.8295
+      },
+      "compile_ms": {
+        "median": 0.00425,
+        "p95": 0.006917
+      },
+      "render_cpu_ms": {
+        "median": 3.16848,
+        "p95": 3.965709
+      },
+      "gpu_ms": {
+        "median": 0.6583545,
+        "p95": 0.668333
+      },
+      "transient_allocations": 0.0,
+      "peak_ram_mb": 178.688,
+      "median_draws": 9.0
+    },
+    {
+      "startup_ms": 139.477,
+      "first_draw_ms": 91.164,
+      "frame_ms": {
+        "median": 16.634231,
+        "p95": 17.686796
+      },
+      "compile_ms": {
+        "median": 0.00425,
+        "p95": 0.008375
+      },
+      "render_cpu_ms": {
+        "median": 3.1006675,
+        "p95": 3.833042
+      },
+      "gpu_ms": {
+        "median": 0.6578955,
+        "p95": 0.66725
+      },
+      "transient_allocations": 0.0,
+      "peak_ram_mb": 178.625,
+      "median_draws": 9.0
+    }
+  ]
+}

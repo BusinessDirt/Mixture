@@ -107,6 +107,7 @@ namespace Mixture
          * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
          */
         void Compile();
+        size_t FrameAllocations() const { return m_Cache.FrameAllocations(); }
 
         /** Valid until the next graph mutation or Clear. */
         const RGExecutionPlan& GetPlan() const { return m_Plan; }
