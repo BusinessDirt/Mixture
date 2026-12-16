@@ -39,7 +39,7 @@ def smoke(executable: Path, no_ui: bool = False, recovery: bool = False, stress:
     env = os.environ.copy()
     if sys.platform == "darwin":
         env["MTL_DEBUG_LAYER"] = "1"
-    if capture_exists:
+    if capture:
         if sys.platform != "darwin" or capture.exists() or capture.suffix != ".gputrace":
             raise ValueError("Metal capture requires a new .gputrace path on macOS")
         env.update(MTL_CAPTURE_ENABLED="1", MIXTURE_METAL_CAPTURE=str(capture.resolve()))
