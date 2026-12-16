@@ -560,6 +560,43 @@ TEST(AssetSerializerTests, MetadataRoundTrip)
         std::filesystem::remove(metaFile);
 }
 
+TEST(AssetSerializerTests, ResolveMetadataDoesNotOverlapSidecarWrites)
+{
+    const auto assetPath = std::filesystem::temp_directory_path()
+        / ("MixtureMetadataLock-" + std::to_string(static_cast<uint64_t>(UUID())) + ".spv");
+    {
+        std::ofstream asset(assetPath, std::ios::binary);
+        asset << "shader";
+    }
+    AssetMetadata first{ UUID(), AssetType::Shader, assetPath };
+    AssetMetadata second{ UUID(), AssetType::Shader, assetPath };
+    ASSERT_TRUE(AssetSerializer::WriteMetadata(first));
+
+    std::atomic<bool> start = false;
+    std::atomic<int> failures = 0;
+    std::thread writer([&] {
+        while (!start.load()) std::this_thread::yield();
+        for (int i = 0; i < 2000; ++i)
+            if (!AssetSerializer::WriteMetadata((i & 1) ? first : second)) ++failures;
+    });
+    std::thread reader([&] {
+        while (!start.load()) std::this_thread::yield();
+        for (int i = 0; i < 2000; ++i)
+        {
+            AssetMetadata resolved;
+            if (!AssetSerializer::ResolveMetadata(assetPath, AssetType::Shader, resolved)
+                || (resolved.ID != first.ID && resolved.ID != second.ID))
+                ++failures;
+        }
+    });
+    start.store(true);
+    writer.join();
+    reader.join();
+    EXPECT_EQ(failures.load(), 0);
+    std::filesystem::remove(assetPath);
+    std::filesystem::remove(AssetSerializer::GetMetadataPath(assetPath));
+}
+
 TEST(AssetSerializerTests, RejectsMalformedMissingAndOutOfRangeMetadata)
 {
     const std::filesystem::path assetPath = std::filesystem::temp_directory_path()

@@ -8,6 +8,31 @@
 
 namespace Mixture
 {
+    namespace
+    {
+        std::mutex& MetadataSidecarMutex()
+        {
+            static std::mutex mutex;
+            return mutex;
+        }
+
+        bool WriteMetadataFile(const AssetMetadata& metadata)
+        {
+            auto metaPath = AssetSerializer::GetMetadataPath(metadata.FilePath);
+            std::ofstream stream(metaPath);
+            if (!stream.is_open())
+            {
+                OPAL_ERROR("AssetManager", "Failed to write metadata file: {}", metaPath.string());
+                return false;
+            }
+
+            stream << "GUID=" << static_cast<uint64_t>(metadata.ID) << "\n";
+            stream << "Type=" << static_cast<int>(metadata.Type) << "\n";
+            stream << "# Asset Type: " << Utils::AssetTypeToString(metadata.Type) << "\n";
+            stream.close();
+            return !stream.fail();
+        }
+    }
     std::filesystem::path AssetSerializer::GetMetadataPath(const std::filesystem::path& assetPath)
     {
         return assetPath.string() + ".meta";
@@ -71,8 +96,7 @@ namespace Mixture
     bool AssetSerializer::ResolveMetadata(const std::filesystem::path& path, AssetType type, AssetMetadata& result)
     {
         // Cold requests for the same asset must agree on one ID before registration.
-        static std::mutex sidecarMutex;
-        std::lock_guard lock(sidecarMutex);
+        std::lock_guard lock(MetadataSidecarMutex());
         if (HasMetadata(path))
         {
             AssetMetadata existing;
@@ -82,28 +106,14 @@ namespace Mixture
         }
         if (!std::filesystem::is_regular_file(path)) return false;
         AssetMetadata created{ UUID(), type, path };
-        if (!WriteMetadata(created)) return false;
+        if (!WriteMetadataFile(created)) return false;
         result = std::move(created);
         return true;
     }
 
     bool AssetSerializer::WriteMetadata(const AssetMetadata& metadata)
     {
-        auto metaPath = GetMetadataPath(metadata.FilePath);
-        std::ofstream stream(metaPath);
-
-        if (!stream.is_open())
-        {
-            OPAL_ERROR("AssetManager", "Failed to write metadata file: {}", metaPath.string());
-            return false;
-        }
-
-        stream << "GUID=" << (uint64_t)metadata.ID << "\n";
-        stream << "Type=" << (int)metadata.Type << "\n";
-
-        // Add human readable comments
-        stream << "# Asset Type: " << Utils::AssetTypeToString(metadata.Type) << "\n";
-        stream.close();
-        return !stream.fail();
+        std::lock_guard lock(MetadataSidecarMutex());
+        return WriteMetadataFile(metadata);
     }
 }
