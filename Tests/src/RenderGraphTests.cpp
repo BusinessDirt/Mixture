@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "Mixture/Render/Material.hpp"
+
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphResourceCache.hpp"
