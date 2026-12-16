@@ -45,7 +45,7 @@ namespace Mixture
             TaskSystem::Init();
 
             AssetManager::Get().Init();
-            AssetManager::Get().SetAssetRoot("Assets");
+            AssetManager::Get().SetAssetRoot(IAssetFileResolver::DefaultRoot());
             AssetManager::Get().SetGraphicsAPI(appDescription.API);
 
             auto props = WindowProps();
@@ -62,6 +62,7 @@ namespace Mixture
                 throw std::runtime_error("Failed to create graphics context");
             }
 
+            m_Stats.SetGraphicsAPI(m_Context->GetAPI() == RHI::GraphicsAPI::Metal ? "Metal" : "Vulkan");
             if (appDescription.EnableImGui)
             {
                 m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
@@ -89,7 +90,13 @@ namespace Mixture
     {
         if (m_Context)
         {
-            m_Context->GetDevice().WaitForIdle();
+            // Shutdown also runs after partial startup. A lost device must
+            // not prevent layer cleanup or termination of the worker threads.
+            try { m_Context->GetDevice().WaitForIdle(); }
+            catch (const std::exception& error)
+            {
+                OPAL_ERROR("Core", "Device wait failed during shutdown: {}", error.what());
+            }
         }
 
         m_LayerStack.Shutdown();
@@ -121,7 +128,7 @@ namespace Mixture
             float timestep = frameTimer.Tick();
             float frameTimeMs = timestep * 1000.0f;
             float fps = timestep > 0.0f ? 1.0f / timestep : 0.0f;
-            RenderStats::Get().UpdateFrameTiming(frameTimeMs, fps);
+            m_Stats.UpdateFrameTiming(frameTimeMs, fps);
 
 #if !defined(OPAL_DIST)
             float ramMB = 0.0f;
@@ -162,10 +169,12 @@ namespace Mixture
                     }
                 }
             }
-            RenderStats::Get().SetMemoryUsage(vramMB, ramMB);
+            m_Stats.SetMemoryUsage(vramMB, ramMB);
 #endif // !defined(OPAL_DIST)
 
             m_Window->OnUpdate();
+            AssetManager::Get().PublishPending();
+            AssetManager::Get().DispatchReloadCallbacks();
 
             // CPU Logic
             for (const auto& layer : m_LayerStack) layer->OnUpdate(timestep);
@@ -174,6 +183,7 @@ namespace Mixture
 
             if (RHI::ITexture* backbufferTex = m_Context->BeginFrame())
             {
+                Timer renderTimer{};
                 m_RenderGraph->ImportResource("SwapchainBackbuffer", backbufferTex);
                 m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
@@ -187,16 +197,20 @@ namespace Mixture
                 for (const auto& layer : m_LayerStack) layer->OnPreRender(*m_RenderGraph);
                 for (const auto& layer : m_LayerStack) layer->OnRender(*m_RenderGraph);
 
+                Timer compileTimer{};
                 m_RenderGraph->Compile();
+                m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
                 if (auto commandList = m_Context->GetCommandBuffer())
                 {
+                    commandList->SetStats(m_Stats);
                     commandList->Begin();
                     m_RenderGraph->Execute(commandList.get(), m_Context.get());
                     commandList->End();
                 }
 
                 m_Context->EndFrame();
+                m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
             }
         }
     }
@@ -207,11 +221,7 @@ namespace Mixture
         dispatcher.Dispatch<WindowCloseEvent>(OPAL_BIND_EVENT_FN(OnWindowClose));
         dispatcher.Dispatch<FramebufferResizeEvent>(OPAL_BIND_EVENT_FN(OnFramebufferResize));
 
-        for (auto it = m_LayerStack.rbegin(); it != m_LayerStack.rend(); ++it)
-        {
-            if (event.Handled) break;
-            (*it)->OnEvent(event);
-        }
+        m_LayerStack.Dispatch(event);
     }
 
     bool Application::OnWindowClose(WindowCloseEvent& e)

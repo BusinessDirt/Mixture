@@ -75,8 +75,15 @@ namespace Mixture::Metal
          */
         uint32_t GetSwapchainHeight() const override;
 
+        std::optional<uint32_t> CompletedFrameSlot() const override
+        {
+            if (!m_Recording) return std::nullopt;
+            return m_CurrentFrame;
+        }
+
         uint32_t GetCurrentFrameIndex() const override { return m_CurrentFrame; }
 
+        double LastGpuMilliseconds() const override { return m_LastGpuMs; }
         Device& GetMetalDevice() const { return *m_Device; }
         Swapchain* GetSwapchain() const { return m_Swapchain.get(); }
 
@@ -90,6 +97,12 @@ namespace Mixture::Metal
     private:
         Ref<Device> m_Device;
         Scope<Swapchain> m_Swapchain;
+        NS::SharedPtr<NS::AutoreleasePool> m_FramePool;
+        NS::SharedPtr<MTL::CommandBuffer> m_Recording;
+        std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> m_InFlight;
+        uint32_t m_CaptureCountdown = 0;
+        bool m_Capturing = false;
+        double m_LastGpuMs = 0;
         uint32_t m_CurrentFrame = 0;
     };
 }

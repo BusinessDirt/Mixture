@@ -97,12 +97,20 @@ namespace Mixture
 
         // Configure and Create the Compilation Session
         slang::SessionDesc sessionDesc = {};
-        sessionDesc.targets = &targetDesc;
-        sessionDesc.targetCount = 1;
+        // Metal flattens descriptor sets. Ask the same Slang program for the
+        // logical layout as well, without generating a second shader binary.
+        slang::TargetDesc targets[] = { targetDesc, targetDesc };
+        targets[1].format = SLANG_SPIRV;
+        sessionDesc.targets = targets;
+        sessionDesc.targetCount = graphicsAPI == RHI::GraphicsAPI::Metal ? 2 : 1;
         sessionDesc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
 
         Slang::ComPtr<slang::ISession> session;
-        globalSession->createSession(sessionDesc, session.writeRef());
+        if (SLANG_FAILED(globalSession->createSession(sessionDesc, session.writeRef())) || !session)
+        {
+            result.Diagnostics = "Failed to create Slang compilation session";
+            return result;
+        }
 
         // Load and Compile the Shader Module
         Slang::ComPtr<slang::IBlob> diagnosticsBlob;
@@ -144,11 +152,17 @@ namespace Mixture
         }
 
         Slang::ComPtr<slang::IComponentType> linkedProgram;
-        session->createCompositeComponentType(
+        const auto linkResult = session->createCompositeComponentType(
             components.data(),
             components.size(),
             linkedProgram.writeRef()
         );
+
+        if (SLANG_FAILED(linkResult) || !linkedProgram)
+        {
+            result.Diagnostics = "Failed to compose Slang shader program";
+            return result;
+        }
 
         // Generate Target Code
         Slang::ComPtr<slang::IBlob> codeBlob;
@@ -190,6 +204,33 @@ namespace Mixture
         if (const auto reflector = GetReflector())
         {
             result.Reflection = reflector->Reflect(linkedProgram->getLayout());
+            if (graphicsAPI == RHI::GraphicsAPI::Metal)
+            {
+                const auto logical = reflector->Reflect(linkedProgram->getLayout(1));
+                auto mapSlots = [&](auto& resources, const auto& declarations) {
+                    for (auto& resource : resources)
+                    {
+                        const auto it = std::find_if(declarations.begin(), declarations.end(),
+                            [&](const auto& decl) { return decl.Name == resource.Name; });
+                        if (it == declarations.end())
+                        {
+                            result.Diagnostics += "Missing logical binding for " + resource.Name;
+                            return false;
+                        }
+                        resource.NativeBinding = resource.Binding;
+                        resource.Binding = it->Binding;
+                        resource.Set = it->Set;
+                    }
+                    return true;
+                };
+                auto& native = result.Reflection;
+                if (!mapSlots(native.UniformBuffers, logical.UniformBuffers)
+                    || !mapSlots(native.Textures, logical.Textures)
+                    || !mapSlots(native.Samplers, logical.Samplers)
+                    || !mapSlots(native.StorageBuffers, logical.StorageBuffers)
+                    || !mapSlots(native.StorageImages, logical.StorageImages))
+                    result.Bytecode.clear();
+            }
         }
         else
         {

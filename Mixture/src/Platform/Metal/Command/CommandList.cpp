@@ -27,7 +27,7 @@ namespace Mixture::Metal
 
     void CommandList::End()
     {
-        if (m_CommandBuffer)
+        if (m_Queue && m_CommandBuffer)
         {
             m_CommandBuffer->commit();
         }
@@ -65,6 +65,7 @@ namespace Mixture::Metal
 
         m_Encoder = m_CommandBuffer->renderCommandEncoder(passDesc);
         m_BoundPipeline = nullptr;
+        m_IndexBuffer = nullptr;
     }
 
     void CommandList::EndRendering()
@@ -135,7 +136,12 @@ namespace Mixture::Metal
 
         auto* mtlPipeline = static_cast<Pipeline*>(pipeline);
         const auto* pc = mtlPipeline->FindPushConstant(stage, size);
-        uint32_t binding = pc ? pc->Binding : 30;
+        if (!pc || mtlPipeline != m_BoundPipeline)
+        {
+            OPAL_ERROR("Core/Metal", "No matching push constants for {} ({} bytes)", RHI::ToString(stage), size);
+            return;
+        }
+        const uint32_t binding = pc->Binding;
 
         if (stage == RHI::ShaderStage::Vertex)
             m_Encoder->setVertexBytes(data, size, binding);
@@ -148,49 +154,41 @@ namespace Mixture::Metal
         if (!m_Encoder || !buffer) return;
 
         auto* mtlBuf = static_cast<Buffer*>(buffer);
-        uint32_t actualSlot = (set > 0) ? set : binding;
-
-        if (m_BoundPipeline)
-        {
-            if (const auto* res = m_BoundPipeline->FindUniformBuffer(binding, set))
-                actualSlot = res->Binding;
-        }
-
-        m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, actualSlot);
-        m_Encoder->setFragmentBuffer(mtlBuf->GetHandle(), 0, actualSlot);
+        if (!m_BoundPipeline) return;
+        const auto slots = m_BoundPipeline->ResolveSlots(ShaderReflectionData::ResourceType::UniformBuffer, binding, set);
+        if (!slots.Vertex && !slots.Fragment)
+            OPAL_ERROR("Core/Metal", "Missing uniform at set {}, binding {}", set, binding);
+        if (slots.Vertex) m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, *slots.Vertex);
+        if (slots.Fragment) m_Encoder->setFragmentBuffer(mtlBuf->GetHandle(), 0, *slots.Fragment);
     }
 
     void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
     {
-        if (!m_Encoder || !texture) return;
-
+        if (!m_Encoder || !texture || !m_BoundPipeline) return;
         auto* mtlTex = static_cast<Texture*>(texture);
-        uint32_t actualSlot = (set > 0) ? set : binding;
-
-        if (m_BoundPipeline)
-        {
-            if (const auto* res = m_BoundPipeline->FindTexture(binding, set))
-                actualSlot = res->Binding;
-        }
-
-        m_Encoder->setFragmentTexture(mtlTex->GetHandle(), actualSlot);
-        m_Encoder->setVertexTexture(mtlTex->GetHandle(), actualSlot);
+        const auto slots = m_BoundPipeline->ResolveSlots(ShaderReflectionData::ResourceType::SampledImage, binding, set);
+        if (!slots.Vertex && !slots.Fragment)
+            OPAL_ERROR("Core/Metal", "Missing texture at set {}, binding {}", set, binding);
+        if (slots.Vertex) m_Encoder->setVertexTexture(mtlTex->GetHandle(), *slots.Vertex);
+        if (slots.Fragment) m_Encoder->setFragmentTexture(mtlTex->GetHandle(), *slots.Fragment);
     }
 
     void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
     {
-        if (m_Encoder)
+        if (m_Encoder && m_BoundPipeline)
         {
-            m_Encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, firstVertex, vertexCount, instanceCount, firstInstance);
+            Stats().RecordDraw(vertexCount, instanceCount);
+            m_Encoder->drawPrimitives(m_BoundPipeline->GetPrimitiveType(), firstVertex, vertexCount, instanceCount, firstInstance);
         }
     }
 
     void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
     {
-        if (m_Encoder && m_IndexBuffer)
+        if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
         {
+            Stats().RecordDrawIndexed(indexCount, instanceCount);
             m_Encoder->drawIndexedPrimitives(
-                MTL::PrimitiveTypeTriangle,
+                m_BoundPipeline->GetPrimitiveType(),
                 indexCount,
                 MTL::IndexTypeUInt32,
                 m_IndexBuffer,

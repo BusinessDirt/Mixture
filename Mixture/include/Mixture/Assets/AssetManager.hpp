@@ -8,6 +8,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Assets/AssetExecutor.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Assets/AssetFileResolver.hpp"
 #include "Mixture/Core/Memory/LRUCache.hpp"
@@ -50,7 +51,7 @@ namespace Mixture
         /**
          * @brief Initializes the AssetManager, registers loaders, and starts the I/O thread.
          */
-        void Init();
+        void Init(Scope<IAssetExecutor> executor = {});
 
         /**
          * @brief Shuts down the I/O thread and cleans up resources.
@@ -60,7 +61,17 @@ namespace Mixture
         /** @brief Returns whether the manager currently owns a running I/O service. */
         bool IsInitialized() const { return m_Initialized.load(); }
 
-        /** @brief Blocks until all queued and active asset reads have completed. */
+        // The application thread prepares GPU work outside locks. An empty
+        // commit rejects the candidate. A successful commit must not throw.
+        using CommitUpload = std::function<void()>;
+        using PrepareUpload = std::function<CommitUpload(const Ref<IAsset>&)>;
+        void SetUploader(AssetType type, PrepareUpload prepare);
+        void PublishPending(size_t limit = 8);
+        struct MemoryUsage { size_t Resident, Pending; };
+        MemoryUsage GetMemoryUsage();
+        void SetMemoryLimits(size_t resident, size_t pending);
+
+        /** Application thread only. Finish decoding and publish all ready uploads. */
         void WaitForIdle();
 
         /** @brief Cancels a queued or active asset load. */
@@ -116,6 +127,9 @@ namespace Mixture
         /** @brief Removes a previously registered reload callback. */
         bool RemoveReloadCallback(ReloadCallbackHandle handle);
 
+        /** Run on the application thread between frames, after IO publication. */
+        void DispatchReloadCallbacks();
+
         /**
          * @brief Retrieves a handle to an asset, queuing it for load if necessary.
          * 
@@ -167,10 +181,11 @@ namespace Mixture
         struct LoadRequest;
 
         void OnAssetChange(const std::filesystem::path& path, FileAction action);
-        bool EnqueueLoad(LoadRequest request);
-        bool IsLoadCancelled(UUID id);
+        bool EnqueueLoad(LoadRequest request, bool replace = false);
+        bool IsCurrent(const Ref<LoadRequest>& request);
         std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
-        void LoadAssetInternal(AssetType type, const std::filesystem::path& path, UUID id, uint32_t magic);
+        Ref<IAsset> Decode(const Ref<LoadRequest>& request);
+        void Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset);
         Ref<IAsset> GetAssetFromCache(UUID id);
 
     private:
@@ -191,22 +206,32 @@ namespace Mixture
         std::atomic<uint64_t> m_MetadataFileAccessCount = 0;
 
         // Cache State
+        struct Candidate
+        {
+            Ref<LoadRequest> Request;
+            Ref<IAsset> Asset;
+            size_t Bytes;
+        };
+        std::deque<Candidate> m_Pending;
+        size_t m_PendingBytes = 0;
+        size_t m_PendingLimit = 512 * 1024 * 1024;
+        std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
+        void DropPending(UUID id);
+        void Notify(AssetType type, UUID id);
         std::mutex m_CacheMutex;
         LRUCache<UUID, Ref<IAsset>> m_AssetCache;
-        std::unordered_map<UUID, uint32_t> m_LoadingAssets; // Protected by m_CacheMutex
+        std::unordered_map<UUID, Ref<LoadRequest>> m_LoadingAssets; // Protected by m_CacheMutex
         std::unordered_map<AssetType, Scope<AssetSerializer>> m_Serializers;
 
-        // I/O Thread State
-        std::thread m_WorkerThread;
-        std::mutex m_QueueMutex;
-        std::condition_variable m_QueueCV;
-        std::condition_variable m_IdleCV;
-        std::queue<LoadRequest> m_LoadQueue;
-        std::unordered_set<UUID> m_CancelledLoads;
-        UUID m_ActiveLoadID = UUID::Invalid();
-        bool m_ActiveLoadCancellable = false;
-        std::atomic<bool> m_Running = false;
+        Ref<IAssetExecutor> m_Executor; // Protected by m_CacheMutex
 
+        struct Notification
+        {
+            AssetType Type;
+            UUID ID;
+            Vector<ReloadCallbackHandle> Subscribers;
+        };
+        Vector<Notification> m_Notifications;
         std::mutex m_CallbackMutex;
         std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
         ReloadCallbackHandle m_NextReloadCallbackHandle = 1;

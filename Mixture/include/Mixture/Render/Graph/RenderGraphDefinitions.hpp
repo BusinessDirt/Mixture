@@ -113,12 +113,27 @@ namespace Mixture
          * @brief Prevents culling when the pass performs work outside declared resources.
          */
         bool HasSideEffects = false;
+        size_t RecordingIndex = 0;
 
         /**
          * @brief The actual execution logic (Recorded lambda).
          * We pass the Registry so you can look up the REAL texture later.
          */
         std::function<void(RenderGraphRegistry&, RHI::ICommandList*)> Execute;
+    };
+
+    /** CPU-only frame plan. Callbacks and imported handles belong to this frame. */
+    struct RGExecutionPlan
+    {
+        Vector<RGPassNode> Passes;
+        Vector<RGResourceNode> Resources;
+        Vector<Vector<RGResourceHandle>> Releases;
+
+        /** Validate and compile in place without touching a device or recording commands. */
+        void Compile();
+
+    private:
+        void CalculateBarriers();
     };
 
     namespace RenderGraphAlgorithms

@@ -1,0 +1,80 @@
+# Graphics checks
+
+Run the Release Tests executable with `--gtest_filter=*Metal*Tests*.*` on macOS with a Metal device. Use `MTL_DEBUG_LAYER=1` to enable API validation. Run the entire suite as well to cover CPU-side policies. A skipped device test gives no hardware result.
+
+The offscreen fixture uses the engine device and command list without a window. Indexed cases clear RGBA8 to green in a first pass. Non-indexed cases upload one green pixel on a black background. The draw reads that texture into a black target through indexed and non-indexed point, line, triangle and strip draws with a D32 attachment. Indexed draws use nonzero index and base vertex offsets. Readback after command completion must equal (0, 255, 0, 255) on covered samples and (0, 0, 0, 255) elsewhere. This tests single-queue render-to-sample ordering. It does not exercise a drawable or prove correct depth rejection.
+
+## Coverage by interface
+
+| Operation | Metal | Vulkan |
+| --- | --- | --- |
+| Device creation, buffer, texture, shader, pipeline | Offscreen test with native MSL | CPU upload, shader input and pipeline policy tests |
+| Command recording, render pass, indexed draw and texture binding | Offscreen pixel check | Hardware check pending |
+| Barriers | Implicit tracked-resource ordering in one command buffer | Resource state mapping unit tests |
+| Vertex and uniform binding, push constants, scissor and viewport | Editor smoke test required | Editor smoke test required |
+| Context acquisition, resize, frame reuse, presentation and idle wait | Hidden GLFW window with resize and slot reuse, missing drawable and queue idle | Windowed test required |
+
+For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. A native Vulkan readback path is still required. Keep device initialization failures distinct from unavailable hardware.
+
+## Editor smoke test
+
+From the repository root, run `python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor` after building the Release editor. The script starts a windowed session, modifies a temporary copy of Default.slang and checks for a watcher event, a second shader load, a scene draw late in the session and a clean exit. It enables Metal validation on macOS. The editor must have access to a window server. Hardware frame captures and texture-file reloads are separate checks.
+
+## Release editor benchmark
+
+Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor`. The [M2 baseline](Benchmarks/metal-m2-release.json) uses the default 1280 × 720 editor, one cube, default lights, UI and Metal. Each of three fresh processes loads a disposable asset tree, waits for the first scene draw, skips 120 frames and measures 600. System file caches are left warm.
+
+Startup measures static initialization through the first update. First draw measures the additional wait for scene and shader readiness. CPU rendering covers graph construction through submission after drawable acquisition. GPU time comes from completed Metal submissions and is null when unavailable. Transient allocations count graph cache misses that created resources. Peak RAM is the maximum sampled process resident memory. Frame time includes presentation pacing. Compare the same machine and workload without competing builds.
+
+For a failed-then-repaired shader edit, pass `--recovery` to
+`Scripts/python/SmokeEditor.py`. Add `--no-ui` to exercise the scene without
+ImGui. The script edits only disposable assets and checks for scene draws
+before and after the expected compiler error and after generation 2 commits.
+The pipeline cache test separately rejects a failed device pipeline and checks
+that an unrelated shader's pipeline stays cached.
+
+Use `--compare-plans` with BenchmarkEditor.py to alternate reuse off and on
+in the same executable. [Separate builds](Benchmarks/metal-m2-graph.json)
+showed higher overall CPU times after the change. The [controlled repeat](Benchmarks/metal-m2-alternating.json)
+on M2 showed median CPU rendering of 3.120 ms compiled and 3.119 ms reused.
+The median of the three compile p95s fell from 6.96 to 1.58 microseconds.
+Median peak sampled RAM went from 177.3 to 177.7 MB. Frame times stayed
+near 16.6 ms. These measurements support a compiler improvement only.
+Set `MIXTURE_DISABLE_PLAN_REUSE=1` to diagnose a rendering difference.
+
+## Metal frame and live texture check
+
+After building Release, create an output directory and choose a new trace path.
+
+```sh
+mkdir -p test-results/metal
+python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --stress --capture test-results/metal/frame.gputrace
+```
+
+Open the trace in Xcode. The opt-in capture records a frame after startup.
+The stress layer uploads a disposable 1×1 TGA to a preview, changes it from
+green to red through the watcher and waits for six framebuffer resize events.
+This checks decoded values, device upload and preview registration. It does
+not compare pixels on the presented surface. Use a separate run with
+`--stress --recovery` to combine resize and texture replacement with the
+intentional shader compilation error.
+
+Both runs completed on Apple M2 with API validation on 2026-12-16. The
+capture run emitted no engine errors. The recovery run reported the expected
+shader error and continued rendering. Traces and raw logs stay local because
+they can contain machine paths and shader contents.
+
+Use `--compare-materials` with BenchmarkEditor.py to add a grid of 256
+cubes to the default scene. The shared case uses one material, the distinct
+case varies roughness per cube. The [M2 runs](Benchmarks/metal-m2-materials.json)
+alternated forced rebinding and skipping adjacent duplicate bindings.
+Both cases kept 265 reported draws including UI. Shared median GPU time
+fell from 0.679 to 0.671 ms across the three runs per mode. Distinct medians
+were 0.679 and 0.677 ms. CPU timings varied more than the shared-case
+difference. Keep the small redundant binding check, retain order and avoid
+drawing multiple objects in a single instance batch without further evidence.
+No pixel equivalence measurement was made.
+
+With UI enabled, `--stress` also closes and reopens the viewport. The smoke
+layer checks that the backbuffer alias switches to the swapchain while
+closed and returns to a valid offscreen viewport after reopening.

@@ -1,0 +1,150 @@
+{
+  "before-layout": {
+    "host": "macOS-26.5-arm64-arm-64bit",
+    "runs": [
+      {
+        "startup_ms": 133.654,
+        "first_draw_ms": 111.231,
+        "frame_ms": {
+          "median": 16.6151885,
+          "p95": 17.822084
+        },
+        "compile_ms": {
+          "median": 0.004,
+          "p95": 0.007541
+        },
+        "render_cpu_ms": {
+          "median": 3.0493129999999997,
+          "p95": 3.82396
+        },
+        "gpu_ms": {
+          "median": 0.649354,
+          "p95": 0.661042
+        },
+        "transient_allocations": 0.0,
+        "peak_ram_mb": 177.234,
+        "median_draws": 9.0
+      },
+      {
+        "startup_ms": 133.334,
+        "first_draw_ms": 112.263,
+        "frame_ms": {
+          "median": 16.6345005,
+          "p95": 17.792711
+        },
+        "compile_ms": {
+          "median": 0.004042,
+          "p95": 0.006584
+        },
+        "render_cpu_ms": {
+          "median": 3.0855845,
+          "p95": 3.926958
+        },
+        "gpu_ms": {
+          "median": 0.652104,
+          "p95": 0.662875
+        },
+        "transient_allocations": 0.0,
+        "peak_ram_mb": 177.172,
+        "median_draws": 9.0
+      },
+      {
+        "startup_ms": 129.899,
+        "first_draw_ms": 101.935,
+        "frame_ms": {
+          "median": 16.595458999999998,
+          "p95": 17.785042
+        },
+        "compile_ms": {
+          "median": 0.003958,
+          "p95": 0.00825
+        },
+        "render_cpu_ms": {
+          "median": 3.102709,
+          "p95": 3.8015
+        },
+        "gpu_ms": {
+          "median": 0.6520414999999999,
+          "p95": 0.66275
+        },
+        "transient_allocations": 0.0,
+        "peak_ram_mb": 177.062,
+        "median_draws": 9.0
+      }
+    ]
+  },
+  "after-layout": {
+    "host": "macOS-26.5-arm64-arm-64bit",
+    "runs": [
+      {
+        "startup_ms": 147.872,
+        "first_draw_ms": 107.563,
+        "frame_ms": {
+          "median": 16.657378,
+          "p95": 17.741085
+        },
+        "compile_ms": {
+          "median": 0.000792,
+          "p95": 0.007541
+        },
+        "render_cpu_ms": {
+          "median": 3.3609169999999997,
+          "p95": 4.169459
+        },
+        "gpu_ms": {
+          "median": 0.649625,
+          "p95": 0.6605
+        },
+        "transient_allocations": 0.0,
+        "peak_ram_mb": 172.469,
+        "median_draws": 9.0
+      },
+      {
+        "startup_ms": 130.043,
+        "first_draw_ms": 109.734,
+        "frame_ms": {
+          "median": 16.605648000000002,
+          "p95": 17.809378
+        },
+        "compile_ms": {
+          "median": 0.000833,
+          "p95": 0.001583
+        },
+        "render_cpu_ms": {
+          "median": 3.1033334999999997,
+          "p95": 3.858667
+        },
+        "gpu_ms": {
+          "median": 0.651,
+          "p95": 0.662375
+        },
+        "transient_allocations": 0.0,
+        "peak_ram_mb": 177.188,
+        "median_draws": 9.0
+      },
+      {
+        "startup_ms": 140.048,
+        "first_draw_ms": 115.877,
+        "frame_ms": {
+          "median": 16.640521999999997,
+          "p95": 17.784416
+        },
+        "compile_ms": {
+          "median": 0.000667,
+          "p95": 0.001333
+        },
+        "render_cpu_ms": {
+          "median": 3.271542,
+          "p95": 4.066376
+        },
+        "gpu_ms": {
+          "median": 0.649625,
+          "p95": 0.661667
+        },
+        "transient_allocations": 0.0,
+        "peak_ram_mb": 176.984,
+        "median_draws": 9.0
+      }
+    ]
+  }
+}

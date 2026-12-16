@@ -6,7 +6,7 @@
  */
 
 #include "Panels/IEditorPanel.hpp"
-#include "Panels/SceneHierarchyPanel.hpp"
+#include "EditorContext.hpp"
 #include "Mixture/Scene/Entity.hpp"
 #include "Mixture/Scene/Components.hpp"
 
@@ -21,16 +21,10 @@ namespace Mixture
     class InspectorPanel final : public IEditorPanel
     {
     public:
-        explicit InspectorPanel(std::shared_ptr<SceneHierarchyPanel> hierarchyPanel = nullptr);
+        explicit InspectorPanel(Ref<EditorContext> context);
         ~InspectorPanel() override = default;
 
         void OnDrawImGui() override;
-
-        /** Sets the target SceneHierarchyPanel to query selection from. */
-        void SetHierarchyPanel(std::shared_ptr<SceneHierarchyPanel> hierarchyPanel)
-        {
-            m_HierarchyPanel = std::move(hierarchyPanel);
-        }
 
     private:
         void DrawComponents(Entity entity);
@@ -41,6 +35,6 @@ namespace Mixture
         static void DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f);
 
     private:
-        std::shared_ptr<SceneHierarchyPanel> m_HierarchyPanel;
+        Ref<EditorContext> m_Context;
     };
 }

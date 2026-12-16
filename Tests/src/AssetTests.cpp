@@ -4,7 +4,7 @@
 #include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Assets/Shaders/ShaderCompiler.hpp"
-#include "Mixture/Assets/Shaders/IShaderReflector.hpp"
+#include "Mixture/Assets/Shaders/SlangShaderReflector.hpp"
 #include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Util/FileStreamReader.hpp"
 #include <fstream>
@@ -15,51 +15,6 @@
 #include "Mixture/Util/FileSystemWatcher.hpp"
 
 using namespace Mixture;
-
-namespace
-{
-    bool IsPathWithin(const std::filesystem::path& root, const std::filesystem::path& candidate)
-    {
-        auto rootIt = root.begin();
-        auto candidateIt = candidate.begin();
-        for (; rootIt != root.end(); ++rootIt, ++candidateIt)
-        {
-            if (candidateIt == candidate.end() || *candidateIt != *rootIt) return false;
-        }
-        return true;
-    }
-
-    class TestFileSystemAssetResolver final : public IAssetFileResolver
-    {
-    public:
-        explicit TestFileSystemAssetResolver(std::filesystem::path root) : m_Root(std::move(root)) {}
-
-        std::optional<std::filesystem::path> Resolve(
-            AssetType type, const std::filesystem::path& path) const override
-        {
-            if (path.empty() || path.is_absolute() || type <= AssetType::None || type >= AssetType::Count)
-                return std::nullopt;
-
-            std::error_code error;
-            const auto typeRoot = std::filesystem::weakly_canonical(
-                m_Root / Utils::AssetTypeToString(type), error);
-            if (error) return std::nullopt;
-
-            const auto candidate = std::filesystem::weakly_canonical(typeRoot / path, error);
-            if (error || !IsPathWithin(typeRoot, candidate)) return std::nullopt;
-            return candidate;
-        }
-
-    private:
-        std::filesystem::path m_Root;
-    };
-
-    void ConfigureTestAssetRoot(AssetManager& manager, const std::filesystem::path& root)
-    {
-        manager.SetAssetRoot(root);
-        manager.SetAssetFileResolver(CreateRef<TestFileSystemAssetResolver>(root));
-    }
-}
 
 TEST(UUIDTests, ConcurrentGenerationIsSafeAndProducesValidValues)
 {
@@ -261,7 +216,7 @@ TEST(AssetFileResolverTests, DefaultResolverPreservesTypedRootAndRejectsEscapes)
         / ("MixtureAssetStrategy-" + std::to_string(static_cast<uint64_t>(UUID())));
     std::filesystem::create_directories(root / "Shader");
 
-    const auto resolver = CreateRef<TestFileSystemAssetResolver>(root);
+    const auto resolver = IAssetFileResolver::Create(root);
     const auto resolved = resolver->Resolve(AssetType::Shader, "Nested/Test.spv");
     ASSERT_TRUE(resolved.has_value());
     EXPECT_EQ(*resolved, std::filesystem::weakly_canonical(root / "Shader/Nested/Test.spv"));
@@ -366,7 +321,7 @@ TEST_F(AssetManagerTests, LoadsAssetsOnOwnedExecutorAndWaitsForIdle)
         stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
     ASSERT_TRUE(pending.ID.IsValid());
     EXPECT_EQ(pending.Magic, 0u);
@@ -379,19 +334,6 @@ TEST_F(AssetManagerTests, LoadsAssetsOnOwnedExecutorAndWaitsForIdle)
     ASSERT_NE(shader, nullptr);
     EXPECT_EQ(shader->GetBufferSize(), 4u);
     EXPECT_EQ(manager.GetResource<TextureAsset>(loaded), nullptr);
-
-    const std::filesystem::path cancelledPath = shaderDirectory / "Cancelled.spv";
-    {
-        std::ofstream stream(cancelledPath, std::ios::binary);
-        stream.seekp((32 * 1024 * 1024) - 1);
-        stream.put('\0');
-    }
-
-    const AssetHandle cancelled = manager.GetAsset(AssetType::Shader, cancelledPath.filename());
-    ASSERT_TRUE(cancelled.ID.IsValid());
-    EXPECT_TRUE(manager.CancelLoad(cancelled.ID));
-    manager.WaitForIdle();
-    EXPECT_FALSE(manager.IsAssetLoaded(cancelled.ID));
 
     manager.Shutdown();
     std::filesystem::remove_all(root);
@@ -413,7 +355,7 @@ TEST_F(AssetManagerTests, ShutdownJoinsActiveReadsBeforeReturning)
 
     std::atomic<size_t> callbackCount = 0;
     manager.AddReloadCallback([&callbackCount](AssetType, UUID) { ++callbackCount; });
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
     ASSERT_TRUE(pending.ID.IsValid());
 
@@ -424,6 +366,46 @@ TEST_F(AssetManagerTests, ShutdownJoinsActiveReadsBeforeReturning)
     EXPECT_FALSE(manager.IsInitialized());
     EXPECT_FALSE(manager.IsAssetLoaded(pending.ID));
     EXPECT_EQ(callbackCount.load(), callbacksAtShutdown);
+    std::filesystem::remove_all(root);
+}
+
+TEST_F(AssetManagerTests, HotReloadKeepsExistingHandleValid)
+{
+    auto& manager = AssetManager::Get();
+    const auto root = std::filesystem::temp_directory_path()
+        / ("MixtureHotReloadHandle-" + std::to_string(static_cast<uint64_t>(UUID())));
+    const auto shaderDir = root / "Shader";
+    const auto shaderPath = shaderDir / "Stable.spv";
+    std::filesystem::create_directories(shaderDir);
+    {
+        std::ofstream stream(shaderPath, std::ios::binary);
+        const std::array<char, 4> bytes{ 3, 2, 35, 7 };
+        stream.write(bytes.data(), bytes.size());
+    }
+
+    manager.SetAssetRoot(root);
+    const auto pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+    ASSERT_TRUE(pending.ID.IsValid());
+    manager.WaitForIdle();
+    const auto handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+    ASSERT_NE(handle.Magic, 0u);
+    auto initial = manager.GetResource<ShaderAsset>(handle);
+    ASSERT_TRUE(initial);
+    ASSERT_EQ(initial->GetBufferSize(), 4u);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    {
+        std::ofstream stream(shaderPath, std::ios::binary | std::ios::trunc);
+        const std::array<char, 8> bytes{ 3, 2, 35, 7, 1, 0, 0, 0 };
+        stream.write(bytes.data(), bytes.size());
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(650));
+    manager.WaitForIdle();
+
+    auto reloaded = manager.GetResource<ShaderAsset>(handle);
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(reloaded->GetBufferSize(), 8u);
+    manager.Shutdown();
     std::filesystem::remove_all(root);
 }
 
@@ -446,7 +428,7 @@ TEST_F(AssetManagerTests, ConcurrentRequestsShareOneCacheEntry)
     metadata.FilePath = shaderPath;
     AssetSerializer::WriteMetadata(metadata);
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     std::array<AssetHandle, 16> handles;
     std::vector<std::thread> workers;
     for (auto& handle : handles)
@@ -476,7 +458,7 @@ TEST_F(AssetManagerTests, RejectsPathsOutsideAssetTypeRoot)
         stream << "outside";
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     EXPECT_FALSE(manager.GetAsset(AssetType::Shader, outside));
     EXPECT_FALSE(manager.GetAsset(AssetType::Shader, "../../" + outside.filename().string()));
 
@@ -506,7 +488,7 @@ TEST_F(AssetManagerTests, RejectsSymlinkEscapesWhenSupported)
         GTEST_SKIP() << "Symbolic links are unavailable: " << error.message();
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     EXPECT_FALSE(manager.GetAsset(AssetType::Shader, link.filename()));
 
     manager.Shutdown();
@@ -528,7 +510,7 @@ TEST_F(AssetManagerTests, SteadyStateLookupAvoidsMetadataFileAccess)
         stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
     }
 
-    ConfigureTestAssetRoot(manager, root);
+    manager.SetAssetRoot(root);
     manager.GetAsset(AssetType::Shader, shaderPath.filename());
     manager.WaitForIdle();
     const uint64_t coldPathAccesses = manager.GetMetadataFileAccessCount();
@@ -576,6 +558,43 @@ TEST(AssetSerializerTests, MetadataRoundTrip)
     // Cleanup
     if (std::filesystem::exists(metaFile))
         std::filesystem::remove(metaFile);
+}
+
+TEST(AssetSerializerTests, ResolveMetadataDoesNotOverlapSidecarWrites)
+{
+    const auto assetPath = std::filesystem::temp_directory_path()
+        / ("MixtureMetadataLock-" + std::to_string(static_cast<uint64_t>(UUID())) + ".spv");
+    {
+        std::ofstream asset(assetPath, std::ios::binary);
+        asset << "shader";
+    }
+    AssetMetadata first{ UUID(), AssetType::Shader, assetPath };
+    AssetMetadata second{ UUID(), AssetType::Shader, assetPath };
+    ASSERT_TRUE(AssetSerializer::WriteMetadata(first));
+
+    std::atomic<bool> start = false;
+    std::atomic<int> failures = 0;
+    std::thread writer([&] {
+        while (!start.load()) std::this_thread::yield();
+        for (int i = 0; i < 2000; ++i)
+            if (!AssetSerializer::WriteMetadata((i & 1) ? first : second)) ++failures;
+    });
+    std::thread reader([&] {
+        while (!start.load()) std::this_thread::yield();
+        for (int i = 0; i < 2000; ++i)
+        {
+            AssetMetadata resolved;
+            if (!AssetSerializer::ResolveMetadata(assetPath, AssetType::Shader, resolved)
+                || (resolved.ID != first.ID && resolved.ID != second.ID))
+                ++failures;
+        }
+    });
+    start.store(true);
+    writer.join();
+    reader.join();
+    EXPECT_EQ(failures.load(), 0);
+    std::filesystem::remove(assetPath);
+    std::filesystem::remove(std::filesystem::path(assetPath.string() + ".meta"));
 }
 
 TEST(AssetSerializerTests, RejectsMalformedMissingAndOutOfRangeMetadata)
@@ -658,7 +677,7 @@ TEST(AssetTypeTests, ShaderAsset)
 {
     UUID id;
     std::vector<uint8_t> bytecode = { 0xDE, 0xAD, 0xBE, 0xEF };
-    ShaderAsset shader(id, "TestShader", bytecode);
+    ShaderAsset shader(id, "TestShader", bytecode, {});
     
     EXPECT_EQ(shader.GetID(), id);
     EXPECT_EQ(shader.GetName(), "TestShader");
@@ -690,9 +709,7 @@ TEST_F(AssetManagerTests, ShaderCompilerProducesValidOutputWhenAvailable)
     std::memcpy(&magic, spirv.data(), sizeof(magic));
     EXPECT_EQ(magic, 0x07230203u);
 
-    const auto reflector = IShaderReflector::Create(RHI::GraphicsAPI::Vulkan);
-    ASSERT_NE(reflector, nullptr);
-    const auto reflection = reflector->Reflect(spirv.data(), spirv.size());
+    const auto& reflection = result.Reflection;
     ASSERT_TRUE(reflection.EntryPoints.contains(RHI::ShaderStage::Vertex));
     EXPECT_EQ(reflection.EntryPoints.at(RHI::ShaderStage::Vertex), "main");
 }
@@ -719,7 +736,7 @@ TEST_F(AssetManagerTests, ShaderCompilerProducesVulkanAndD3D12Bytecode)
     }
 }
 
-TEST_F(AssetManagerTests, ShaderCompilerReportsMetalTargetGenerationFailures)
+TEST_F(AssetManagerTests, ShaderCompilerProducesMetalSourceAndReflection)
 {
     if (!ShaderCompiler::IsAvailable())
         GTEST_SKIP() << "Slang runtime is unavailable";
@@ -730,18 +747,8 @@ TEST_F(AssetManagerTests, ShaderCompilerReportsMetalTargetGenerationFailures)
         void main(uint3 dispatchThreadID : SV_DispatchThreadID) {}
     )", RHI::GraphicsAPI::Metal);
 
-    // Generating a metallib requires Slang's downstream Metal compiler. The
-    // result is valid in both environments: bytecode when it is installed,
-    // otherwise a usable diagnostic without partial output.
-    if (result.Succeeded())
-    {
-        EXPECT_FALSE(result.Bytecode.empty());
-    }
-    else
-    {
-        EXPECT_TRUE(result.Bytecode.empty());
-        EXPECT_FALSE(result.Diagnostics.empty());
-    }
+    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+    EXPECT_TRUE(result.Reflection.EntryPoints.contains(RHI::ShaderStage::Compute));
 }
 
 TEST(ShaderCompilerTests, RejectsCompilationWithoutATargetAPI)
@@ -752,24 +759,12 @@ TEST(ShaderCompilerTests, RejectsCompilationWithoutATargetAPI)
     EXPECT_EQ(result.Diagnostics, "No valid RHI::GraphicsAPI was selected");
 }
 
-TEST(ShaderReflectorTests, CreatesReflectorsForEverySupportedAPI)
+TEST(ShaderReflectorTests, MissingProgramLayoutReturnsEmptyReflection)
 {
-    EXPECT_NE(IShaderReflector::Create(RHI::GraphicsAPI::Vulkan), nullptr);
-    EXPECT_NE(IShaderReflector::Create(RHI::GraphicsAPI::D3D12), nullptr);
-    EXPECT_NE(IShaderReflector::Create(RHI::GraphicsAPI::Metal), nullptr);
-    EXPECT_EQ(IShaderReflector::Create(RHI::GraphicsAPI::None), nullptr);
-}
-
-TEST(ShaderCompilerTests, RejectsMalformedSPIRVWithoutDereferencingIt)
-{
-    const Vector<uint8_t> truncated{ 0x03, 0x02, 0x23 };
-    const auto reflector = IShaderReflector::Create(RHI::GraphicsAPI::Vulkan);
-    ASSERT_NE(reflector, nullptr);
-    EXPECT_TRUE(reflector->Reflect(truncated.data(), truncated.size()).EntryPoints.empty());
-
-    alignas(uint32_t) const std::array<uint32_t, 2> wrongMagic{ 0xDEADBEEF, 0 };
-    EXPECT_TRUE(reflector->Reflect(wrongMagic.data(), sizeof(wrongMagic)).EntryPoints.empty());
-    EXPECT_EQ(IShaderReflector::Create(RHI::GraphicsAPI::None), nullptr);
+    const auto reflection = SlangShaderReflector{}.Reflect(nullptr);
+    EXPECT_TRUE(reflection.EntryPoints.empty());
+    EXPECT_TRUE(reflection.InputAttributes.empty());
+    EXPECT_TRUE(reflection.UniformBuffers.empty());
 }
 
 TEST_F(AssetManagerTests, ShaderCompilerPropagatesFailure)
@@ -778,4 +773,185 @@ TEST_F(AssetManagerTests, ShaderCompilerPropagatesFailure)
     EXPECT_FALSE(result.Succeeded());
     EXPECT_TRUE(result.Bytecode.empty());
     EXPECT_FALSE(result.Diagnostics.empty());
+}
+
+TEST(ShaderCompilerTests, MetalRetainsLogicalSetsAndDistinctNativeSlots)
+{
+    if (!ShaderCompiler::IsAvailable()) GTEST_SKIP() << "Slang unavailable";
+    const auto result = ShaderCompiler::CompileDetailed(R"(
+        struct Data { float4 value; };
+        [[vk::binding(0,0)]] ConstantBuffer<Data> camera;
+        [[vk::binding(0,1)]] ConstantBuffer<Data> material;
+        [[vk::binding(2,1)]] ConstantBuffer<Data> lights;
+        [[vk::binding(3,1)]] Texture2D<float4> image;
+        [shader("pixel")] float4 shade() : SV_Target {
+            return camera.value + material.value + lights.value + image.Load(int3(0,0,0));
+        }
+    )", RHI::GraphicsAPI::Metal);
+    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+    const auto& buffers = result.Reflection.UniformBuffers;
+    ASSERT_EQ(buffers.size(), 3u);
+    EXPECT_EQ(buffers[0].Set, 0u);
+    EXPECT_EQ(buffers[1].Set, 1u);
+    EXPECT_EQ(buffers[1].Binding, 0u);
+    EXPECT_EQ(buffers[2].Set, 1u);
+    EXPECT_EQ(buffers[2].Binding, 2u);
+    for (const auto& resource : buffers) ASSERT_TRUE(resource.NativeBinding.has_value());
+    EXPECT_NE(buffers[0].NativeBinding, buffers[1].NativeBinding);
+    EXPECT_NE(buffers[0].NativeBinding, buffers[2].NativeBinding);
+    EXPECT_NE(buffers[1].NativeBinding, buffers[2].NativeBinding);
+    ASSERT_EQ(result.Reflection.Textures.size(), 1u);
+    EXPECT_EQ(result.Reflection.Textures.front().Set, 1u);
+    EXPECT_EQ(result.Reflection.Textures.front().Binding, 3u);
+}
+
+TEST(AssetSerializerTests, ConcurrentFirstLoadAndRenamePreserveSidecarIdentity)
+{
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+    std::filesystem::create_directories(root);
+    const auto path = root / "start.slang";
+    std::ofstream(path) << "source";
+    std::array<AssetMetadata, 8> results;
+    std::vector<std::thread> requests;
+    for (auto& result : results)
+        requests.emplace_back([&path, &result] {
+            EXPECT_TRUE(AssetSerializer::ResolveMetadata(path, AssetType::Shader, result));
+        });
+    for (auto& request : requests) request.join();
+    EXPECT_TRUE(results.front().ID.IsValid());
+    for (const auto& result : results) EXPECT_EQ(result.ID, results.front().ID);
+
+    const auto moved = root / "moved.slang";
+    std::filesystem::rename(path, moved);
+    std::filesystem::rename(path.string() + ".meta", moved.string() + ".meta");
+    AssetMetadata restored;
+    EXPECT_TRUE(AssetSerializer::ResolveMetadata(moved, AssetType::Shader, restored));
+    EXPECT_EQ(restored.ID, results.front().ID);
+    EXPECT_EQ(restored.FilePath, moved);
+    std::filesystem::remove_all(root);
+}
+
+TEST(AssetExecutorTests, DrainAcceptedJobsAndRejectLateWork)
+{
+    auto executor = IAssetExecutor::Create();
+    std::atomic<int> completed = 0;
+    for (int i = 0; i < 32; ++i)
+        ASSERT_TRUE(executor->Submit([&] { ++completed; }));
+    executor->Shutdown();
+    EXPECT_EQ(completed.load(), 32);
+    EXPECT_FALSE(executor->Submit([] {}));
+    executor->WaitForIdle();
+}
+
+TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingStaleJobs)
+{
+    struct ManualExecutor final : IAssetExecutor
+    {
+        std::queue<Job> jobs;
+        bool stopped = false;
+
+        bool Submit(Job job) override
+        {
+            if (stopped) return false;
+            jobs.push(std::move(job));
+            return true;
+        }
+
+        void WaitForIdle() override
+        {
+            while (!jobs.empty())
+            {
+                auto job = std::move(jobs.front());
+                jobs.pop();
+                job();
+            }
+        }
+
+        void Shutdown() override { stopped = true; WaitForIdle(); }
+    };
+
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+    std::filesystem::create_directories(root / "Shader");
+    const auto file = root / "Shader/Retry.spv";
+    std::ofstream(file) << "first";
+    auto executor = CreateScope<ManualExecutor>();
+    auto* queue = executor.get();
+    AssetManager manager;
+    manager.Init(std::move(executor));
+    manager.SetAssetRoot(root);
+    int published = 0;
+    AssetManager::ReloadCallbackHandle self = 0;
+    self = manager.AddReloadCallback([&](AssetType, UUID) {
+        ++published;
+        EXPECT_TRUE(manager.RemoveReloadCallback(self));
+    });
+    const auto removed = manager.AddReloadCallback([](AssetType, UUID) { ADD_FAILURE(); });
+    const auto request = [&] { return manager.GetAsset(AssetType::Shader, file.filename()); };
+    const auto first = request();
+    ASSERT_TRUE(first.ID.IsValid());
+    EXPECT_EQ(request().ID, first.ID);
+    ASSERT_EQ(queue->jobs.size(), 1u);
+    EXPECT_TRUE(manager.CancelLoad(first.ID));
+    EXPECT_FALSE(manager.CancelLoad(first.ID));
+    EXPECT_EQ(request().ID, first.ID);
+    ASSERT_EQ(queue->jobs.size(), 2u);
+    queue->jobs.front()();
+    queue->jobs.pop();
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_EQ(request().ID, first.ID);
+    EXPECT_EQ(queue->jobs.size(), 1u);
+    std::ofstream(file, std::ios::trunc).close();
+    manager.WaitForIdle();
+    EXPECT_EQ(published, 0);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    std::ofstream(file) << "second";
+    manager.SetMemoryLimits(1024 * 1024, 1);
+    request();
+    manager.WaitForIdle();
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
+    manager.SetMemoryLimits(1024 * 1024, 1024 * 1024);
+    EXPECT_EQ(request().ID, first.ID);
+    queue->WaitForIdle();
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_GT(manager.GetMemoryUsage().Pending, 0u);
+
+    // Cancel and retry while the original upload is preparing its commit.
+    int commits = 0;
+    bool retry = true;
+    manager.SetUploader(AssetType::Shader, [&](const Ref<IAsset>& asset) -> AssetManager::CommitUpload {
+        EXPECT_EQ(asset->GetMemoryUsage(), manager.GetMemoryUsage().Pending);
+        if (retry)
+        {
+            retry = false;
+            EXPECT_TRUE(manager.CancelLoad(first.ID));
+            manager.SetUploader(AssetType::Shader,
+                [&](const Ref<IAsset>&) -> AssetManager::CommitUpload {
+                    return [&] { ++commits; };
+                });
+            request();
+        }
+        return [&] { ++commits; };
+    });
+    manager.PublishPending();
+    EXPECT_EQ(commits, 0);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    manager.WaitForIdle();
+    EXPECT_EQ(commits, 1);
+    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
+    EXPECT_EQ(published, 0);
+    EXPECT_TRUE(manager.RemoveReloadCallback(removed));
+    manager.DispatchReloadCallbacks();
+    EXPECT_EQ(published, 1);
+    EXPECT_TRUE(manager.IsAssetLoaded(first.ID));
+    EXPECT_FALSE(manager.CancelLoad(first.ID));
+    auto retained = manager.GetResource<ShaderAsset>(request());
+    ASSERT_TRUE(retained);
+    EXPECT_EQ(manager.GetMemoryUsage().Resident, retained->GetMemoryUsage());
+    manager.SetMemoryLimits(0, 0);
+    EXPECT_EQ(manager.GetMemoryUsage().Resident, 0u);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_EQ(retained->GetBufferSize(), 6u);
+    manager.Shutdown();
+    std::filesystem::remove_all(root);
 }

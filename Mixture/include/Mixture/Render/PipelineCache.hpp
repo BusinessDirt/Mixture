@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 /**
  * @file PipelineCache.hpp
@@ -39,9 +40,13 @@ namespace Mixture {
          * @param desc The description of the pipeline to get/create.
          * @return RHI::IPipeline* Pointer to the pipeline.
          */
-        static RHI::IPipeline* GetPipeline(const RHI::PipelineDesc& desc);
+        static Ref<RHI::IPipeline> AcquirePipeline(const RHI::PipelineDesc& desc);
+        static RHI::IPipeline* GetPipeline(const RHI::PipelineDesc& desc) { return AcquirePipeline(desc).get(); }
 
-        /** @brief Releases pipelines that depend on the given logical shader. */
+        /** @brief Stage all dependent pipelines. An empty function means validation failed. */
+        static std::function<void()> PrepareReplacement(uint64_t stableShaderID,
+            const std::function<RHI::IShader*(RHI::ShaderIdentity)>& resolve);
+
         static void InvalidateShader(uint64_t stableShaderID);
 
         /**

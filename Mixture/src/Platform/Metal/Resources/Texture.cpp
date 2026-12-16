@@ -15,8 +15,25 @@ namespace Mixture::Metal
             return;
         }
         MTL::PixelFormat mtlFormat = EnumMapper::MapFormat(desc.PixelFormat);
+        const bool depth = RHI::IsDepthFormat(desc.PixelFormat);
+        const bool colorTarget = RHI::HasUsage(desc.Usage, RHI::TextureUsage::ColorAttachment);
+        const bool depthTarget = RHI::HasUsage(desc.Usage, RHI::TextureUsage::DepthStencilAttachment);
+        const bool storage = RHI::HasUsage(desc.Usage, RHI::TextureUsage::Storage);
+        if (!RHI::IsTextureUploadValid(desc, initialData) || mtlFormat == MTL::PixelFormatInvalid
+            || (depth && (colorTarget || storage || !initialData.empty())) || (!depth && depthTarget))
+        {
+            OPAL_ERROR("Core/Metal", "Invalid usage or upload for texture '{}'", desc.DebugName);
+            return;
+        }
+
         MTL::TextureDescriptor* texDesc = MTL::TextureDescriptor::texture2DDescriptor(mtlFormat, desc.Width, desc.Height, false);
-        texDesc->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
+        MTL::TextureUsage usage = MTL::TextureUsageUnknown;
+        if (RHI::HasUsage(desc.Usage, RHI::TextureUsage::Sampled)) usage |= MTL::TextureUsageShaderRead;
+        if (colorTarget || depthTarget) usage |= MTL::TextureUsageRenderTarget;
+        if (storage) usage |= MTL::TextureUsageShaderRead | MTL::TextureUsageShaderWrite;
+        texDesc->setUsage(usage);
+        texDesc->setHazardTrackingMode(MTL::HazardTrackingModeTracked);
+        if (depth) texDesc->setStorageMode(MTL::StorageModePrivate);
         m_Texture = m_Device->GetHandle()->newTexture(texDesc);
         if (!m_Texture)
         {
@@ -27,7 +44,7 @@ namespace Mixture::Metal
         if (!initialData.empty() && m_Texture)
         {
             MTL::Region region = MTL::Region(0, 0, desc.Width, desc.Height);
-            uint32_t bytesPerRow = desc.Width * GetFormatStride(desc.PixelFormat);
+            const size_t bytesPerRow = static_cast<size_t>(desc.Width) * GetFormatStride(desc.PixelFormat);
             m_Texture->replaceRegion(region, 0, initialData.data(), bytesPerRow);
         }
     }

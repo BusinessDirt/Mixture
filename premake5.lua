@@ -60,6 +60,8 @@ workspace "Mixture"
 
     -- Workspace-wide build options for MSVC
     filter "system:windows"
+        -- Flecs is linked as a static library by the engine, editor and tests.
+        defines { "flecs_STATIC" }
         buildoptions { "/EHsc", "/Zc:preprocessor", "/Zc:__cplusplus" }
 
 group "Dependencies"

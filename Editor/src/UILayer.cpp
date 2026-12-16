@@ -1,5 +1,5 @@
 #include "UILayer.hpp"
-#include "MainLayer.hpp"
+#include "Mixture/Render/ImGui/Context.hpp"
 #include "Panels/ViewportPanel.hpp"
 #include "Panels/SceneHierarchyPanel.hpp"
 #include "Panels/InspectorPanel.hpp"
@@ -15,30 +15,20 @@ namespace Mixture
     void UILayer::OnAttach()
     {
         OPAL_INFO("Client", "UILayer::OnAttach()");
-        m_IsAttached = true;
+
 
         if (m_Panels.empty())
         {
-            auto hierarchy = RegisterPanel<SceneHierarchyPanel>();
-            RegisterPanel<InspectorPanel>(hierarchy);
-            RegisterPanel<ViewportPanel>();
+            RegisterPanel<SceneHierarchyPanel>(m_Context);
+            RegisterPanel<InspectorPanel>(m_Context);
+            RegisterPanel<ViewportPanel>([this](uint32_t w, uint32_t h) { return PrepareViewport(w, h); });
             RegisterPanel<ContentBrowserPanel>();
             RegisterPanel<ConsolePanel>();
-            RegisterPanel<StatsPanel>();
+            RegisterPanel<StatsPanel>(Application::Get().GetRenderStats());
 
-            for (auto& layer : Application::Get().GetLayerStack())
-            {
-                if (auto mainLayer = dynamic_cast<MainLayer*>(layer.get()))
-                {
-                    if (mainLayer->GetScene())
-                    {
-                        hierarchy->SetContext(mainLayer->GetScene());
-                    }
-                    break;
-                }
-            }
         }
 
+        m_IsAttached = true;
         for (auto& panel : m_Panels)
         {
             if (panel)
@@ -59,6 +49,8 @@ namespace Mixture
             }
         }
 
+        ReleaseViewport();
+        m_Context->Select({});
         m_IsAttached = false;
     }
 
@@ -120,12 +112,59 @@ namespace Mixture
         }
     }
 
+    void* UILayer::PrepareViewport(uint32_t width, uint32_t height)
+    {
+        auto& device = Application::Get().GetContext().GetDevice();
+        if (width == 0) width = 1;
+        if (height == 0) height = 1;
+
+        if (m_TextureWidth != width || m_TextureHeight != height || !m_ViewportTexture)
+        {
+            device.WaitForIdle();
+
+            if (m_ViewportTextureID && Application::IsCreated())
+            {
+                Application::Get().GetImGuiContext()->RemoveTextureID(m_ViewportTextureID);
+                m_ViewportTextureID = nullptr;
+            }
+
+            m_TextureWidth = width;
+            m_TextureHeight = height;
+
+            RHI::TextureDesc desc;
+            desc.Width = width;
+            desc.Height = height;
+            desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+            desc.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::Sampled;
+            desc.DebugName = "ViewportTexture";
+
+            m_ViewportTexture = device.CreateTexture(desc);
+            if (m_ViewportTexture && Application::IsCreated())
+            {
+                m_ViewportTextureID = Application::Get().GetImGuiContext()->GetTextureID(m_ViewportTexture.get());
+            }
+        }
+        return m_ViewportTextureID;
+    }
+
+    void UILayer::ReleaseViewport()
+    {
+        if (m_ViewportTextureID)
+        {
+            Application::Get().GetContext().GetDevice().WaitForIdle();
+            Application::Get().GetImGuiContext()->RemoveTextureID(m_ViewportTextureID);
+            m_ViewportTextureID = nullptr;
+        }
+        m_ViewportTexture.reset();
+        m_CurrentViewportTarget = {};
+    }
+
     void UILayer::OnPreRender(RenderGraph& graph)
     {
         auto viewportPanel = GetPanel<ViewportPanel>();
         if (viewportPanel && viewportPanel->IsOpen())
         {
-            if (auto* targetTex = viewportPanel->GetTargetTexture())
+            if (auto* targetTex = m_ViewportTexture.get())
             {
                 m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", targetTex);
                 graph.AddAlias("Backbuffer", "ViewportTarget");

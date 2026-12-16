@@ -97,7 +97,9 @@ namespace Mixture
 
     RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage)
     {
-        return ShaderLibrary::GetShader(handle, stage);
+        auto shader = ShaderLibrary::AcquireShader(handle, stage);
+        if (shader) m_Graph.m_FrameResources.push_back(shader);
+        return shader.get();
     }
 
     RHI::IPipeline* RenderGraphBuilder::CreatePipeline(RHI::PipelineDesc& desc)
@@ -116,6 +118,8 @@ namespace Mixture
             OPAL_WARN("Core/RenderGraph", "Creating a pipeline with no output attachments defined in this pass!");
         }
 
-        return PipelineCache::GetPipeline(desc);
+        auto pipeline = PipelineCache::AcquirePipeline(desc);
+        if (pipeline) m_Graph.m_FrameResources.push_back(pipeline);
+        return pipeline.get();
     }
 }

@@ -80,14 +80,26 @@ namespace Mixture::Metal
 
             for (const auto& [st, name] : refl->EntryPoints) m_ReflectionData.EntryPoints[st] = name;
 
+            for (const auto* resources : { &refl->UniformBuffers, &refl->Textures })
+            {
+                for (const auto& resource : *resources)
+                {
+                    auto& slots = m_Slots[{ resource.Type, resource.Binding, resource.Set }];
+                    auto& slot = stage == RHI::ShaderStage::Vertex ? slots.Vertex : slots.Fragment;
+                    slot = resource.NativeBinding.value_or(resource.Binding);
+                }
+            }
+
             MergeResources(m_ReflectionData.UniformBuffers, refl->UniformBuffers);
             MergeResources(m_ReflectionData.StorageBuffers, refl->StorageBuffers);
             MergeResources(m_ReflectionData.Textures, refl->Textures);
             MergeResources(m_ReflectionData.StorageImages, refl->StorageImages);
             MergeResources(m_ReflectionData.Samplers, refl->Samplers);
 
-            for (const auto& pc : refl->PushConstants)
+            for (auto pc : refl->PushConstants)
             {
+                pc.ShaderStage &= static_cast<uint32_t>(stage);
+                if (!pc.ShaderStage) continue;
                 const auto it = std::find_if(m_ReflectionData.PushConstants.begin(), m_ReflectionData.PushConstants.end(),
                     [&](const auto& existing) {
                         return existing.Binding == pc.Binding && existing.Offset == pc.Offset && existing.Size == pc.Size;
@@ -116,6 +128,13 @@ namespace Mixture::Metal
                 }
             }
         }
+    }
+
+    Pipeline::Slots Pipeline::ResolveSlots(ShaderReflectionData::ResourceType type,
+        uint32_t binding, uint32_t set) const
+    {
+        const auto it = m_Slots.find({ type, binding, set });
+        return it == m_Slots.end() ? Slots{} : it->second;
     }
 
     const ShaderReflectionData::PushConstant* Pipeline::FindPushConstant(RHI::ShaderStage stage, uint32_t size) const
@@ -172,7 +191,7 @@ namespace Mixture::Metal
     }
 
     Pipeline::Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc)
-        : m_Device(device)
+        : m_Device(device), m_PrimitiveType(EnumMapper::MapTopology(desc.Topology))
     {
         if (!m_Device || !m_Device->GetHandle())
         {
@@ -181,7 +200,7 @@ namespace Mixture::Metal
         }
 
         MTL::RenderPipelineDescriptor* pipeDesc = MTL::RenderPipelineDescriptor::alloc()->init();
-        MTL::VertexDescriptor* vertexDesc = MTL::VertexDescriptor::alloc()->init();
+        auto vertexDesc = NS::TransferPtr(MTL::VertexDescriptor::alloc()->init());
 
         if (!desc.VertexShader)
         {
@@ -222,7 +241,7 @@ namespace Mixture::Metal
             vertexDesc->layouts()->object(vertexBufferIndex)->setStepRate(1);
         }
 
-        pipeDesc->setVertexDescriptor(vertexDesc);
+        pipeDesc->setVertexDescriptor(vertexDesc.get());
 
         if (desc.FragmentShader)
         {

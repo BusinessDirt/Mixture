@@ -2,7 +2,31 @@
 
 Temporary planning document based on master at `c9c45e1`. Each numbered item is a proposed PR with a separate acceptance check. Replace completed items with links to their PRs. Move lasting decisions into the relevant module docs and remove this file and the workflow comment when the list is empty.
 
-## Start here
+## Integration checkpoint on December 16, 2026
+
+The integration branch is `codex/rework-integration`. Each work item has a
+`codex/rework/<lowercase-id>` branch. Branches include earlier integrated
+work, so review the individual merge diffs. The plan below records the
+original scope and acceptance checks. A branch with code does not imply
+all of its checks passed.
+
+| Work | Evidence and remaining checks |
+| --- | --- |
+| CI-1 through CI-4 | Manual fast, Tests and full scopes. See [check names and activation gates](.github/BUILD.md). Automatic triggers remain paused. No ruleset changes. |
+| PERF-1, PERF-2 | [Editor measurements](Tests/GRAPHICS.md) and [watcher shutdown](Tests/Benchmarks/watcher-shutdown.md). Measurements are local to an M2. First draw includes shader readiness. Isolated asset latency still needs a dedicated measurement. |
+| GPU-1, GPU-2, M-1 through M-5 | [Graphics matrix](Tests/GRAPHICS.md). Metal device tests, windowed smoke, shader failure and recovery, live texture preview, resize and frame capture exercised locally. Vulkan hardware parity, presented-image comparison and broader device coverage remain open. |
+| R-1 through R-5 | Scene extraction and material snapshots live in the engine. A structural cache reuses pass ordering, barriers, lifetimes and release lists. Imports and callbacks remain frame-local. Frame slots retain shader, pipeline and uniform references. See [alternating measurements](Tests/Benchmarks/metal-m2-alternating.json). |
+| ASSET-1 through ASSET-4 | Shared root and sidecar resolution, cancellable executor, bounded candidate queue, frame-boundary commits and dependent shader pipeline validation. The smoke layer exercises texture upload and replacement. File-backed material dependency tracking and a general material texture binding path remain open. |
+| CORE-1, CORE-2, EDITOR-1 | Application-owned statistics, [thread ownership](Mixture/THREADING.md), event removal tests, injected editor context, UUID selection and viewport ownership. Scene replacement and deleted selection have tests. The stress check closes the viewport, verifies swapchain fallback and reopens it. |
+
+Local Release verification on Apple M2 passed 137 native tests, including
+12 Metal tests. Both UI and UI-disabled stress checks passed. The trace and
+validation logs live under ignored `test-results/metal/`. The latest setup
+suite passed 34 tests and actionlint passed. See the [hosted runs](.github/BUILD.md)
+for revision-specific results. These are separate runs, not a single
+green matrix on the integration head.
+
+## Original rollout sequence
 
 1. Merge the manual-only workflow change. Check whether branch rules require the old matrix jobs before merging. A required check that never runs can block a PR. Existing runs need separate cancellation if still active.
 2. Start CI-1, PERF-1, GPU-1, ASSET-1 and CORE-1 independently. Prioritize a fast check and a reproducible Metal failure before changing public APIs.
@@ -12,7 +36,7 @@ While automatic checks are paused, attach local results and any skipped platform
 
 ## CI and build tooling
 
-The only workflow is [Build](.github/workflows/build.yml). [Run 49817370050](https://github.com/BusinessDirt/Mixture/actions/runs/49817370050) shows both [Windows](https://github.com/BusinessDirt/Mixture/actions/runs/49817370050/job/153490143942) and [macOS](https://github.com/BusinessDirt/Mixture/actions/runs/49817370050/job/153490144100) failing to download Vulkan SDK 1.3.296.0. The Ubuntu label reads `ubuntu-late1st`. The current matrix repeats Python tests after SDK setup and requests a system upgrade on Linux. The pause leaves manual dispatch available for diagnosis. These failures still need repair.
+The only workflow is [Build](.github/workflows/build.yml). [Run 49817370050](https://github.com/BusinessDirt/Mixture/actions/runs/49817370050) shows both [Windows](https://github.com/BusinessDirt/Mixture/actions/runs/49817370050/job/153490143942) and [macOS](https://github.com/BusinessDirt/Mixture/actions/runs/49817370050/job/153490144100) failing to download Vulkan SDK 1.3.296.0. The original Ubuntu label read `ubuntu-late1st`. The original matrix repeated Python tests after SDK setup and requested a system upgrade on Linux. The pause leaves manual dispatch available for diagnosis. The integration branch has the SDK, runner and setup repairs.
 
 | PR | Depends on | Change and acceptance check |
 | --- | --- | --- |

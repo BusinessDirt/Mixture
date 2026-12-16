@@ -1,83 +1,137 @@
 name: Build
 
 on:
-  # Manual only during CI repairs. See REWORK_PLAN.md for reactivation criteria.
+  pull_request:
+    types: [opened]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Select the checks to run
+        type: choice
+        options: [quick, tests, full]
+        default: quick
+      platform:
+        description: Native build runners
+        type: choice
+        options: [all, windows-2022, ubuntu-24.04, macos-15]
+        default: all
 
-env:
-  # Customize this to match the name of the solution/project Premake generates
-  PROJECT_NAME: "Mixture"
-  BUILD_CONFIG: "Release"
-  CI: "true"
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.scope || 'quick' }}-${{ inputs.platform || 'all' }}
+  cancel-in-progress: true
 
 jobs:
+  quick:
+    name: Setup tests and workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test setup utilities
+        run: python -m unittest discover -s Scripts/python/tests -v
+      - name: Check workflows
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint
+
   build:
-    name: Build on ${{ matrix.os }}
+    needs: quick
+    if: inputs.scope == 'tests' || inputs.scope == 'full' || github.event_name == 'pull_request'
+    timeout-minutes: 35
+    # Preserve the three check names required by the master ruleset. Each
+    # status represents a real build on its OS. Runner versions stay pinned.
+    name: Build on ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu-latest' || startsWith(matrix.os, 'windows-') && 'windows-latest' || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-late1st
-            name: Ubuntu 24.04
-            setup_script: bash ./Scripts/Setup-Unix.sh
-            build_command: make -j$(nproc) config=release
-            dependency_command: sudo apt upgrade && sudo apt install libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
-
-          - os: windows-latest
-            name: Windows
-            setup_script: pwsh ./Scripts/Setup-Windows.ps1
-            build_command: msbuild /p:Configuration=Release /p:Platform=x64
-            dependency_command:
-
-          - os: macos-latest
-            name: MacOS
-            setup_script: bash ./Scripts/Setup-Unix.sh
-            build_command: xcodebuild -workspace Mixture.xcworkspace -scheme Tests -configuration Release
-            dependency_command:
+        os: [ubuntu-24.04, windows-2022, macos-15]
 
     steps:
-    - name: Checkout Repository
+    - name: Checkout repository on ${{ matrix.os }}
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
       uses: actions/checkout@v4
-      with:
-        submodules: recursive
 
-    - name: Install Dependencies
-      run: ${{ matrix.dependency_command }}
+    - name: Install Linux build dependencies
+      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          ccache libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+          libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
 
     - name: Setup Python
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
-    # Universal SDK Installer
+    # Both backends use Slang from the SDK.
     - name: Install Vulkan SDK
-      uses: jakoch/install-vulkan-sdk-action@v1
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1
       with:
-        vulkan_version: 1.3.296.0
-        cache: true
+        vulkan_version: 1.4.335.0
+        # Restoring SDK files alone omits Windows runtime installation.
+        cache: ${{ runner.os != 'Windows' }}
         optional_components: com.lunarg.vulkan.vma
 
-    - name: Run Setup Script
-      run: ${{ matrix.setup_script }}
+    - name: Cache Premake
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      uses: actions/cache@v4
+      with:
+        path: vendor/premake/bin
+        key: premake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mixture.toml') }}
 
-    - name: Test Setup Utilities
-      run: python -m unittest discover -s Scripts/python/tests -v
+    - name: Run Setup Script
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      # Setup initializes the pinned submodules once on every platform.
+      run: python Scripts/python/Setup.py setup --yes
 
     - name: Setup MSBuild
-      if: runner.os == 'Windows'
+      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Windows')
       uses: microsoft/setup-msbuild@v2
 
-    - name: Build
-      run: ${{ matrix.build_command }}
+    - name: Identify Linux compiler and dependency revisions
+      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
+      id: compiler
+      run: |
+        echo "key=${{ matrix.os }}-${{ runner.arch }}-gcc-$(g++ -dumpfullversion)-$(git rev-parse HEAD:vendor)-${{ hashFiles('.github/workflows/build.yml', 'mixture.toml') }}" >> "$GITHUB_OUTPUT"
+        ccache --set-config=max_size=400M
+
+    - name: Cache Linux compilation results
+      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ccache
+        key: ${{ steps.compiler.outputs.key }}-${{ github.sha }}
+        restore-keys: ${{ steps.compiler.outputs.key }}-
+
+    - name: Build Tests
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      run: python Scripts/python/BuildNative.py Tests
 
     - name: Run Tests
+      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
       run: python Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 
     - name: Upload Test Results
-      if: always()
+      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (always())
       uses: actions/upload-artifact@v4
       with:
         name: test-results-${{ matrix.os }}
         path: test-results/results.xml
         if-no-files-found: warn
+
+    - name: Build Editor
+      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (inputs.scope == 'full')
+      run: python Scripts/python/BuildNative.py Editor

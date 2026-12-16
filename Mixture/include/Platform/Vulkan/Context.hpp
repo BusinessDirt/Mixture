@@ -164,6 +164,12 @@ namespace Mixture::Vulkan
          */
 		Queue& GetComputeQueue() const { return *m_ComputeQueue; }
 
+        std::optional<uint32_t> CompletedFrameSlot() const override
+        {
+            if (!m_IsFrameStarted) return std::nullopt;
+            return m_CurrentFrame;
+        }
+
         uint32_t GetCurrentFrameIndex() const override { return m_CurrentFrame; }
 
         DescriptorAllocator* GetCurrentDescriptorAllocator() const;

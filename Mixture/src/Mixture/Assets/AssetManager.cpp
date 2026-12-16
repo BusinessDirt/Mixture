@@ -11,7 +11,7 @@
 
 namespace Mixture
 {
-    void AssetManager::Init()
+    void AssetManager::Init(Scope<IAssetExecutor> executor)
     {
         std::lock_guard<std::mutex> lifecycleLock(m_LifecycleMutex);
         if (m_Initialized)
@@ -31,65 +31,11 @@ namespace Mixture
                 asset ? asset->GetMemoryUsage() : 0);
         });
 
-        // Start I/O Thread
-        m_Running = true;
-        try
+        if (!executor) executor = IAssetExecutor::Create();
         {
-            m_WorkerThread = std::thread([this]()
-            {
-                Opal::LogRegistry::SetThreadName("I/O Thread");
-                OPAL_INFO("AssetManager", "I/O Thread Started.");
-
-                while (true)
-                {
-                    LoadRequest request;
-                    {
-                        std::unique_lock<std::mutex> lock(m_QueueMutex);
-
-                        m_QueueCV.wait(lock, [this] {
-                            return !m_LoadQueue.empty() || !m_Running;
-                        });
-
-                        if (!m_Running)
-                            return;
-
-                        if (m_LoadQueue.empty())
-                            continue;
-
-                        request = m_LoadQueue.front();
-                        m_LoadQueue.pop();
-                        m_ActiveLoadID = request.ID;
-                        m_ActiveLoadCancellable = true;
-                    }
-
-                    try
-                    {
-                        this->LoadAssetInternal(request.Type, request.Path, request.ID, request.Magic);
-                    }
-                    catch (const std::exception& e)
-                    {
-                        OPAL_ERROR("AssetManager", "Asset Load Dispatch Exception: {}", e.what());
-
-                        std::lock_guard<std::mutex> lock(m_CacheMutex);
-                        m_LoadingAssets.erase(request.ID);
-                    }
-
-                    {
-                        std::lock_guard<std::mutex> lock(m_QueueMutex);
-                        m_ActiveLoadID = UUID::Invalid();
-                        m_ActiveLoadCancellable = false;
-                        m_CancelledLoads.erase(request.ID);
-                        if (m_LoadQueue.empty()) m_IdleCV.notify_all();
-                    }
-                }
-            });
+            std::lock_guard lock(m_CacheMutex);
+            m_Executor = std::move(executor);
         }
-        catch (...)
-        {
-            m_Running = false;
-            throw;
-        }
-
         m_Initialized = true;
         m_MetadataFileAccessCount = 0;
     }
@@ -105,35 +51,24 @@ namespace Mixture
             m_FileWatcher.reset();
         }
 
-        if (m_Running)
+        Ref<IAssetExecutor> executor;
         {
-            m_Running = false;
-            m_QueueCV.notify_all();
-
-            if (m_WorkerThread.joinable())
-                m_WorkerThread.join();
-
-            OPAL_INFO("AssetManager", "I/O Thread Shutdown.");
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(m_QueueMutex);
-            std::queue<LoadRequest> emptyQueue;
-            m_LoadQueue.swap(emptyQueue);
-            m_CancelledLoads.clear();
-            m_ActiveLoadID = UUID::Invalid();
-            m_ActiveLoadCancellable = false;
-            m_IdleCV.notify_all();
-        }
-        {
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
+            std::lock_guard lock(m_CacheMutex);
+            executor = std::move(m_Executor);
             m_LoadingAssets.clear();
+            m_Pending.clear();
+            m_PendingBytes = 0;
+            m_Uploaders.clear();
+        }
+        executor->Shutdown();
+        {
+            std::lock_guard lock(m_CacheMutex);
             m_AssetCache.Clear();
         }
         {
             std::lock_guard<std::mutex> lock(m_CallbackMutex);
             m_ReloadCallbacks.clear();
-            m_NextReloadCallbackHandle = 1;
+            m_Notifications.clear();
         }
 
         AssetRegistry::Get().Clear();
@@ -145,51 +80,20 @@ namespace Mixture
 
     void AssetManager::WaitForIdle()
     {
-        std::unique_lock<std::mutex> lock(m_QueueMutex);
-        m_IdleCV.wait(lock, [this]
+        Ref<IAssetExecutor> executor;
         {
-            return m_LoadQueue.empty() && !m_ActiveLoadID.IsValid();
-        });
+            std::lock_guard lock(m_CacheMutex);
+            executor = m_Executor;
+        }
+        if (executor) executor->WaitForIdle();
+        PublishPending(SIZE_MAX);
     }
 
     bool AssetManager::CancelLoad(UUID id)
     {
-        if (!id.IsValid()) return false;
-
-        bool found = false;
-        bool removedFromQueue = false;
-        {
-            std::lock_guard<std::mutex> lock(m_QueueMutex);
-            found = m_ActiveLoadID == id && m_ActiveLoadCancellable;
-            if (found) m_CancelledLoads.insert(id);
-
-            std::queue<LoadRequest> retained;
-            while (!m_LoadQueue.empty())
-            {
-                LoadRequest request = std::move(m_LoadQueue.front());
-                m_LoadQueue.pop();
-                if (request.ID == id)
-                {
-                    found = true;
-                    removedFromQueue = true;
-                }
-                else
-                {
-                    retained.push(std::move(request));
-                }
-            }
-            m_LoadQueue.swap(retained);
-
-            if (m_LoadQueue.empty() && !m_ActiveLoadID.IsValid())
-                m_IdleCV.notify_all();
-        }
-
-        if (removedFromQueue)
-        {
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-        }
-        return found;
+        std::lock_guard lock(m_CacheMutex);
+        DropPending(id);
+        return m_LoadingAssets.erase(id) != 0;
     }
 
     void AssetManager::SetAssetRoot(const std::filesystem::path& rootPath)
@@ -249,26 +153,63 @@ namespace Mixture
         return m_ReloadCallbacks.erase(handle) != 0;
     }
 
-    bool AssetManager::EnqueueLoad(LoadRequest request)
+    bool AssetManager::EnqueueLoad(LoadRequest request, bool replace)
     {
-        if (!m_Running) return false;
-
+        auto pending = CreateRef<LoadRequest>(std::move(request));
+        Ref<IAssetExecutor> executor;
         {
-            std::lock_guard<std::mutex> lock(m_QueueMutex);
-            if (!m_Running) return false;
-            m_CancelledLoads.erase(request.ID);
-            m_LoadQueue.push(std::move(request));
+            std::lock_guard lock(m_CacheMutex);
+            executor = m_Executor;
+            if (!executor) return false;
+            uint32_t stableMagic = 0;
+            if (replace)
+            {
+                if (auto loading = m_LoadingAssets.find(pending->ID); loading != m_LoadingAssets.end())
+                    stableMagic = loading->second->Magic;
+                if (auto resident = m_AssetCache.Get(pending->ID))
+                    stableMagic = resident->GetMagic();
+                if (!stableMagic) return false;
+                DropPending(pending->ID);
+                m_LoadingAssets.insert_or_assign(pending->ID, pending);
+            }
+            else if (m_AssetCache.Contains(pending->ID)
+                || !m_LoadingAssets.try_emplace(pending->ID, pending).second) return true;
+
+            if (stableMagic)
+            {
+                pending->Magic = stableMagic;
+            }
+            else
+            {
+                static std::atomic<uint32_t> nextMagic{ 1 };
+                do { pending->Magic = nextMagic++; } while (!pending->Magic);
+            }
         }
-        m_QueueCV.notify_one();
-        return true;
+
+        try
+        {
+            if (executor->Submit([this, pending] {
+                if (!IsCurrent(pending)) return;
+                Ref<IAsset> asset;
+                try { asset = Decode(pending); }
+                catch (...) { OPAL_ERROR("AssetManager", "Decode failed for {}", pending->Path.string()); }
+                Complete(pending, std::move(asset));
+            })) return true;
+        }
+        catch (...)
+        {
+            Complete(pending, nullptr);
+            throw;
+        }
+        Complete(pending, nullptr);
+        return false;
     }
 
-    bool AssetManager::IsLoadCancelled(UUID id)
+    bool AssetManager::IsCurrent(const Ref<LoadRequest>& request)
     {
-        if (!m_Running) return true;
-
-        std::lock_guard<std::mutex> lock(m_QueueMutex);
-        return m_CancelledLoads.contains(id);
+        std::lock_guard lock(m_CacheMutex);
+        auto it = m_LoadingAssets.find(request->ID);
+        return it != m_LoadingAssets.end() && it->second == request;
     }
 
     std::optional<std::filesystem::path> AssetManager::ResolveFullPath(
@@ -301,32 +242,20 @@ namespace Mixture
         if (!metadata.ID.IsValid()) return;
         if (metadataChanged || action == FileAction::Deleted)
         {
+            // The first lookup writes a sidecar. Its watcher event must not
+            // detach a live asset that is only requested once.
+            AssetMetadata current;
+            if (metadataChanged && action != FileAction::Deleted
+                && AssetSerializer::TryLoadMetadata(assetPath, current)
+                && current.ID == metadata.ID && current.Type == metadata.Type) return;
+            CancelLoad(metadata.ID);
             AssetRegistry::Get().UnregisterAsset(metadata.ID);
-            if (metadataChanged || action != FileAction::Modified) return;
+            return;
         }
         if (action != FileAction::Modified) return;
 
-        // If found, check if it's currently loaded
-        if (IsAssetLoaded(metadata.ID))
-        {
-            Ref<IAsset> currentAsset = GetAssetFromCache(metadata.ID);
-            if (currentAsset)
-            {
-                OPAL_INFO("AssetManager", "Reactive Reloading asset: {}", path.string());
-                // Reuse existing magic to keep handles valid
-                {
-                    std::lock_guard<std::mutex> lock(m_CacheMutex);
-                    if (m_LoadingAssets.contains(metadata.ID)) return;
-                    m_LoadingAssets[metadata.ID] = currentAsset->GetMagic();
-                }
-
-                if (!EnqueueLoad({ metadata.Type, metadata.FilePath, metadata.ID, currentAsset->GetMagic() }))
-                {
-                    std::lock_guard<std::mutex> lock(m_CacheMutex);
-                    m_LoadingAssets.erase(metadata.ID);
-                }
-            }
-        }
+        if (EnqueueLoad({ metadata.Type, metadata.FilePath, metadata.ID, 0 }, true))
+            OPAL_INFO("AssetManager", "Reactive Reloading asset: {}", path.string());
     }
 
     Ref<IAsset> AssetManager::GetAssetFromCache(UUID id)
@@ -355,47 +284,15 @@ namespace Mixture
             return AssetHandle{ UUID::Invalid(), 0 };
         }
 
-        // Note: Checking file existence on disk is slow and blocking.
-        // Optimally, we would trust the registry or metadata, but for now we keep it.
-        // However, we should avoid doing it inside a lock if possible.
-
-        // Try to load existing Metadata (Blocking I/O but small)
-        // We do this BEFORE locking because it involves I/O.
         if (!metadata.ID.IsValid())
         {
             ++m_MetadataFileAccessCount;
-            metadata.Type = type;
+            if (!AssetSerializer::ResolveMetadata(*fullPath, type, metadata))
+            {
+                OPAL_ERROR("AssetManager", "Cannot resolve asset or metadata for '{}'", fullPath->string());
+                return AssetHandle{ UUID::Invalid(), 0 };
+            }
             metadata.FilePath = resolvedPath;
-
-            if (AssetSerializer::HasMetadata(*fullPath))
-            {
-                AssetMetadata loadedMeta;
-                if (!AssetSerializer::TryLoadMetadata(*fullPath, loadedMeta) || loadedMeta.Type != type)
-                {
-                    OPAL_ERROR("AssetManager", "Invalid or mismatched asset metadata: {}.meta", fullPath->string());
-                    return AssetHandle{ UUID::Invalid(), 0 };
-                }
-                metadata.ID = loadedMeta.ID;
-            }
-
-            // If no ID (no metadata), generate new and save it
-            if (!metadata.ID.IsValid())
-            {
-                if (!std::filesystem::exists(*fullPath))
-                {
-                    OPAL_ERROR("AssetManager", "Asset file not found: {}", fullPath->string());
-                    return AssetHandle{ UUID(0), 0 };
-                }
-
-                metadata.ID = UUID();
-
-                AssetMetadata writeMeta = metadata;
-                writeMeta.FilePath = *fullPath;
-
-                AssetSerializer::WriteMetadata(writeMeta);
-                OPAL_INFO("AssetManager", "Generated new metadata for '{}' (ID: {})", resolvedPath.string(), (uint64_t)metadata.ID);
-            }
-
             if (!AssetRegistry::Get().RegisterAsset(metadata))
                 return AssetHandle{ UUID::Invalid(), 0 };
         }
@@ -413,23 +310,8 @@ namespace Mixture
             if (it != m_LoadingAssets.end()) return AssetHandle{ metadata.ID, 0 };
         }
 
-        // Submit Load Task
-        static std::atomic<uint32_t> s_AssetMagicCounter(1);
-        uint32_t newMagic = s_AssetMagicCounter++;
-
+        if (!EnqueueLoad({ type, resolvedPath, metadata.ID, 0 }))
         {
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            // Double check cache/loading just in case
-            if (m_AssetCache.Contains(metadata.ID))
-                 return AssetHandle{ metadata.ID, m_AssetCache.Get(metadata.ID)->GetMagic() };
-
-            m_LoadingAssets[metadata.ID] = newMagic;
-        }
-
-        if (!EnqueueLoad({ type, resolvedPath, metadata.ID, newMagic }))
-        {
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(metadata.ID);
             OPAL_ERROR("AssetManager", "Cannot load asset while the I/O executor is stopped: {}", fullPath->string());
             return AssetHandle{ UUID::Invalid(), 0 };
         }
@@ -438,43 +320,36 @@ namespace Mixture
         return AssetHandle{ metadata.ID, 0 };
     }
 
-    void AssetManager::LoadAssetInternal(AssetType type, const std::filesystem::path& path, UUID id, uint32_t magic)
+    Ref<IAsset> AssetManager::Decode(const Ref<LoadRequest>& request)
     {
+        const auto& [type, path, id, magic] = *request;
         const char* typeString = Utils::AssetTypeToString(type);
         auto serializerIt = m_Serializers.find(type);
         if (serializerIt == m_Serializers.end())
         {
             OPAL_ERROR("AssetManager", "No serializer registered for AssetType='{}'", typeString);
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-            return;
+            return nullptr;
         }
 
         const auto fullPath = ResolveFullPath(type, path);
         if (!fullPath)
         {
             OPAL_ERROR("AssetManager", "Rejected asset load outside its type root: {}", path.string());
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-            return;
+            return nullptr;
         }
 
         std::ifstream stream(*fullPath, std::ios::binary | std::ios::ate);
         if (!stream)
         {
             OPAL_ERROR("AssetManager", "Failed to open file {}", fullPath->string());
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-            return;
+            return nullptr;
         }
 
         const std::streampos end = stream.tellg();
         if (end <= 0)
         {
             OPAL_ERROR("AssetManager", "Read empty data or failed from file: {}", path.string());
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-            return;
+            return nullptr;
         }
 
         const auto endOffset = static_cast<std::streamoff>(end);
@@ -483,9 +358,7 @@ namespace Mixture
             || fileSize > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()))
         {
             OPAL_ERROR("AssetManager", "Asset file is too large to read safely: {}", fullPath->string());
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-            return;
+            return nullptr;
         }
 
         Vector<char> data(static_cast<size_t>(endOffset));
@@ -495,11 +368,9 @@ namespace Mixture
         size_t offset = 0;
         while (offset < data.size())
         {
-            if (IsLoadCancelled(id))
+            if (!IsCurrent(request))
             {
-                std::lock_guard<std::mutex> lock(m_CacheMutex);
-                m_LoadingAssets.erase(id);
-                return;
+                return nullptr;
             }
 
             const size_t bytesToRead = std::min(ReadChunkSize, data.size() - offset);
@@ -507,18 +378,14 @@ namespace Mixture
             if (stream.gcount() != static_cast<std::streamsize>(bytesToRead))
             {
                 OPAL_ERROR("AssetManager", "Failed while reading file: {}", fullPath->string());
-                std::lock_guard<std::mutex> lock(m_CacheMutex);
-                m_LoadingAssets.erase(id);
-                return;
+                return nullptr;
             }
             offset += bytesToRead;
         }
 
-        if (IsLoadCancelled(id))
+        if (!IsCurrent(request))
         {
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
-            return;
+            return nullptr;
         }
 
         AssetMetadata metadata;
@@ -526,56 +393,127 @@ namespace Mixture
         metadata.Type = type;
         metadata.FilePath = path;
 
-        Ref<IAsset> asset = nullptr;
-        try
-        {
-            asset = serializerIt->second->Load(data, metadata);
-        }
-        catch (const std::exception& e)
-        {
-            OPAL_ERROR("AssetManager", "Exception deserializing {}: {}", path.string(), e.what());
-        }
+        return serializerIt->second->Load(data, metadata);
+    }
 
-        bool cancelled = false;
+    void AssetManager::Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset)
+    {
+        std::lock_guard lock(m_CacheMutex);
+        auto it = m_LoadingAssets.find(request->ID);
+        if (it == m_LoadingAssets.end() || it->second != request) return;
+        const auto bytes = asset ? asset->GetMemoryUsage() : 0;
+        if (!asset || bytes > m_AssetCache.GetMaxMemory() || bytes > m_PendingLimit - m_PendingBytes)
         {
-            std::lock_guard<std::mutex> lock(m_QueueMutex);
-            cancelled = !m_Running || m_CancelledLoads.contains(id);
-            if (!cancelled) m_ActiveLoadCancellable = false;
+            if (asset) OPAL_WARN("AssetManager", "Asset exceeds available memory budget: {}", request->Path.string());
+            m_LoadingAssets.erase(it);
+            return;
         }
+        asset->SetMagic(request->Magic);
+        m_Pending.push_back({ request, std::move(asset), bytes });
+        m_PendingBytes += bytes;
+    }
 
-        bool notifyReload = false;
+    void AssetManager::DropPending(UUID id)
+    {
+        for (auto it = m_Pending.begin(); it != m_Pending.end(); ++it)
         {
-            std::lock_guard<std::mutex> lock(m_CacheMutex);
-            m_LoadingAssets.erase(id);
+            if (it->Request->ID != id) continue;
+            m_PendingBytes -= it->Bytes;
+            m_Pending.erase(it);
+            return;
+        }
+    }
 
-            if (asset && !cancelled)
+    void AssetManager::SetUploader(AssetType type, PrepareUpload prepare)
+    {
+        std::lock_guard lock(m_CacheMutex);
+        if (prepare) m_Uploaders[type] = std::move(prepare);
+        else m_Uploaders.erase(type);
+    }
+
+    AssetManager::MemoryUsage AssetManager::GetMemoryUsage()
+    {
+        std::lock_guard lock(m_CacheMutex);
+        return { m_AssetCache.GetUsage(), m_PendingBytes };
+    }
+
+    void AssetManager::SetMemoryLimits(size_t resident, size_t pending)
+    {
+        std::lock_guard lock(m_CacheMutex);
+        if (pending < m_PendingBytes) throw std::invalid_argument("Pending uploads exceed new limit");
+        m_PendingLimit = pending;
+        m_AssetCache.SetMaxMemory(resident);
+    }
+
+    void AssetManager::PublishPending(size_t limit)
+    {
+        while (limit--)
+        {
+            Candidate candidate;
             {
-                asset->SetMagic(magic);
-                m_AssetCache.Put(id, asset, asset->GetMemoryUsage());
-                OPAL_LOG_DEBUG("AssetManager", "Loaded {} from '{}' (ID: {})", typeString, path.string(), (uint64_t)id);
-                notifyReload = true;
+                std::lock_guard lock(m_CacheMutex);
+                if (m_Pending.empty()) break;
+                candidate = std::move(m_Pending.front());
+                m_Pending.pop_front();
             }
-            else if (!cancelled)
-            {
-                OPAL_LOG_DEBUG("AssetManager", "Failed to reload asset: invalid data.");
-            }
-        }
 
-        if (notifyReload && m_Running)
-        {
-            Vector<AssetReloadCallback> callbacks;
+            const auto& request = candidate.Request;
+            PrepareUpload prepare;
             {
-                std::lock_guard<std::mutex> lock(m_CallbackMutex);
-                callbacks.reserve(m_ReloadCallbacks.size());
-                for (const auto& [handle, callback] : m_ReloadCallbacks)
+                std::lock_guard lock(m_CacheMutex);
+                if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
+                    prepare = it->second;
+            }
+
+            CommitUpload commit = [] {};
+            if (prepare)
+            {
+                try { commit = prepare(candidate.Asset); }
+                catch (...) { commit = {}; }
+            }
+
+            {
+                std::lock_guard lock(m_CacheMutex);
+                m_PendingBytes -= candidate.Bytes;
+                auto it = m_LoadingAssets.find(request->ID);
+                if (it == m_LoadingAssets.end() || it->second != request) continue;
+                m_LoadingAssets.erase(it);
+                if (!commit || candidate.Bytes > m_AssetCache.GetMaxMemory()) continue;
+                m_AssetCache.Put(request->ID, candidate.Asset, candidate.Bytes);
+            }
+            commit();
+            Notify(request->Type, request->ID);
+        }
+    }
+
+    void AssetManager::Notify(AssetType type, UUID id)
+    {
+        std::lock_guard lock(m_CallbackMutex);
+        if (m_ReloadCallbacks.empty()) return;
+        auto& pending = m_Notifications.emplace_back(Notification{ type, id, {} });
+        for (const auto& [handle, callback] : m_ReloadCallbacks)
+            pending.Subscribers.push_back(handle);
+    }
+
+    void AssetManager::DispatchReloadCallbacks()
+    {
+        Vector<Notification> ready;
+        {
+            std::lock_guard lock(m_CallbackMutex);
+            ready.swap(m_Notifications);
+        }
+        for (const auto& notification : ready)
+        {
+            for (auto handle : notification.Subscribers)
+            {
+                AssetReloadCallback callback;
                 {
-                    callbacks.push_back(callback);
+                    std::lock_guard lock(m_CallbackMutex);
+                    auto it = m_ReloadCallbacks.find(handle);
+                    if (it == m_ReloadCallbacks.end()) continue;
+                    callback = it->second;
                 }
-            }
-
-            for (const auto& callback : callbacks)
-            {
-                callback(type, id);
+                callback(notification.Type, notification.ID);
             }
         }
     }

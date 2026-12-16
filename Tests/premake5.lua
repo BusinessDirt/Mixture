@@ -3,6 +3,7 @@ project "Tests"
     common_language_spec()
     common_target()
     common_directories()
+    includedirs { "../Opal/include", "../Mixture/include" }
 
     externalincludedirs {
         application_externalincludedirs(),
@@ -30,6 +31,7 @@ project "Tests"
         linux_settings()
 
     filter "action:xcode4"
+        externalincludedirs { "%{IncludeDir.metal}", "%{IncludeDir.glfw}" }
         xcode_settings()
 
     filter {}

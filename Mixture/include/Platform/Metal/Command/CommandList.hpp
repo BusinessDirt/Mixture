@@ -21,6 +21,8 @@ namespace Mixture::Metal
     {
     public:
         CommandList(MTL::CommandQueue* queue);
+        // The frame owner schedules presentation and commits this buffer.
+        explicit CommandList(MTL::CommandBuffer& frame) : m_CommandBuffer(&frame) {}
         ~CommandList();
 
         void Begin() override;
@@ -36,6 +38,9 @@ namespace Mixture::Metal
         void BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding = 0) override;
         void BindIndexBuffer(RHI::IBuffer* buffer) override;
 
+        // Graph transitions occur between encoders on one queue. Metal tracks
+        // hazards for these resources. Untracked heaps or multiple queues
+        // would require explicit fences or events before using this path.
         void PipelineBarrier(RHI::ITexture* texture, RHI::ResourceState oldState, RHI::ResourceState newState) override {}
         void PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState) override {}
         void PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size) override;

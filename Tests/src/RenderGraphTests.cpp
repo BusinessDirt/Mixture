@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include "Mixture/Render/Material.hpp"
+
 #include "Mixture/Render/Graph/RenderGraph.hpp"
+#include "Mixture/Render/SceneRenderer.hpp"
+#include "../../Editor/include/BenchmarkOptions.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphResourceCache.hpp"
 #include "Mixture/Render/Graph/RenderGraphRegistry.hpp"
@@ -128,6 +132,7 @@ namespace Mixture::Tests
             Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte>) override
             {
                 ++BufferCreationCount;
+                if (BufferCreationCount == FailBufferCreationAt) return nullptr;
                 return CreateRef<MockBuffer>(desc);
             }
 
@@ -146,13 +151,14 @@ namespace Mixture::Tests
             void WaitForIdle() override {}
 
             size_t BufferCreationCount = 0;
+            size_t FailBufferCreationAt = SIZE_MAX;
             size_t TextureCreationCount = 0;
             size_t PipelineCreationCount = 0;
             size_t PipelineDestructionCount = 0;
             bool NextPipelineValid = true;
         };
 
-        class HeadlessGraphicsContext final : public RHI::IGraphicsContext
+        class HeadlessGraphicsContext : public RHI::IGraphicsContext
         {
         public:
             RHI::GraphicsAPI GetAPI() const override { return RHI::GraphicsAPI::None; }
@@ -164,6 +170,7 @@ namespace Mixture::Tests
             uint32_t GetSwapchainWidth() const override { return 0; }
             uint32_t GetSwapchainHeight() const override { return 0; }
             uint32_t GetCurrentFrameIndex() const override { return 0; }
+            std::optional<uint32_t> CompletedFrameSlot() const override { return 0; }
 
         private:
             mutable MockGraphicsDevice m_Device;
@@ -192,6 +199,27 @@ namespace Mixture::Tests
         static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
     }
 
+    static_assert(ShouldRunBenchmark(false, true));
+    static_assert(ShouldRunBenchmark(true, false));
+    static_assert(!ShouldRunBenchmark(false, false));
+
+    static_assert(std::is_same_v<decltype(std::declval<Material&>().GetUniformBuffer(
+        std::declval<RHI::IGraphicsDevice&>(), uint32_t{})), RHI::IBuffer*>);
+
+    static_assert(std::is_same_v<decltype(ShaderLibrary::GetShader(
+        std::declval<AssetHandle>(), RHI::ShaderStage::Vertex)), RHI::IShader*>);
+
+    TEST(VulkanShaderTests, RejectsMalformedBytecodeBeforeCreatingModule)
+    {
+        const uint32_t header[] = { 0x07230203u, 0x00010000u, 0, 1, 0 };
+        EXPECT_NO_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(header)));
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(nullptr, sizeof(header)), std::invalid_argument);
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, 3), std::invalid_argument);
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(uint32_t)), std::invalid_argument);
+        const uint32_t wrongMagic[] = { 0xDEADBEEFu, 0, 0, 0, 0 };
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(wrongMagic, sizeof(wrongMagic)), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, PreservesIndependentPassOrder)
     {
         Vector<RGPassNode> passes;
@@ -201,6 +229,69 @@ namespace Mixture::Tests
 
         ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
         ExpectOrder(passes, { "First", "Second", "Third" });
+    }
+
+    TEST(RenderGraphTests, ReusesOnlyLayoutAndRefreshesImportsAndCallbacks)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        HeadlessGraphicsContext context;
+        RHI::TextureDesc desc;
+        MockTexture first(desc), second(desc);
+        desc.Width = 256;
+        MockTexture resized(desc);
+        int a = 0, b = 0;
+        auto record = [&](MockTexture& texture, int& executions, bool extra) {
+            graph.Clear();
+            graph.ImportResource("Scene", &texture);
+            graph.AddPass<StatefulTestPass>("Stateful", executions);
+            if (extra) graph.AddPass<StatefulTestPass>("Extra", executions);
+            graph.Compile();
+            EXPECT_EQ(graph.GetPlan().Resources.front().ExternalTexture, &texture);
+            graph.Execute(nullptr, &context);
+            return graph.ReusedPlan();
+        };
+        EXPECT_FALSE(record(first, a, false));
+        EXPECT_TRUE(record(second, b, false));
+        EXPECT_EQ(a, 1);
+        EXPECT_EQ(b, 1);
+        EXPECT_FALSE(record(resized, b, false));
+        EXPECT_FALSE(record(resized, b, true));
+        EXPECT_TRUE(record(resized, b, true));
+        EXPECT_EQ(b, 6);
+    }
+
+    TEST(RenderGraphTests, AttachmentLoadInvalidatesCachedCullingAndLifetimes)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        auto record = [&](RHI::LoadOp load) {
+            graph.Clear();
+            auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+            auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+            graph.AddPass<int>("First", [&](RenderGraphBuilder& builder, int&) {
+                builder.Write(color);
+            }, execute);
+            graph.AddPass<int>("Second", [&](RenderGraphBuilder& builder, int&) {
+                RGAttachmentInfo info;
+                info.Handle = color;
+                info.LoadOp = load;
+                builder.Write(info);
+                builder.SetSideEffect();
+            }, execute);
+            graph.Compile();
+            return graph.GetPlan().Passes.size();
+        };
+        EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
+        EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
+        EXPECT_TRUE(graph.ReusedPlan());
+        EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
+        EXPECT_FALSE(graph.ReusedPlan());
+        EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
+        EXPECT_TRUE(graph.ReusedPlan());
+        EXPECT_EQ(graph.GetPlan().Resources.front().LastPassIndex, 1);
+        ASSERT_EQ(graph.GetPlan().Releases.size(), 2u);
+        EXPECT_EQ(graph.GetPlan().Releases.back().size(), 1u);
     }
 
     TEST(RenderGraphTests, ExecutesClassBasedPasses)
@@ -215,6 +306,41 @@ namespace Mixture::Tests
         graph.Execute(nullptr, &context);
 
         EXPECT_EQ(executions, 1);
+    }
+
+    class LegacyGraphicsContext final : public HeadlessGraphicsContext
+    {
+    public:
+        std::optional<uint32_t> CompletedFrameSlot() const override
+        {
+            return RHI::IGraphicsContext::CompletedFrameSlot();
+        }
+    };
+    static_assert(!std::is_abstract_v<LegacyGraphicsContext>);
+
+    TEST(RenderGraphTests, LegacyContextCanOmitOptionalCompletedFrameSlot)
+    {
+        LegacyGraphicsContext context;
+        EXPECT_EQ(context.CompletedFrameSlot(), std::nullopt);
+    }
+
+    TEST(SceneRendererTests, ReportsMaterialBufferAllocationFailure)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        RHI::TextureDesc targetDesc;
+        MockTexture target(targetDesc);
+        auto output = graph.ImportResource("Output", &target);
+        RHI::BufferDesc vertexDesc;
+        vertexDesc.Size = 64;
+        vertexDesc.Usage = RHI::BufferUsage::Vertex;
+        auto vertices = device.CreateBuffer(vertexDesc, {});
+        SceneView view;
+        view.Draws.push_back({ glm::mat4(1.0f), MaterialData{} });
+        SceneRenderer renderer(device);
+        device.FailBufferCreationAt = device.BufferCreationCount + 3;
+        EXPECT_FALSE(renderer.AddPass(graph, output, view, vertices, 3, 0));
+        EXPECT_TRUE(graph.GetPlan().Passes.empty());
     }
 
     TEST(VulkanSubmissionTests, SkipsEveryIdleQueueCombination)
@@ -331,6 +457,22 @@ namespace Mixture::Tests
             vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil);
     }
 
+    TEST(RenderGraphTests, RejectsDuplicateResourceNames)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        RHI::TextureDesc textureDesc;
+        RHI::BufferDesc bufferDesc;
+
+        graph.CreateResource("SharedName", textureDesc);
+        EXPECT_THROW(graph.CreateResource("SharedName", bufferDesc), std::invalid_argument);
+        EXPECT_EQ(graph.GetResource("SharedName").ID, 0u);
+
+        MockTexture imported(textureDesc);
+        EXPECT_THROW(graph.ImportResource("SharedName", &imported), std::invalid_argument);
+        EXPECT_THROW(graph.CreateResource("SharedName", textureDesc), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, IndexedLookupScalesAcrossRepresentativeGraphSizes)
     {
         MockGraphicsDevice device;
@@ -347,6 +489,47 @@ namespace Mixture::Tests
         const auto elapsed = std::chrono::steady_clock::now() - start;
 
         EXPECT_LT(elapsed, std::chrono::seconds(2));
+    }
+
+    TEST(RenderGraphTests, PlanRecordsTransitionsAndOnlyReleasesTransientResources)
+    {
+        RGExecutionPlan plan;
+        auto& temp = plan.Resources.emplace_back();
+        temp.Type = RGResourceType::Texture;
+        temp.Handle = RGResourceHandle{ 0 };
+        auto& output = plan.Resources.emplace_back();
+        output.Type = RGResourceType::ImportedTexture;
+        output.Handle = RGResourceHandle{ 1 };
+        plan.Passes.push_back(MakePass("Write"));
+        plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{ 0 }));
+        plan.Passes.push_back(MakePass("Copy"));
+        plan.Passes.back().Reads.push_back(RGResourceHandle{ 0 });
+        plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{ 1 }));
+        plan.Compile();
+
+        ExpectOrder(plan.Passes, { "Write", "Copy" });
+        EXPECT_EQ(plan.Resources[0].FirstPassIndex, 0);
+        EXPECT_EQ(plan.Resources[0].LastPassIndex, 1);
+        ASSERT_EQ(plan.Passes[1].Barriers.size(), 2u);
+        EXPECT_EQ(plan.Passes[1].Barriers[0].Before, RHI::ResourceState::RenderTarget);
+        EXPECT_EQ(plan.Passes[1].Barriers[0].After, RHI::ResourceState::ShaderResource);
+        ASSERT_EQ(plan.Releases.size(), 2u);
+        EXPECT_TRUE(plan.Releases[0].empty());
+        ASSERT_EQ(plan.Releases[1].size(), 1u);
+        EXPECT_EQ(plan.Releases[1].front().ID, 0u);
+    }
+
+    TEST(RenderGraphTests, RejectsInvalidDependenciesAndCyclicAliases)
+    {
+        RGExecutionPlan plan;
+        plan.Passes.push_back(MakePass("BadRead"));
+        plan.Passes.back().Reads.push_back(RGResourceHandle{ 1 });
+        EXPECT_THROW(plan.Compile(), std::out_of_range);
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        graph.AddAlias("A", "B");
+        graph.AddAlias("B", "A");
+        EXPECT_THROW((void)graph.GetResource("A"), std::logic_error);
     }
 
     TEST(RenderGraphTests, PreservesReadAfterWriteDependency)
@@ -548,6 +731,27 @@ namespace Mixture::Tests
         EXPECT_THROW(graph.AddPass<LargePassData>("Exhausts", setup, execute), std::bad_alloc);
     }
 
+    TEST(RenderGraphResourceCacheTests, WaitsForTheOwningSlotAndSeparatesTextureUsage)
+    {
+        MockGraphicsDevice device;
+        RenderGraphResourceCache cache(device);
+        auto resource = std::make_shared<int>(42);
+        std::weak_ptr<int> observed = resource;
+        cache.BeginFrame(0, { resource });
+        resource.reset();
+        RHI::TextureDesc desc;
+        auto sampled = cache.GetOrCreateTexture(desc);
+        EXPECT_THROW(cache.BeginFrame(std::nullopt), std::logic_error);
+        EXPECT_FALSE(cache.GetOrCreateTexture(desc));
+        cache.BeginFrame(1);
+        EXPECT_FALSE(observed.expired());
+        EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
+        cache.BeginFrame(0);
+        EXPECT_TRUE(observed.expired());
+        desc.Usage |= RHI::TextureUsage::ColorAttachment;
+        EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
+    }
+
     TEST(RenderGraphResourceCacheTests, ReusesDescriptorsWithoutDependingOnLogicalNames)
     {
         MockGraphicsDevice device;
@@ -660,9 +864,9 @@ namespace Mixture::Tests
         static_assert(!std::is_constructible_v<Texture, const RHI::TextureDesc&, std::span<const std::byte>>);
 
         static_assert(std::is_constructible_v<Shader, Ref<Device>, const void*, size_t,
-            RHI::ShaderStage, RHI::ShaderIdentity>);
+            RHI::ShaderStage, RHI::ShaderIdentity, const ShaderReflectionData&>);
         static_assert(!std::is_constructible_v<Shader, const void*, size_t, RHI::ShaderStage,
-            RHI::ShaderIdentity>);
+            RHI::ShaderIdentity, const ShaderReflectionData&>);
 
         static_assert(std::is_constructible_v<Pipeline, Ref<Device>, const RHI::PipelineDesc&>);
         static_assert(!std::is_constructible_v<Pipeline, const RHI::PipelineDesc&>);
@@ -771,6 +975,38 @@ namespace Mixture::Tests
         ShaderLibrary::Shutdown();
         PipelineCache::Shutdown();
         EXPECT_EQ(device.PipelineDestructionCount, 2u);
+    }
+
+    TEST(PipelineCacheTests, ReplacementIsTransactionalAndLeavesOtherShadersAlone)
+    {
+        MockGraphicsDevice device;
+        PipelineCache::Init(device);
+        MockShader oldStage({ 42, 1, RHI::ShaderStage::Vertex });
+        MockShader newStage({ 42, 2, RHI::ShaderStage::Vertex });
+        MockShader unrelated({ 77, 1, RHI::ShaderStage::Vertex });
+        RHI::PipelineDesc desc, other;
+        desc.VertexShader = &oldStage;
+        other.VertexShader = &unrelated;
+        auto initial = PipelineCache::AcquirePipeline(desc);
+        auto untouched = PipelineCache::AcquirePipeline(other);
+        auto resolve = [&](RHI::ShaderIdentity identity) {
+            EXPECT_EQ(identity.StableID, 42u);
+            return &newStage;
+        };
+        device.NextPipelineValid = false;
+        EXPECT_FALSE(PipelineCache::PrepareReplacement(42, resolve));
+        EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
+        device.NextPipelineValid = true;
+        auto commit = PipelineCache::PrepareReplacement(42, resolve);
+        ASSERT_TRUE(commit);
+        EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
+        commit();
+        desc.VertexShader = &newStage;
+        EXPECT_NE(PipelineCache::AcquirePipeline(desc), initial);
+        EXPECT_EQ(PipelineCache::AcquirePipeline(other), untouched);
+        EXPECT_EQ(device.PipelineCreationCount, 4u);
+        EXPECT_TRUE(initial->IsValid());
+        PipelineCache::Shutdown();
     }
 
     TEST(PipelineCacheTests, DoesNotCacheInvalidPipelines)

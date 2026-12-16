@@ -29,10 +29,10 @@ namespace Mixture
         RenderGraph(RHI::IGraphicsDevice& device) 
             : m_PassAllocator(64 * 1024), m_Cache(device) 
         {
-            m_Passes.reserve(64);
-            m_Resources.reserve(128);
+            m_Plan.Passes.reserve(64);
+            m_Plan.Resources.reserve(128);
             m_ResourceLookup.reserve(128);
-            m_ResourcesEndingAtPass.reserve(64);
+            m_Plan.Releases.reserve(64);
         }
 
         /**
@@ -52,7 +52,7 @@ namespace Mixture
             PassT* data = m_PassAllocator.Alloc<PassT>(std::forward<Args>(args)...);
             if (!data) throw std::bad_alloc();
 
-            auto& pass = m_Passes.emplace_back();
+            auto& pass = m_Plan.Passes.emplace_back();
             pass.Name = name;
             try
             {
@@ -61,7 +61,7 @@ namespace Mixture
             }
             catch (...)
             {
-                m_Passes.pop_back();
+                m_Plan.Passes.pop_back();
                 throw;
             }
 
@@ -90,7 +90,7 @@ namespace Mixture
             auto data = m_PassAllocator.Alloc<PassData>();
             if (!data) throw std::bad_alloc();
 
-            auto& pass = m_Passes.emplace_back();
+            auto& pass = m_Plan.Passes.emplace_back();
             pass.Name = name;
 
             RenderGraphBuilder builder(*this, pass);
@@ -107,6 +107,13 @@ namespace Mixture
          * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
          */
         void Compile();
+        /** Keep a resource alive until this frame slot is safe to reuse. */
+        void Retain(Ref<void> resource) { m_FrameResources.push_back(std::move(resource)); }
+        size_t FrameAllocations() const { return m_Cache.FrameAllocations(); }
+
+        /** Valid until the next graph mutation or Clear. */
+        bool ReusedPlan() const { return m_ReusedPlan; }
+        const RGExecutionPlan& GetPlan() const { return m_Plan; }
 
         /** Writes graph diagnostics as JSON to an explicit caller-selected path. */
         bool DumpDiagnostics(const std::filesystem::path& outputPath) const;
@@ -162,7 +169,7 @@ namespace Mixture
          *
          * @return RGPassNode& Reference to the current pass node.
          */
-        RGPassNode& GetCurrentPass() { return m_Passes.back(); }
+        RGPassNode& GetCurrentPass() { return m_Plan.Passes.back(); }
 
         /**
          * @brief Retrieves an existing resource handle by name.
@@ -205,19 +212,27 @@ namespace Mixture
         void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
 
     private:
-        void CullPasses();
-        void SortPasses();
-        void CalculateLifetimes();
-        void CalculateBarriers();
         RGResourceHandle NextResourceHandle() const;
     private:
         ArenaAllocator m_PassAllocator;
 
-        Vector<RGPassNode> m_Passes;
-        Vector<RGResourceNode> m_Resources;
+        friend class RenderGraphBuilder;
+        Vector<Ref<void>> m_FrameResources;
+        // A single structural plan. No external resources, callbacks or arena pointers.
+        struct CachedPass { size_t RecordingIndex; Vector<RGBarrier> Barriers; };
+        struct CompiledLayout
+        {
+            Vector<uint64_t> Key;
+            Vector<CachedPass> Passes;
+            Vector<std::pair<int32_t, int32_t>> Lifetimes;
+            Vector<Vector<RGResourceHandle>> Releases;
+        };
+        CompiledLayout m_Layout;
+        Vector<uint64_t> m_Key;
+        bool m_ReusedPlan = false;
+        RGExecutionPlan m_Plan;
         std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
         std::unordered_map<std::string, std::string> m_Aliases;
-        Vector<Vector<RGResourceHandle>> m_ResourcesEndingAtPass;
 
         RenderGraphRegistry m_Registry;
         RenderGraphResourceCache m_Cache;

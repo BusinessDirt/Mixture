@@ -35,7 +35,7 @@ namespace Mixture
     static_assert(offsetof(MaterialData, EmissionIntensity) == 48);
 
     /**
-     * @brief Material asset encapsulating shading parameters, uniform buffer, and texture maps.
+     * @brief Material asset encapsulating CPU shading parameters and texture paths.
      */
     class Material : public IAsset
     {
@@ -75,6 +75,9 @@ namespace Mixture
         const glm::vec2& GetTiling() const { return m_Data.Tiling; }
         void SetTiling(const glm::vec2& tiling) { m_Data.Tiling = tiling; MarkDirty(); }
 
+        /** Returns the frame-slot uniform buffer for existing GPU material callers. */
+        RHI::IBuffer* GetUniformBuffer(RHI::IGraphicsDevice& device, uint32_t frameIndex);
+
         // Texture Map Paths
         const std::string& GetAlbedoMapPath() const { return m_AlbedoMapPath; }
         void SetAlbedoMapPath(const std::string& path) { m_AlbedoMapPath = path; }
@@ -85,22 +88,17 @@ namespace Mixture
         const std::string& GetMetallicRoughnessMapPath() const { return m_MetallicRoughnessMapPath; }
         void SetMetallicRoughnessMapPath(const std::string& path) { m_MetallicRoughnessMapPath = path; }
 
-        /**
-         * @brief Returns or creates the GPU Uniform Buffer for this material.
-         */
-        RHI::IBuffer* GetUniformBuffer(RHI::IGraphicsDevice& device, uint32_t frameIndex);
-
     private:
         static constexpr uint32_t FramesInFlight = 2;
         void MarkDirty() { ++m_DataVersion; }
 
         UUID m_ID;
         std::string m_Name;
-        std::string m_DebugName;
         MaterialData m_Data;
         uint64_t m_DataVersion = 1;
         std::array<Ref<RHI::IBuffer>, FramesInFlight> m_UniformBuffers;
         std::array<uint64_t, FramesInFlight> m_BufferVersions{};
+        std::string m_DebugName;
 
         std::string m_AlbedoMapPath;
         std::string m_NormalMapPath;
