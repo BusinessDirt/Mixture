@@ -121,6 +121,20 @@ namespace Mixture
         std::function<void(RenderGraphRegistry&, RHI::ICommandList*)> Execute;
     };
 
+    /** CPU-only frame plan. Callbacks and imported handles belong to this frame. */
+    struct RGExecutionPlan
+    {
+        Vector<RGPassNode> Passes;
+        Vector<RGResourceNode> Resources;
+        Vector<Vector<RGResourceHandle>> Releases;
+
+        /** Validate and compile in place without touching a device or recording commands. */
+        void Compile();
+
+    private:
+        void CalculateBarriers();
+    };
+
     namespace RenderGraphAlgorithms
     {
         /**

@@ -360,6 +360,47 @@ namespace Mixture::Tests
         EXPECT_LT(elapsed, std::chrono::seconds(2));
     }
 
+    TEST(RenderGraphTests, PlanRecordsTransitionsAndOnlyReleasesTransientResources)
+    {
+        RGExecutionPlan plan;
+        auto& temp = plan.Resources.emplace_back();
+        temp.Type = RGResourceType::Texture;
+        temp.Handle = RGResourceHandle{ 0 };
+        auto& output = plan.Resources.emplace_back();
+        output.Type = RGResourceType::ImportedTexture;
+        output.Handle = RGResourceHandle{ 1 };
+        plan.Passes.push_back(MakePass("Write"));
+        plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{ 0 }));
+        plan.Passes.push_back(MakePass("Copy"));
+        plan.Passes.back().Reads.push_back(RGResourceHandle{ 0 });
+        plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{ 1 }));
+        plan.Compile();
+
+        ExpectOrder(plan.Passes, { "Write", "Copy" });
+        EXPECT_EQ(plan.Resources[0].FirstPassIndex, 0);
+        EXPECT_EQ(plan.Resources[0].LastPassIndex, 1);
+        ASSERT_EQ(plan.Passes[1].Barriers.size(), 2u);
+        EXPECT_EQ(plan.Passes[1].Barriers[0].Before, RHI::ResourceState::RenderTarget);
+        EXPECT_EQ(plan.Passes[1].Barriers[0].After, RHI::ResourceState::ShaderResource);
+        ASSERT_EQ(plan.Releases.size(), 2u);
+        EXPECT_TRUE(plan.Releases[0].empty());
+        ASSERT_EQ(plan.Releases[1].size(), 1u);
+        EXPECT_EQ(plan.Releases[1].front().ID, 0u);
+    }
+
+    TEST(RenderGraphTests, RejectsInvalidDependenciesAndCyclicAliases)
+    {
+        RGExecutionPlan plan;
+        plan.Passes.push_back(MakePass("BadRead"));
+        plan.Passes.back().Reads.push_back(RGResourceHandle{ 1 });
+        EXPECT_THROW(plan.Compile(), std::out_of_range);
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        graph.AddAlias("A", "B");
+        graph.AddAlias("B", "A");
+        EXPECT_THROW((void)graph.GetResource("A"), std::logic_error);
+    }
+
     TEST(RenderGraphTests, PreservesReadAfterWriteDependency)
     {
         const RGResourceHandle resource{ 0 };
