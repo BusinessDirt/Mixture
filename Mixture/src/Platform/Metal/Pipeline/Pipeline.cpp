@@ -172,7 +172,7 @@ namespace Mixture::Metal
     }
 
     Pipeline::Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc)
-        : m_Device(device)
+        : m_Device(device), m_PrimitiveType(EnumMapper::MapTopology(desc.Topology))
     {
         if (!m_Device || !m_Device->GetHandle())
         {

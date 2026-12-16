@@ -1,8 +1,8 @@
 # Graphics checks
 
-Run the Release Tests executable with `--gtest_filter=MetalGraphicsTests.*` on macOS with a Metal device. Use `MTL_DEBUG_LAYER=1` to enable API validation. Run the entire suite as well to cover CPU-side policies. A skipped device test gives no hardware result.
+Run the Release Tests executable with `--gtest_filter=*MetalGraphicsTests.*` on macOS with a Metal device. Use `MTL_DEBUG_LAYER=1` to enable API validation. Run the entire suite as well to cover CPU-side policies. A skipped device test gives no hardware result.
 
-The offscreen fixture uses the engine device and command list without a window. Its first pass clears RGBA8 to green. The second reads that texture into a black target through an indexed draw with a D32 attachment. Both index and base vertex offsets are nonzero. Readback after command completion must equal (0, 255, 0, 255) exactly. This tests single-queue render-to-sample ordering. It does not exercise a drawable or prove correct depth rejection.
+The offscreen fixture uses the engine device and command list without a window. Its first pass clears RGBA8 to green. The second reads that texture into a black target through indexed and non-indexed point, line, triangle and strip draws with a D32 attachment. Indexed draws use nonzero index and base vertex offsets. Readback after command completion must equal (0, 255, 0, 255) on covered samples and (0, 0, 0, 255) elsewhere. This tests single-queue render-to-sample ordering. It does not exercise a drawable or prove correct depth rejection.
 
 ## Coverage by interface
 
