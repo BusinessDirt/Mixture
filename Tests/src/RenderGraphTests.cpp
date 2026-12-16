@@ -166,7 +166,6 @@ namespace Mixture::Tests
             uint32_t GetSwapchainWidth() const override { return 0; }
             uint32_t GetSwapchainHeight() const override { return 0; }
             uint32_t GetCurrentFrameIndex() const override { return 0; }
-            std::optional<uint32_t> CompletedFrameSlot() const override { return 0; }
 
         private:
             mutable MockGraphicsDevice m_Device;
@@ -298,6 +297,14 @@ namespace Mixture::Tests
         graph.Execute(nullptr, &context);
 
         EXPECT_EQ(executions, 1);
+    }
+
+    static_assert(!std::is_abstract_v<HeadlessGraphicsContext>);
+
+    TEST(RenderGraphTests, LegacyContextCanOmitOptionalCompletedFrameSlot)
+    {
+        HeadlessGraphicsContext context;
+        EXPECT_EQ(context.CompletedFrameSlot(), std::nullopt);
     }
 
     TEST(VulkanSubmissionTests, SkipsEveryIdleQueueCombination)

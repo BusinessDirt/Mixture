@@ -109,7 +109,7 @@ namespace Mixture::RHI
         virtual uint32_t GetCurrentFrameIndex() const = 0;
 
         /** Only available between a successful BeginFrame wait and submission. */
-        virtual std::optional<uint32_t> CompletedFrameSlot() const = 0;
+        virtual std::optional<uint32_t> CompletedFrameSlot() const { return std::nullopt; }
 
         /** Duration of a completed GPU submission, or zero when unavailable. */
         virtual double LastGpuMilliseconds() const { return 0; }
