@@ -10,12 +10,36 @@ import tempfile
 import time
 
 
+def validate_output(output: str, returncode: int, recovery: bool = False,
+                   stress: bool = False, no_ui: bool = False, capture_exists: bool = False) -> bool:
+    passed = (returncode == 0 and "Editor smoke test passed" in output
+              and "Reactive Reloading asset" in output
+              and output.count("Reloaded Shader Asset") >= 2
+              and "/ERROR]" not in output)
+    if recovery:
+        initial, failed, after = output.partition("Shader Compilation Failed")
+        fallback, restored, final = after.partition("generation 2")
+        unexpected = [line for line in output.splitlines() if "/ERROR]" in line
+                      and "Shader compile error" not in line and "Shader Compilation Failed" not in line]
+        passed = (passed and not unexpected and "generation 1" in initial
+                  and "Smoke scene draw" in initial and bool(failed) and bool(restored)
+                  and "Smoke scene draw" in fallback and "Smoke scene draw" in final
+                  and "Editor smoke test passed" in final and "/ERROR]" not in final)
+    if stress:
+        passed = (passed and "Smoke texture green" in output and "Smoke texture red" in output
+                  and "Smoke resize complete" in output
+                  and (no_ui or "Smoke viewport reopened" in output))
+    if capture_exists:
+        passed = passed and "Metal frame captured" in output and capture_exists
+    return passed
+
+
 def smoke(executable: Path, no_ui: bool = False, recovery: bool = False, stress: bool = False, capture=None) -> int:
     assets = Path(__file__).resolve().parents[2] / "Assets"
     env = os.environ.copy()
     if sys.platform == "darwin":
         env["MTL_DEBUG_LAYER"] = "1"
-    if capture:
+    if capture_exists:
         if sys.platform != "darwin" or capture.exists() or capture.suffix != ".gputrace":
             raise ValueError("Metal capture requires a new .gputrace path on macOS")
         env.update(MTL_CAPTURE_ENABLED="1", MIXTURE_METAL_CAPTURE=str(capture.resolve()))
@@ -64,24 +88,8 @@ def smoke(executable: Path, no_ui: bool = False, recovery: bool = False, stress:
                         editor.kill()
         output = log.read_text(errors="replace")
         print(output)
-        passed = (editor.returncode == 0 and "Editor smoke test passed" in output
-                  and "Reactive Reloading asset" in output and output.count("Reloaded Shader Asset") >= 2
-                  and "/ERROR]" not in output)
-        if recovery:
-            initial, failed, after = output.partition("Shader Compilation Failed")
-            fallback, restored, final = after.partition("generation 2")
-            unexpected = [line for line in output.splitlines() if "/ERROR]" in line
-                          and "Shader compile error" not in line and "Shader Compilation Failed" not in line]
-            passed = (not unexpected and editor.returncode == 0 and "generation 1" in initial
-                      and "Smoke scene draw" in initial and failed and restored
-                      and "Smoke scene draw" in fallback and "Smoke scene draw" in final
-                      and "Editor smoke test passed" in final and "/ERROR]" not in final)
-        if stress:
-            passed = (passed and "Smoke texture green" in output and "Smoke texture red" in output
-                      and "Smoke resize complete" in output
-                      and (no_ui or "Smoke viewport reopened" in output))
-        if capture:
-            passed = passed and "Metal frame captured" in output and capture.exists()
+        passed = validate_output(output, editor.returncode, recovery, stress, no_ui,
+                                 bool(capture and capture.exists()))
         return 0 if passed else 1
 
 
