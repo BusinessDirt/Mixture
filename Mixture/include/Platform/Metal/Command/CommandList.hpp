@@ -21,6 +21,8 @@ namespace Mixture::Metal
     {
     public:
         CommandList(MTL::CommandQueue* queue);
+        // The frame owner schedules presentation and commits this buffer.
+        explicit CommandList(MTL::CommandBuffer& frame) : m_CommandBuffer(&frame) {}
         ~CommandList();
 
         void Begin() override;

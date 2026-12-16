@@ -38,6 +38,17 @@ namespace Mixture::Metal
         }
 	}
 
+    void Device::WaitForIdle()
+    {
+        if (!m_CommandQueue) return;
+        // A marker on the only queue completes after all prior submissions.
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto* marker = m_CommandQueue->commandBuffer();
+        if (!marker) throw std::runtime_error("Metal could not allocate an idle marker");
+        marker->commit();
+        marker->waitUntilCompleted();
+    }
+
     Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
         RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
     {

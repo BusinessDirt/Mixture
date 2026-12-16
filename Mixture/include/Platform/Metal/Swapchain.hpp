@@ -24,7 +24,7 @@ namespace Mixture::Metal
 
         void Resize(uint32_t width, uint32_t height);
         RHI::ITexture* AcquireNextTexture();
-        void Present();
+        void SchedulePresentation(MTL::CommandBuffer& submission);
 
         uint32_t GetWidth() const { return m_Width; }
         uint32_t GetHeight() const { return m_Height; }

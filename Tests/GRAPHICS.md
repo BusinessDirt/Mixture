@@ -1,6 +1,6 @@
 # Graphics checks
 
-Run the Release Tests executable with `--gtest_filter=*MetalGraphicsTests.*` on macOS with a Metal device. Use `MTL_DEBUG_LAYER=1` to enable API validation. Run the entire suite as well to cover CPU-side policies. A skipped device test gives no hardware result.
+Run the Release Tests executable with `--gtest_filter=*Metal*Tests*.*` on macOS with a Metal device. Use `MTL_DEBUG_LAYER=1` to enable API validation. Run the entire suite as well to cover CPU-side policies. A skipped device test gives no hardware result.
 
 The offscreen fixture uses the engine device and command list without a window. Its first pass clears RGBA8 to green. The second reads that texture into a black target through indexed and non-indexed point, line, triangle and strip draws with a D32 attachment. Indexed draws use nonzero index and base vertex offsets. Readback after command completion must equal (0, 255, 0, 255) on covered samples and (0, 0, 0, 255) elsewhere. This tests single-queue render-to-sample ordering. It does not exercise a drawable or prove correct depth rejection.
 
@@ -12,6 +12,6 @@ The offscreen fixture uses the engine device and command list without a window. 
 | Command recording, render pass, indexed draw and texture binding | Offscreen pixel check | Hardware check pending |
 | Barriers | Implicit tracked-resource ordering in one command buffer | Resource state mapping unit tests |
 | Vertex and uniform binding, push constants, scissor and viewport | Editor smoke test required | Editor smoke test required |
-| Context acquisition, resize, frame reuse, presentation and idle wait | Windowed test required | Windowed test required |
+| Context acquisition, resize, frame reuse, presentation and idle wait | Hidden GLFW window with resize and slot reuse, missing drawable and queue idle | Windowed test required |
 
 For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. A native Vulkan readback path is still required. Keep device initialization failures distinct from unavailable hardware.

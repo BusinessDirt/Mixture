@@ -77,7 +77,7 @@ namespace Mixture::Metal
          */
         Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
 
-		void WaitForIdle() override {}
+		void WaitForIdle() override;
 
 	private:
         bool SupportsFormat(RHI::Format format) const;

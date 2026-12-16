@@ -27,7 +27,7 @@ namespace Mixture::Metal
 
     void CommandList::End()
     {
-        if (m_CommandBuffer)
+        if (m_Queue && m_CommandBuffer)
         {
             m_CommandBuffer->commit();
         }

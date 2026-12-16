@@ -15,14 +15,20 @@ namespace Mixture::Metal
 
     Context::Context(const ApplicationDescription& appDescription, void* windowHandle)
     {
-        s_Instance = this;
         m_Device = CreateRef<Device>();
+        if (!m_Device->GetCommandQueue())
+            throw std::runtime_error("Metal command queue unavailable");
         m_Swapchain = CreateScope<Swapchain>(*m_Device, windowHandle, appDescription.Width, appDescription.Height);
+        s_Instance = this;
     }
 
     Context::~Context()
     {
+        for (auto& pending : m_InFlight)
+            if (pending) pending->waitUntilCompleted();
+        m_Recording.reset();
         m_Swapchain.reset();
+        m_FramePool.reset();
         m_Device.reset();
         s_Instance = nullptr;
     }
@@ -42,29 +48,46 @@ namespace Mixture::Metal
 
     RHI::ITexture* Context::BeginFrame()
     {
-        if (m_Swapchain)
+        if (m_Recording) throw std::logic_error("Metal frame already open");
+
+        // A frame index may be reused only after its GPU work completes.
+        auto& pending = m_InFlight[m_CurrentFrame];
+        if (pending)
         {
-            return m_Swapchain->AcquireNextTexture();
+            pending->waitUntilCompleted();
+            if (pending->status() == MTL::CommandBufferStatusError)
+            {
+                auto* error = pending->error();
+                OPAL_ERROR("Core/Metal", "Frame failed: {}",
+                    error ? error->localizedDescription()->utf8String() : "unknown error");
+            }
+            pending.reset();
         }
-        return nullptr;
+
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto* submission = m_Device->GetCommandQueue()->commandBuffer();
+        if (!submission) return nullptr;
+        auto* target = m_Swapchain->AcquireNextTexture();
+        if (!target) return nullptr;
+        m_FramePool = std::move(pool);
+        m_Recording = NS::RetainPtr(submission);
+        return target;
     }
 
     void Context::EndFrame()
     {
-        if (m_Swapchain)
-        {
-            m_Swapchain->Present();
-        }
-        m_CurrentFrame = (m_CurrentFrame + 1) % 2;
+        if (!m_Recording) return;
+        m_Swapchain->SchedulePresentation(*m_Recording.get());
+        m_Recording->commit();
+        m_InFlight[m_CurrentFrame] = std::move(m_Recording);
+        m_CurrentFrame = (m_CurrentFrame + 1) % m_InFlight.size();
+        m_FramePool.reset();
     }
 
     Scope<RHI::ICommandList> Context::GetCommandBuffer()
     {
-        if (m_Device && m_Device->GetCommandQueue())
-        {
-            return CreateScope<CommandList>(m_Device->GetCommandQueue());
-        }
-        return nullptr;
+        if (!m_Recording) return nullptr;
+        return CreateScope<CommandList>(*m_Recording.get());
     }
 
     uint32_t Context::GetSwapchainWidth() const
