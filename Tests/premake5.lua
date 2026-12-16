@@ -30,7 +30,7 @@ project "Tests"
         linux_settings()
 
     filter "action:xcode4"
-        externalincludedirs { "%{IncludeDir.metal}" }
+        externalincludedirs { "%{IncludeDir.metal}", "%{IncludeDir.glfw}" }
         xcode_settings()
 
     filter {}

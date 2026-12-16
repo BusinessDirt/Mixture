@@ -2,11 +2,15 @@
 #include "Mixture/Core/Base.hpp"
 
 #if defined(OPAL_PLATFORM_DARWIN)
+#include "Mixture/Core/Application.hpp"
+#include "Platform/Metal/Context.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
 #include "Platform/Metal/Device.hpp"
 #include "Platform/Metal/Resources/Texture.hpp"
 #include "Mixture/Render/RHI/IPipeline.hpp"
 
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #include <array>
 #include <span>
 
@@ -59,6 +63,78 @@ namespace Mixture::Tests
                 ASSERT_TRUE(vertex && fragment);
             }
         };
+    }
+
+    TEST(MetalFrameTests, OwnerSubmitsAndWaitsForBorrowedCommandBuffer)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto device = CreateRef<Metal::Device>();
+        if (!device->GetHandle()) GTEST_SKIP() << "Metal device unavailable";
+        ASSERT_NE(device->GetCommandQueue(), nullptr);
+        auto* submission = device->GetCommandQueue()->commandBuffer();
+        ASSERT_NE(submission, nullptr);
+        Metal::CommandList commands(*submission);
+        commands.Begin();
+        commands.End();
+        EXPECT_EQ(submission->status(), MTL::CommandBufferStatusNotEnqueued);
+        submission->commit();
+        device->WaitForIdle();
+        EXPECT_EQ(submission->status(), MTL::CommandBufferStatusCompleted);
+    }
+
+    TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe) GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        for (int i = 0; i < 4; ++i)
+        {
+            EXPECT_EQ(context.BeginFrame(), nullptr);
+            EXPECT_FALSE(context.GetCommandBuffer());
+            context.EndFrame();
+            EXPECT_EQ(context.GetCurrentFrameIndex(), 0u);
+        }
+    }
+
+    TEST(MetalFrameTests, ReusesFrameSlotsAfterPresentationAndResize)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe || !glfwInit()) GTEST_SKIP() << "Windowed Metal unavailable";
+        struct Terminate { ~Terminate() { glfwTerminate(); } } terminate;
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
+            glfwCreateWindow(64, 64, "Frame test", nullptr, nullptr), glfwDestroyWindow);
+        ASSERT_TRUE(window);
+        Metal::Context context(ApplicationDescription{}, window.get());
+        std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> previous;
+        for (unsigned i = 0; i < 12; ++i)
+        {
+            if (i % 3 == 0)
+            {
+                glfwSetWindowSize(window.get(), 64 + i, 64);
+                glfwPollEvents();
+                context.OnResize(64 + i, 64);
+            }
+            const auto slot = context.GetCurrentFrameIndex();
+            ASSERT_EQ(slot, i % 2);
+            auto* target = context.BeginFrame();
+            ASSERT_NE(target, nullptr);
+            if (previous[slot])
+                EXPECT_EQ(previous[slot]->status(), MTL::CommandBufferStatusCompleted);
+            auto commands = context.GetCommandBuffer();
+            ASSERT_TRUE(commands);
+            commands->Begin();
+            previous[slot] = NS::RetainPtr(static_cast<Metal::CommandList*>(commands.get())->GetCommandBuffer());
+            RHI::RenderingInfo pass;
+            pass.ColorAttachments.emplace_back().Image = target;
+            commands->BeginRendering(pass);
+            commands->EndRendering();
+            commands->End();
+            context.EndFrame();
+        }
     }
 
     TEST(MetalGraphicsTestsInvalid, InvalidDescriptorsFailBeforeEncoding)

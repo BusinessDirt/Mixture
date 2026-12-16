@@ -92,14 +92,12 @@ namespace Mixture::Metal
         return m_CurrentTexture.get();
     }
 
-    void Swapchain::Present()
+    void Swapchain::SchedulePresentation(MTL::CommandBuffer& submission)
     {
         if (m_CurrentDrawable)
-        {
-            id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)m_CurrentDrawable;
-            [drawable present];
-            m_CurrentDrawable = nullptr;
-        }
+            submission.presentDrawable(m_CurrentDrawable);
+        m_CurrentTexture.reset();
+        m_CurrentDrawable = nullptr;
     }
 }
 #endif
