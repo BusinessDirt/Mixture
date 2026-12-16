@@ -61,7 +61,17 @@ namespace Mixture
         /** @brief Returns whether the manager currently owns a running I/O service. */
         bool IsInitialized() const { return m_Initialized.load(); }
 
-        /** @brief Blocks until all queued and active asset reads have completed. */
+        // The application thread prepares GPU work outside locks. An empty
+        // commit rejects the candidate. A successful commit must not throw.
+        using CommitUpload = std::function<void()>;
+        using PrepareUpload = std::function<CommitUpload(const Ref<IAsset>&)>;
+        void SetUploader(AssetType type, PrepareUpload prepare);
+        void PublishPending(size_t limit = 8);
+        struct MemoryUsage { size_t Resident, Pending; };
+        MemoryUsage GetMemoryUsage();
+        void SetMemoryLimits(size_t resident, size_t pending);
+
+        /** Application thread only. Finish decoding and publish all ready uploads. */
         void WaitForIdle();
 
         /** @brief Cancels a queued or active asset load. */
@@ -171,7 +181,7 @@ namespace Mixture
         struct LoadRequest;
 
         void OnAssetChange(const std::filesystem::path& path, FileAction action);
-        bool EnqueueLoad(LoadRequest request);
+        bool EnqueueLoad(LoadRequest request, bool replace = false);
         bool IsCurrent(const Ref<LoadRequest>& request);
         std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
         Ref<IAsset> Decode(const Ref<LoadRequest>& request);
@@ -196,6 +206,18 @@ namespace Mixture
         std::atomic<uint64_t> m_MetadataFileAccessCount = 0;
 
         // Cache State
+        struct Candidate
+        {
+            Ref<LoadRequest> Request;
+            Ref<IAsset> Asset;
+            size_t Bytes;
+        };
+        std::deque<Candidate> m_Pending;
+        size_t m_PendingBytes = 0;
+        size_t m_PendingLimit = 512 * 1024 * 1024;
+        std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
+        void DropPending(UUID id);
+        void Notify(AssetType type, UUID id);
         std::mutex m_CacheMutex;
         LRUCache<UUID, Ref<IAsset>> m_AssetCache;
         std::unordered_map<UUID, Ref<LoadRequest>> m_LoadingAssets; // Protected by m_CacheMutex

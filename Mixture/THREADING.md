@@ -19,3 +19,15 @@ its subscriptions on detach. The asset manager stops the watcher, cancels
 requests, joins the executor and discards undelivered notifications. It never
 calls a detached renderer during teardown. Start, stop and root changes are
 lifecycle operations on the application thread.
+
+Decoded assets enter a byte-limited queue. The application calls
+`PublishPending` before dispatching notifications. The default limit is eight
+candidates per frame. `WaitForIdle` also publishes ready candidates and is for
+the application thread. Configure upload handlers on that thread outside a
+publish call. Preparation may fail or be superseded. Only a current candidate
+can commit, and the commit must succeed without reentering publication.
+A failed candidate leaves the previous resident asset intact. Reacquire the
+handle after reload to obtain its new generation. Existing shared references
+remain usable after eviction. Memory counters measure decoded candidates
+(including preparation) and cache entries. They exclude decoder scratch space,
+GPU allocations and references retained exclusively by callers.

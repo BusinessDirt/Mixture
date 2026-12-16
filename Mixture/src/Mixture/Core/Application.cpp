@@ -173,6 +173,7 @@ namespace Mixture
 #endif // !defined(OPAL_DIST)
 
             m_Window->OnUpdate();
+            AssetManager::Get().PublishPending();
             AssetManager::Get().DispatchReloadCallbacks();
 
             // CPU Logic

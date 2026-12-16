@@ -56,6 +56,9 @@ namespace Mixture
             std::lock_guard lock(m_CacheMutex);
             executor = std::move(m_Executor);
             m_LoadingAssets.clear();
+            m_Pending.clear();
+            m_PendingBytes = 0;
+            m_Uploaders.clear();
         }
         executor->Shutdown();
         {
@@ -83,11 +86,13 @@ namespace Mixture
             executor = m_Executor;
         }
         if (executor) executor->WaitForIdle();
+        PublishPending(SIZE_MAX);
     }
 
     bool AssetManager::CancelLoad(UUID id)
     {
         std::lock_guard lock(m_CacheMutex);
+        DropPending(id);
         return m_LoadingAssets.erase(id) != 0;
     }
 
@@ -148,7 +153,7 @@ namespace Mixture
         return m_ReloadCallbacks.erase(handle) != 0;
     }
 
-    bool AssetManager::EnqueueLoad(LoadRequest request)
+    bool AssetManager::EnqueueLoad(LoadRequest request, bool replace)
     {
         auto pending = CreateRef<LoadRequest>(std::move(request));
         Ref<IAssetExecutor> executor;
@@ -156,13 +161,17 @@ namespace Mixture
             std::lock_guard lock(m_CacheMutex);
             executor = m_Executor;
             if (!executor) return false;
-            if (!pending->Magic && m_AssetCache.Contains(pending->ID)) return true;
-            if (!m_LoadingAssets.try_emplace(pending->ID, pending).second) return true;
-            if (!pending->Magic)
+            if (replace)
             {
-                static std::atomic<uint32_t> nextMagic{ 1 };
-                do { pending->Magic = nextMagic++; } while (!pending->Magic);
+                if (!m_LoadingAssets.contains(pending->ID) && !m_AssetCache.Contains(pending->ID))
+                    return false;
+                DropPending(pending->ID);
+                m_LoadingAssets.insert_or_assign(pending->ID, pending);
             }
+            else if (m_AssetCache.Contains(pending->ID)
+                || !m_LoadingAssets.try_emplace(pending->ID, pending).second) return true;
+            static std::atomic<uint32_t> nextMagic{ 1 };
+            do { pending->Magic = nextMagic++; } while (!pending->Magic);
         }
 
         try
@@ -226,16 +235,8 @@ namespace Mixture
         }
         if (action != FileAction::Modified) return;
 
-        // If found, check if it's currently loaded
-        if (IsAssetLoaded(metadata.ID))
-        {
-            Ref<IAsset> currentAsset = GetAssetFromCache(metadata.ID);
-            if (currentAsset)
-            {
-                OPAL_INFO("AssetManager", "Reactive Reloading asset: {}", path.string());
-                EnqueueLoad({ metadata.Type, metadata.FilePath, metadata.ID, currentAsset->GetMagic() });
-            }
-        }
+        if (EnqueueLoad({ metadata.Type, metadata.FilePath, metadata.ID, 0 }, true))
+            OPAL_INFO("AssetManager", "Reactive Reloading asset: {}", path.string());
     }
 
     Ref<IAsset> AssetManager::GetAssetFromCache(UUID id)
@@ -378,18 +379,88 @@ namespace Mixture
 
     void AssetManager::Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset)
     {
-        const auto& [type, path, id, magic] = *request;
+        std::lock_guard lock(m_CacheMutex);
+        auto it = m_LoadingAssets.find(request->ID);
+        if (it == m_LoadingAssets.end() || it->second != request) return;
+        const auto bytes = asset ? asset->GetMemoryUsage() : 0;
+        if (!asset || bytes > m_AssetCache.GetMaxMemory() || bytes > m_PendingLimit - m_PendingBytes)
         {
-            std::lock_guard lock(m_CacheMutex);
-            const auto it = m_LoadingAssets.find(id);
-            // A cancelled request must never erase or publish over its replacement.
-            if (it == m_LoadingAssets.end() || it->second != request) return;
+            if (asset) OPAL_WARN("AssetManager", "Asset exceeds available memory budget: {}", request->Path.string());
             m_LoadingAssets.erase(it);
-            if (!asset) return;
-            asset->SetMagic(magic);
-            m_AssetCache.Put(id, asset, asset->GetMemoryUsage());
+            return;
         }
+        asset->SetMagic(request->Magic);
+        m_Pending.push_back({ request, std::move(asset), bytes });
+        m_PendingBytes += bytes;
+    }
 
+    void AssetManager::DropPending(UUID id)
+    {
+        for (auto it = m_Pending.begin(); it != m_Pending.end(); ++it)
+        {
+            if (it->Request->ID != id) continue;
+            m_PendingBytes -= it->Bytes;
+            m_Pending.erase(it);
+            return;
+        }
+    }
+
+    void AssetManager::SetUploader(AssetType type, PrepareUpload prepare)
+    {
+        if (prepare) m_Uploaders[type] = std::move(prepare);
+        else m_Uploaders.erase(type);
+    }
+
+    AssetManager::MemoryUsage AssetManager::GetMemoryUsage()
+    {
+        std::lock_guard lock(m_CacheMutex);
+        return { m_AssetCache.GetUsage(), m_PendingBytes };
+    }
+
+    void AssetManager::SetMemoryLimits(size_t resident, size_t pending)
+    {
+        std::lock_guard lock(m_CacheMutex);
+        if (pending < m_PendingBytes) throw std::invalid_argument("Pending uploads exceed new limit");
+        m_PendingLimit = pending;
+        m_AssetCache.SetMaxMemory(resident);
+    }
+
+    void AssetManager::PublishPending(size_t limit)
+    {
+        while (limit--)
+        {
+            Candidate candidate;
+            {
+                std::lock_guard lock(m_CacheMutex);
+                if (m_Pending.empty()) break;
+                candidate = std::move(m_Pending.front());
+                m_Pending.pop_front();
+            }
+
+            const auto& request = candidate.Request;
+            CommitUpload commit = [] {};
+            if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
+            {
+                try { commit = it->second(candidate.Asset); }
+                catch (...) { commit = {}; }
+            }
+
+            {
+                std::lock_guard lock(m_CacheMutex);
+                m_PendingBytes -= candidate.Bytes;
+                auto it = m_LoadingAssets.find(request->ID);
+                if (it == m_LoadingAssets.end() || it->second != request) continue;
+                m_LoadingAssets.erase(it);
+                if (!commit || candidate.Bytes > m_AssetCache.GetMaxMemory()) continue;
+                m_AssetCache.Put(request->ID, candidate.Asset, candidate.Bytes);
+            }
+            commit();
+            Notify(request->Type, request->ID);
+        }
+    }
+
+    void AssetManager::Notify(AssetType type, UUID id)
+    {
         std::lock_guard lock(m_CallbackMutex);
         if (m_ReloadCallbacks.empty()) return;
         auto& pending = m_Notifications.emplace_back(Notification{ type, id, {} });
