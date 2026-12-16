@@ -828,14 +828,49 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
     EXPECT_EQ(published, 0);
     EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
     std::ofstream(file) << "second";
-    EXPECT_EQ(request().ID, first.ID);
+    manager.SetMemoryLimits(1024 * 1024, 1);
+    request();
     manager.WaitForIdle();
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
+    manager.SetMemoryLimits(1024 * 1024, 1024 * 1024);
+    EXPECT_EQ(request().ID, first.ID);
+    queue->WaitForIdle();
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_GT(manager.GetMemoryUsage().Pending, 0u);
+
+    // Cancel and retry while the original upload is preparing its commit.
+    int commits = 0;
+    bool retry = true;
+    manager.SetUploader(AssetType::Shader, [&](const Ref<IAsset>& asset) -> AssetManager::CommitUpload {
+        EXPECT_EQ(asset->GetMemoryUsage(), manager.GetMemoryUsage().Pending);
+        if (retry)
+        {
+            retry = false;
+            EXPECT_TRUE(manager.CancelLoad(first.ID));
+            request();
+        }
+        return [&] { ++commits; };
+    });
+    manager.PublishPending();
+    EXPECT_EQ(commits, 0);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    manager.WaitForIdle();
+    EXPECT_EQ(commits, 1);
+    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
     EXPECT_EQ(published, 0);
     EXPECT_TRUE(manager.RemoveReloadCallback(removed));
     manager.DispatchReloadCallbacks();
     EXPECT_EQ(published, 1);
     EXPECT_TRUE(manager.IsAssetLoaded(first.ID));
     EXPECT_FALSE(manager.CancelLoad(first.ID));
+    auto retained = manager.GetResource<ShaderAsset>(request());
+    ASSERT_TRUE(retained);
+    EXPECT_EQ(manager.GetMemoryUsage().Resident, retained->GetMemoryUsage());
+    manager.SetMemoryLimits(0, 0);
+    EXPECT_EQ(manager.GetMemoryUsage().Resident, 0u);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_EQ(retained->GetBufferSize(), 6u);
     manager.Shutdown();
     std::filesystem::remove_all(root);
 }
