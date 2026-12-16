@@ -75,6 +75,12 @@ namespace Mixture::Metal
          */
         uint32_t GetSwapchainHeight() const override;
 
+        std::optional<uint32_t> CompletedFrameSlot() const override
+        {
+            if (!m_Recording) return std::nullopt;
+            return m_CurrentFrame;
+        }
+
         uint32_t GetCurrentFrameIndex() const override { return m_CurrentFrame; }
 
         double LastGpuMilliseconds() const override { return m_LastGpuMs; }

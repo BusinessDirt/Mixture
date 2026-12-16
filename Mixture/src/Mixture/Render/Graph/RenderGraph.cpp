@@ -329,6 +329,7 @@ namespace Mixture
     void RenderGraph::Clear()
     {
         m_PassAllocator.Reset();
+        m_FrameResources.clear();
         m_Plan.Passes.clear();
         m_Plan.Resources.clear();
         m_ResourceLookup.clear();
@@ -442,7 +443,7 @@ namespace Mixture
             throw std::logic_error("Compile the render graph before execution");
         auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
         stats.ResetFrameStats();
-        m_Cache.BeginFrame(context->GetCurrentFrameIndex());
+        m_Cache.BeginFrame(context->CompletedFrameSlot(), std::move(m_FrameResources));
 
         // Realize Resources (Allocation Phase)
         for (const auto& node : m_Plan.Resources)

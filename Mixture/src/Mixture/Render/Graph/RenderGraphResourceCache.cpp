@@ -15,8 +15,12 @@ namespace Mixture
         Clear();
     }
 
-    void RenderGraphResourceCache::BeginFrame(uint32_t frameIndex)
+    void RenderGraphResourceCache::BeginFrame(std::optional<uint32_t> completedSlot, Vector<Ref<void>> retained)
     {
+        m_FrameActive = false;
+        if (!completedSlot) throw std::logic_error("Frame slot is still in flight");
+        const auto frameIndex = *completedSlot;
+        m_Retained[frameIndex] = std::move(retained);
         m_CurrentFrameIndex = frameIndex;
         m_FrameActive = true;
         m_FrameAllocations = 0;
@@ -49,7 +53,7 @@ namespace Mixture
     {
         if (!m_FrameActive) return nullptr;
 
-        TextureKey key{ desc.Width, desc.Height, desc.PixelFormat, desc.InitialState };
+        TextureKey key{ desc.Width, desc.Height, desc.PixelFormat, desc.InitialState, desc.Usage };
         auto& entries = m_TextureCache[key];
         for (auto& entry : entries)
         {
@@ -95,6 +99,7 @@ namespace Mixture
 
     void RenderGraphResourceCache::Clear()
     {
+        m_Retained.clear();
         m_TextureCache.clear();
         m_BufferCache.clear();
         m_FrameActive = false;
