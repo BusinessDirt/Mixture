@@ -107,6 +107,8 @@ namespace Mixture
          * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
          */
         void Compile();
+        /** Keep a resource alive until this frame slot is safe to reuse. */
+        void Retain(Ref<void> resource) { m_FrameResources.push_back(std::move(resource)); }
         size_t FrameAllocations() const { return m_Cache.FrameAllocations(); }
 
         /** Valid until the next graph mutation or Clear. */
