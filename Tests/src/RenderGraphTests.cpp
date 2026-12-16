@@ -4,6 +4,7 @@
 
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
+#include "../../Editor/include/BenchmarkOptions.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphResourceCache.hpp"
 #include "Mixture/Render/Graph/RenderGraphRegistry.hpp"
@@ -197,6 +198,10 @@ namespace Mixture::Tests
 
         static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
     }
+
+    static_assert(ShouldRunBenchmark(false, true));
+    static_assert(ShouldRunBenchmark(true, false));
+    static_assert(!ShouldRunBenchmark(false, false));
 
     static_assert(std::is_same_v<decltype(std::declval<Material&>().GetUniformBuffer(
         std::declval<RHI::IGraphicsDevice&>(), uint32_t{})), RHI::IBuffer*>);

@@ -4,6 +4,7 @@
 #include "MainLayer.hpp"
 #include "UILayer.hpp"
 #include "SmokeLayer.hpp"
+#include "BenchmarkOptions.hpp"
 #include "Panels/ViewportPanel.hpp"
 #include <cstdio>
 #include <chrono>
@@ -86,10 +87,11 @@ namespace Mixture
                 if (arg == "--benchmark") benchmark = true;
             }
             auto& scene = PushLayer<MainLayer>(smokeTest);
-            if (benchmark && grid) PopulateMaterialGrid(*scene.GetScene(), distinct);
+            const bool runBenchmark = ShouldRunBenchmark(benchmark, grid);
+            if (runBenchmark && grid) PopulateMaterialGrid(*scene.GetScene(), distinct);
             auto* ui = appDescription.EnableImGui ? &PushOverlay<UILayer>(scene.GetScene()) : nullptr;
             if (smokeTest && stress) PushOverlay<SmokeLayer>(ui ? ui->GetPanel<ViewportPanel>() : nullptr);
-            if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
+            if (runBenchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
         }
     };
 
