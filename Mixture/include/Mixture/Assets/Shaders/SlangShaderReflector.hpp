@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * @file IShaderReflector.hpp
+ * @file SlangShaderReflector.hpp
  * @brief API-specific shader bytecode reflection.
  */
 
@@ -10,6 +10,7 @@
 #include "Mixture/Render/RHI/ShaderDefinitions.hpp"
 
 #include <slang/slang.h>
+#include <optional>
 
 namespace Mixture
 {
@@ -38,6 +39,8 @@ namespace Mixture
             uint32_t Binding;
             uint32_t Size;
             uint32_t Count;
+            // Flat target slot when the backend remaps logical descriptor sets.
+            std::optional<uint32_t> NativeBinding = std::nullopt;
         };
 
         struct PushConstant

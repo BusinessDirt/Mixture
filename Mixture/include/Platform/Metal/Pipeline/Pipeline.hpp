@@ -36,6 +36,13 @@ namespace Mixture::Metal
         MTL::CullMode GetCullMode() const { return m_CullMode; }
         MTL::Winding GetWinding() const { return m_Winding; }
 
+        struct Slots
+        {
+            std::optional<uint32_t> Vertex;
+            std::optional<uint32_t> Fragment;
+        };
+        Slots ResolveSlots(ShaderReflectionData::ResourceType type, uint32_t binding, uint32_t set) const;
+
         const ShaderReflectionData::PushConstant* FindPushConstant(RHI::ShaderStage stage, uint32_t size) const;
         const ShaderReflectionData::Resource* FindResource(const std::string& name) const;
         const ShaderReflectionData::Resource* FindUniformBuffer(uint32_t binding, uint32_t set = 0) const;
@@ -61,6 +68,8 @@ namespace Mixture::Metal
         MTL::CullMode m_CullMode = MTL::CullModeNone;
         MTL::Winding m_Winding = MTL::WindingCounterClockwise;
         ShaderReflectionData m_ReflectionData;
+        using SlotKey = std::tuple<ShaderReflectionData::ResourceType, uint32_t, uint32_t>;
+        std::map<SlotKey, Slots> m_Slots;
     };
 }
 
