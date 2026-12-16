@@ -329,7 +329,7 @@ namespace Mixture::Tests
         RHI::BufferDesc vertexDesc;
         vertexDesc.Size = 64;
         vertexDesc.Usage = RHI::BufferUsage::Vertex;
-        auto vertices = device.CreateBuffer(vertexDesc);
+        auto vertices = device.CreateBuffer(vertexDesc, {});
         SceneView view;
         view.Draws.push_back({ glm::mat4(1.0f), MaterialData{} });
         SceneRenderer renderer(device);
