@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 
-def measure(editor: Path, disable_reuse: bool = False) -> dict:
+def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False) -> dict:
     with editor.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data.find(b"MIX_BENCHMARK_V2") < 0:
             raise RuntimeError("Rebuild the Release Editor target before running the benchmark")
@@ -22,13 +22,21 @@ def measure(editor: Path, disable_reuse: bool = False) -> dict:
         env.pop("MIXTURE_DISABLE_PLAN_REUSE", None)
         if disable_reuse:
             env["MIXTURE_DISABLE_PLAN_REUSE"] = "1"
-        run = subprocess.run([editor.resolve(), "--benchmark"], cwd=root, text=True, env=env,
+        args = [editor.resolve(), "--benchmark"]
+        if grid:
+            args.append(f"--{grid}-grid")
+        env.pop("MIXTURE_FORCE_MATERIAL_BIND", None)
+        if force_bind:
+            env["MIXTURE_FORCE_MATERIAL_BIND"] = "1"
+        run = subprocess.run(args, cwd=root, text=True, env=env,
                              stdout=subprocess.PIPE, timeout=90, check=True)
     rows = [list(map(float, line.split()[1:])) for line in run.stdout.splitlines()
             if line.startswith("MIX_FRAME ")]
     if len(rows) != 600 or any(len(row) != 8 for row in rows):
         raise RuntimeError("Incomplete benchmark output")
     frames, graph, ram, draws, passes, cpu, gpu, allocations = zip(*rows)
+    if grid and min(draws) < 257:
+        raise RuntimeError("Missing material grid")
     if min(draws) < 1 or min(passes) < 2 or max(graph) == 0:
         raise RuntimeError("Expected an active scene and UI with statistics enabled")
 
@@ -49,7 +57,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("editor", type=Path)
     parser.add_argument("--compare-plans", action="store_true")
+    parser.add_argument("--compare-materials", action="store_true")
     args = parser.parse_args()
+    if args.compare_materials:
+        results = {"host": platform.platform()}
+        for grid in ("shared", "distinct"):
+            modes = {"forced": [], "adjacent": []}
+            for force in (True, False, False, True, True, False):
+                modes["forced" if force else "adjacent"].append(measure(args.editor, grid=grid, force_bind=force))
+            results[grid] = modes
+        print(json.dumps(results, indent=2))
+        raise SystemExit(0)
     if args.compare_plans:
         results = {"host": platform.platform(), "compiled": [], "reused": []}
         for disabled in (True, False, False, True, True, False):

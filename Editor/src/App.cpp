@@ -52,6 +52,21 @@ namespace Mixture
         size_t m_Frames = 0;
     };
 
+    static void PopulateMaterialGrid(Scene& scene, bool distinct)
+    {
+        auto shared = Material::Create("Grid");
+        for (int i = 0; i < 256; ++i)
+        {
+            auto entity = scene.CreateEntity("Tile " + std::to_string(i));
+            auto material = distinct ? Material::Create("Tile") : shared;
+            if (distinct) material->SetRoughness(0.1f + 0.8f * float(i) / 255.0f);
+            entity.AddComponent<MeshRendererComponent>(material);
+            auto& transform = entity.GetComponent<TransformComponent>();
+            transform.Position = { (i % 16 - 7.5f) * 0.28f, (i / 16 - 7.5f) * 0.28f, -1.3f };
+            transform.Scale = glm::vec3(0.18f);
+        }
+    }
+
     class ExampleApp final : public Application
     {
     public:
@@ -59,14 +74,18 @@ namespace Mixture
             : Application(appDescription)
         {
             bool smokeTest = false, benchmark = false, stress = false;
+            bool grid = false, distinct = false;
             for (int i = 1; i < appDescription.Args.Count; ++i)
             {
                 const std::string_view arg(appDescription.Args[i]);
                 if (arg == "--smoke-test") smokeTest = true;
                 if (arg == "--stress-resources") stress = true;
+                if (arg == "--shared-grid") grid = true;
+                if (arg == "--distinct-grid") grid = distinct = true;
                 if (arg == "--benchmark") benchmark = true;
             }
             auto& scene = PushLayer<MainLayer>(smokeTest);
+            if (benchmark && grid) PopulateMaterialGrid(*scene.GetScene(), distinct);
             if (appDescription.EnableImGui) PushOverlay<UILayer>(scene.GetScene());
             if (smokeTest && stress) PushOverlay<SmokeLayer>();
             if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
