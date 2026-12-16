@@ -335,19 +335,6 @@ TEST_F(AssetManagerTests, LoadsAssetsOnOwnedExecutorAndWaitsForIdle)
     EXPECT_EQ(shader->GetBufferSize(), 4u);
     EXPECT_EQ(manager.GetResource<TextureAsset>(loaded), nullptr);
 
-    const std::filesystem::path cancelledPath = shaderDirectory / "Cancelled.spv";
-    {
-        std::ofstream stream(cancelledPath, std::ios::binary);
-        stream.seekp((32 * 1024 * 1024) - 1);
-        stream.put('\0');
-    }
-
-    const AssetHandle cancelled = manager.GetAsset(AssetType::Shader, cancelledPath.filename());
-    ASSERT_TRUE(cancelled.ID.IsValid());
-    EXPECT_TRUE(manager.CancelLoad(cancelled.ID));
-    manager.WaitForIdle();
-    EXPECT_FALSE(manager.IsAssetLoaded(cancelled.ID));
-
     manager.Shutdown();
     std::filesystem::remove_all(root);
 }
@@ -764,5 +751,83 @@ TEST(AssetSerializerTests, ConcurrentFirstLoadAndRenamePreserveSidecarIdentity)
     EXPECT_TRUE(AssetSerializer::ResolveMetadata(moved, AssetType::Shader, restored));
     EXPECT_EQ(restored.ID, results.front().ID);
     EXPECT_EQ(restored.FilePath, moved);
+    std::filesystem::remove_all(root);
+}
+
+TEST(AssetExecutorTests, DrainAcceptedJobsAndRejectLateWork)
+{
+    auto executor = IAssetExecutor::Create();
+    std::atomic<int> completed = 0;
+    for (int i = 0; i < 32; ++i)
+        ASSERT_TRUE(executor->Submit([&] { ++completed; }));
+    executor->Shutdown();
+    EXPECT_EQ(completed.load(), 32);
+    EXPECT_FALSE(executor->Submit([] {}));
+    executor->WaitForIdle();
+}
+
+TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingStaleJobs)
+{
+    struct ManualExecutor final : IAssetExecutor
+    {
+        std::queue<Job> jobs;
+        bool stopped = false;
+
+        bool Submit(Job job) override
+        {
+            if (stopped) return false;
+            jobs.push(std::move(job));
+            return true;
+        }
+
+        void WaitForIdle() override
+        {
+            while (!jobs.empty())
+            {
+                auto job = std::move(jobs.front());
+                jobs.pop();
+                job();
+            }
+        }
+
+        void Shutdown() override { stopped = true; WaitForIdle(); }
+    };
+
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+    std::filesystem::create_directories(root / "Shader");
+    const auto file = root / "Shader/Retry.spv";
+    std::ofstream(file) << "first";
+    auto executor = CreateScope<ManualExecutor>();
+    auto* queue = executor.get();
+    AssetManager manager;
+    manager.Init(std::move(executor));
+    manager.SetAssetRoot(root);
+    int published = 0;
+    manager.AddReloadCallback([&](AssetType, UUID) { ++published; });
+    const auto request = [&] { return manager.GetAsset(AssetType::Shader, file.filename()); };
+    const auto first = request();
+    ASSERT_TRUE(first.ID.IsValid());
+    EXPECT_EQ(request().ID, first.ID);
+    ASSERT_EQ(queue->jobs.size(), 1u);
+    EXPECT_TRUE(manager.CancelLoad(first.ID));
+    EXPECT_FALSE(manager.CancelLoad(first.ID));
+    EXPECT_EQ(request().ID, first.ID);
+    ASSERT_EQ(queue->jobs.size(), 2u);
+    queue->jobs.front()();
+    queue->jobs.pop();
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    EXPECT_EQ(request().ID, first.ID);
+    EXPECT_EQ(queue->jobs.size(), 1u);
+    std::ofstream(file, std::ios::trunc).close();
+    manager.WaitForIdle();
+    EXPECT_EQ(published, 0);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    std::ofstream(file) << "second";
+    EXPECT_EQ(request().ID, first.ID);
+    manager.WaitForIdle();
+    EXPECT_EQ(published, 1);
+    EXPECT_TRUE(manager.IsAssetLoaded(first.ID));
+    EXPECT_FALSE(manager.CancelLoad(first.ID));
+    manager.Shutdown();
     std::filesystem::remove_all(root);
 }
