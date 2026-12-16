@@ -33,6 +33,9 @@ namespace Mixture::Vulkan
             RHI::ShaderIdentity identity, const ShaderReflectionData& reflection);
         ~Shader();
 
+        /** Check alignment and the SPIR-V header before passing data to Vulkan. */
+        static void ValidateBytecode(const void* data, size_t size);
+
         RHI::ShaderStage GetStage() const override { return m_Stage; }
         RHI::ShaderIdentity GetIdentity() const override { return m_Identity; }
         bool IsValid() const { return static_cast<bool>(m_Handle); }

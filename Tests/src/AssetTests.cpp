@@ -4,7 +4,7 @@
 #include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Assets/Shaders/ShaderCompiler.hpp"
-#include "Mixture/Assets/Shaders/IShaderReflector.hpp"
+#include "Mixture/Assets/Shaders/SlangShaderReflector.hpp"
 #include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Util/FileStreamReader.hpp"
 #include <fstream>
@@ -658,7 +658,7 @@ TEST(AssetTypeTests, ShaderAsset)
 {
     UUID id;
     std::vector<uint8_t> bytecode = { 0xDE, 0xAD, 0xBE, 0xEF };
-    ShaderAsset shader(id, "TestShader", bytecode);
+    ShaderAsset shader(id, "TestShader", bytecode, {});
     
     EXPECT_EQ(shader.GetID(), id);
     EXPECT_EQ(shader.GetName(), "TestShader");
@@ -690,9 +690,7 @@ TEST_F(AssetManagerTests, ShaderCompilerProducesValidOutputWhenAvailable)
     std::memcpy(&magic, spirv.data(), sizeof(magic));
     EXPECT_EQ(magic, 0x07230203u);
 
-    const auto reflector = IShaderReflector::Create(RHI::GraphicsAPI::Vulkan);
-    ASSERT_NE(reflector, nullptr);
-    const auto reflection = reflector->Reflect(spirv.data(), spirv.size());
+    const auto& reflection = result.Reflection;
     ASSERT_TRUE(reflection.EntryPoints.contains(RHI::ShaderStage::Vertex));
     EXPECT_EQ(reflection.EntryPoints.at(RHI::ShaderStage::Vertex), "main");
 }
@@ -719,7 +717,7 @@ TEST_F(AssetManagerTests, ShaderCompilerProducesVulkanAndD3D12Bytecode)
     }
 }
 
-TEST_F(AssetManagerTests, ShaderCompilerReportsMetalTargetGenerationFailures)
+TEST_F(AssetManagerTests, ShaderCompilerProducesMetalSourceAndReflection)
 {
     if (!ShaderCompiler::IsAvailable())
         GTEST_SKIP() << "Slang runtime is unavailable";
@@ -730,18 +728,8 @@ TEST_F(AssetManagerTests, ShaderCompilerReportsMetalTargetGenerationFailures)
         void main(uint3 dispatchThreadID : SV_DispatchThreadID) {}
     )", RHI::GraphicsAPI::Metal);
 
-    // Generating a metallib requires Slang's downstream Metal compiler. The
-    // result is valid in both environments: bytecode when it is installed,
-    // otherwise a usable diagnostic without partial output.
-    if (result.Succeeded())
-    {
-        EXPECT_FALSE(result.Bytecode.empty());
-    }
-    else
-    {
-        EXPECT_TRUE(result.Bytecode.empty());
-        EXPECT_FALSE(result.Diagnostics.empty());
-    }
+    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+    EXPECT_TRUE(result.Reflection.EntryPoints.contains(RHI::ShaderStage::Compute));
 }
 
 TEST(ShaderCompilerTests, RejectsCompilationWithoutATargetAPI)
@@ -752,24 +740,12 @@ TEST(ShaderCompilerTests, RejectsCompilationWithoutATargetAPI)
     EXPECT_EQ(result.Diagnostics, "No valid RHI::GraphicsAPI was selected");
 }
 
-TEST(ShaderReflectorTests, CreatesReflectorsForEverySupportedAPI)
+TEST(ShaderReflectorTests, MissingProgramLayoutReturnsEmptyReflection)
 {
-    EXPECT_NE(IShaderReflector::Create(RHI::GraphicsAPI::Vulkan), nullptr);
-    EXPECT_NE(IShaderReflector::Create(RHI::GraphicsAPI::D3D12), nullptr);
-    EXPECT_NE(IShaderReflector::Create(RHI::GraphicsAPI::Metal), nullptr);
-    EXPECT_EQ(IShaderReflector::Create(RHI::GraphicsAPI::None), nullptr);
-}
-
-TEST(ShaderCompilerTests, RejectsMalformedSPIRVWithoutDereferencingIt)
-{
-    const Vector<uint8_t> truncated{ 0x03, 0x02, 0x23 };
-    const auto reflector = IShaderReflector::Create(RHI::GraphicsAPI::Vulkan);
-    ASSERT_NE(reflector, nullptr);
-    EXPECT_TRUE(reflector->Reflect(truncated.data(), truncated.size()).EntryPoints.empty());
-
-    alignas(uint32_t) const std::array<uint32_t, 2> wrongMagic{ 0xDEADBEEF, 0 };
-    EXPECT_TRUE(reflector->Reflect(wrongMagic.data(), sizeof(wrongMagic)).EntryPoints.empty());
-    EXPECT_EQ(IShaderReflector::Create(RHI::GraphicsAPI::None), nullptr);
+    const auto reflection = SlangShaderReflector{}.Reflect(nullptr);
+    EXPECT_TRUE(reflection.EntryPoints.empty());
+    EXPECT_TRUE(reflection.InputAttributes.empty());
+    EXPECT_TRUE(reflection.UniformBuffers.empty());
 }
 
 TEST_F(AssetManagerTests, ShaderCompilerPropagatesFailure)

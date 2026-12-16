@@ -192,6 +192,17 @@ namespace Mixture::Tests
         static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
     }
 
+    TEST(VulkanShaderTests, RejectsMalformedBytecodeBeforeCreatingModule)
+    {
+        const uint32_t header[] = { 0x07230203u, 0x00010000u, 0, 1, 0 };
+        EXPECT_NO_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(header)));
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(nullptr, sizeof(header)), std::invalid_argument);
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, 3), std::invalid_argument);
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(uint32_t)), std::invalid_argument);
+        const uint32_t wrongMagic[] = { 0xDEADBEEFu, 0, 0, 0, 0 };
+        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(wrongMagic, sizeof(wrongMagic)), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, PreservesIndependentPassOrder)
     {
         Vector<RGPassNode> passes;
@@ -660,9 +671,9 @@ namespace Mixture::Tests
         static_assert(!std::is_constructible_v<Texture, const RHI::TextureDesc&, std::span<const std::byte>>);
 
         static_assert(std::is_constructible_v<Shader, Ref<Device>, const void*, size_t,
-            RHI::ShaderStage, RHI::ShaderIdentity>);
+            RHI::ShaderStage, RHI::ShaderIdentity, const ShaderReflectionData&>);
         static_assert(!std::is_constructible_v<Shader, const void*, size_t, RHI::ShaderStage,
-            RHI::ShaderIdentity>);
+            RHI::ShaderIdentity, const ShaderReflectionData&>);
 
         static_assert(std::is_constructible_v<Pipeline, Ref<Device>, const RHI::PipelineDesc&>);
         static_assert(!std::is_constructible_v<Pipeline, const RHI::PipelineDesc&>);

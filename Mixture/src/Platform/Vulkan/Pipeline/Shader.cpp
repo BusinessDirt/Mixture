@@ -8,6 +8,24 @@
 
 namespace Mixture::Vulkan
 {
+    void Shader::ValidateBytecode(const void* data, size_t size)
+    {
+        if (!data
+            || size < 5 * sizeof(uint32_t)
+            || size % sizeof(uint32_t) != 0
+            || reinterpret_cast<uintptr_t>(data) % alignof(uint32_t) != 0)
+        {
+            throw std::invalid_argument("SPIR-V bytecode must be at least five words, word-sized, and uint32-aligned");
+        }
+
+        uint32_t magic = 0;
+        std::memcpy(&magic, data, sizeof(magic));
+        if (magic != 0x07230203u)
+        {
+            throw std::invalid_argument("Shader bytecode does not contain a SPIR-V header");
+        }
+    }
+
     Shader::Shader(Ref<Device> device, const void* data, size_t size, RHI::ShaderStage stage,
         RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
         : m_Device(std::move(device)), m_Stage(stage), m_Identity(identity), m_ReflectionData(reflection)
@@ -22,20 +40,7 @@ namespace Mixture::Vulkan
             throw std::invalid_argument("Shader requires a valid identity for the requested stage");
         }
 
-        if (!data
-            || size < sizeof(uint32_t)
-            || size % sizeof(uint32_t) != 0
-            || reinterpret_cast<uintptr_t>(data) % alignof(uint32_t) != 0)
-        {
-            throw std::invalid_argument("SPIR-V bytecode must be nonempty, word-sized, and uint32-aligned");
-        }
-
-        uint32_t magic = 0;
-        std::memcpy(&magic, data, sizeof(magic));
-        if (magic != 0x07230203u)
-        {
-            throw std::invalid_argument("Shader bytecode does not contain a SPIR-V header");
-        }
+        ValidateBytecode(data, size);
 
         vk::ShaderModuleCreateInfo createInfo;
         createInfo.setCodeSize(size);
