@@ -18,7 +18,7 @@ namespace Mixture
 
         bool WriteMetadataFile(const AssetMetadata& metadata)
         {
-            auto metaPath = AssetSerializer::GetMetadataPath(metadata.FilePath);
+            auto metaPath = std::filesystem::path(metadata.FilePath.string() + ".meta");
             std::ofstream stream(metaPath);
             if (!stream.is_open())
             {
