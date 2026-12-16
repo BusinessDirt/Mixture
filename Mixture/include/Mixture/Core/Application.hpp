@@ -6,6 +6,7 @@
  */
 
 #include "Mixture/Core/Window.hpp"
+#include "Mixture/Render/RenderStats.hpp"
 #include "Mixture/Core/LayerStack.hpp"
 
 #include "Mixture/Render/Graph/RenderGraph.hpp"
@@ -104,6 +105,8 @@ namespace Mixture
         /** @brief Returns whether an application currently owns engine services. */
         static bool IsCreated() { return s_Instance != nullptr; }
 
+        const RenderStats& GetRenderStats() const { return m_Stats; }
+
         /**
          * @brief Gets the application window.
          *
@@ -164,6 +167,7 @@ namespace Mixture
     private:
         ApplicationDescription m_AppDescription;
 
+        mutable RenderStats m_Stats;
         bool m_Running = true;
         LayerStack m_LayerStack;
 

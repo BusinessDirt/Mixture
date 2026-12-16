@@ -3,6 +3,8 @@
 #include "Mixture/Core/Time.hpp"
 #include "Mixture/Core/LayerStack.hpp"
 #include "Mixture/Core/Application.hpp"
+#include "Mixture/Assets/AssetManager.hpp"
+#include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Opal/Log.hpp"
 #include <cstdlib>
 #include <filesystem>
@@ -253,4 +255,20 @@ namespace Mixture::Tests {
         EXPECT_THROW(Window(WindowProps("Invalid", 0, 480)), std::invalid_argument);
     }
 
+}
+
+namespace Mixture::Tests
+{
+    TEST(CoreTests, FailedApplicationInitializationReleasesServicesForRetry)
+    {
+        ApplicationDescription invalid;
+        invalid.Width = 0;
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            EXPECT_THROW({ Application app(invalid); }, std::invalid_argument);
+            EXPECT_FALSE(Application::IsCreated());
+            EXPECT_FALSE(TaskSystem::IsInitialized());
+            EXPECT_FALSE(AssetManager::Get().IsInitialized());
+        }
+    }
 }

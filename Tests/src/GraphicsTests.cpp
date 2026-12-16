@@ -195,7 +195,9 @@ namespace Mixture::Tests
         auto index = device->CreateBuffer(buffer, std::as_bytes(std::span(indices)));
         ASSERT_TRUE(index);
 
+        RenderStats stats;
         Metal::CommandList commands(device->GetCommandQueue());
+        commands.SetStats(stats);
         commands.Begin();
         RHI::RenderingInfo pass;
         auto& attachment = pass.ColorAttachments.emplace_back();
@@ -227,6 +229,10 @@ namespace Mixture::Tests
             commands.Draw(GetParam().count, 1, 1, 0);
         commands.EndRendering();
         commands.End();
+#if !defined(OPAL_DIST)
+        EXPECT_EQ(stats.GetStats().DrawCalls, 1u);
+        EXPECT_EQ(stats.GetStats().VertexCount, GetParam().count);
+#endif
         auto* submission = commands.GetCommandBuffer();
         ASSERT_NE(submission, nullptr);
         submission->waitUntilCompleted();

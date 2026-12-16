@@ -359,7 +359,8 @@ namespace Mixture
 
     void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
     {
-        RenderStats::Get().ResetFrameStats();
+        auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
+        stats.ResetFrameStats();
         m_Cache.BeginFrame(context->GetCurrentFrameIndex());
 
         // Realize Resources (Allocation Phase)
@@ -393,7 +394,7 @@ namespace Mixture
         for (size_t passIndex = 0; passIndex < m_Passes.size(); ++passIndex)
         {
             const auto& pass = m_Passes[passIndex];
-            RenderStats::Get().RecordRenderPass();
+            stats.RecordRenderPass();
 
             // Execute Barriers
             for (const auto& barrier : pass.Barriers)

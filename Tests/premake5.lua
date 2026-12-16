@@ -3,6 +3,7 @@ project "Tests"
     common_language_spec()
     common_target()
     common_directories()
+    includedirs { "../Opal/include", "../Mixture/include" }
 
     externalincludedirs {
         application_externalincludedirs(),

@@ -19,9 +19,6 @@ end
 
 function application_externalincludedirs()
     return {
-        "../Opal/include",
-        "../Mixture/include",
-
         "%{IncludeDir.spdlog}",
         "%{IncludeDir.imgui}",
         "%{IncludeDir.vulkan}",
@@ -94,6 +91,9 @@ function linux_settings()
 end
 
 function xcode_settings()
+    -- Premake emits includedirs as quote-only paths on Xcode. Track engine
+    -- headers as ordinary dependencies for both quoted and angled includes.
+    buildoptions { "-I../Mixture/include", "-I../Opal/include" }
     local vulkanSDK = os.getenv("VULKAN_SDK") or ""
     local vulkanFW = vulkanSDK .. "/Frameworks"
     local vulkanLibs = vulkanSDK .. "/Lib"

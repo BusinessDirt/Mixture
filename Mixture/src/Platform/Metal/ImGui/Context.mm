@@ -105,7 +105,7 @@ namespace Mixture::Metal
                 const ImDrawCmd* pcmd = &cmdList->CmdBuffer[cmdi];
                 if (!pcmd->UserCallback)
                 {
-                    RenderStats::Get().RecordDrawIndexed(pcmd->ElemCount, 1);
+                    commandList->Stats().RecordDrawIndexed(pcmd->ElemCount, 1);
                 }
             }
         }
