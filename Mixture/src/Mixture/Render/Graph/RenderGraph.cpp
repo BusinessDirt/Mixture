@@ -513,7 +513,6 @@ namespace Mixture
 
     void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
     {
-        if (!cmdList) throw std::invalid_argument("RenderGraph::Execute requires a command list");
         if (!context) throw std::invalid_argument("RenderGraph::Execute requires a graphics context");
         if (m_Plan.Releases.size() != m_Plan.Passes.size())
             throw std::logic_error("Compile the render graph before execution");
@@ -557,6 +556,7 @@ namespace Mixture
             // Execute Barriers
             for (const auto& barrier : pass.Barriers)
             {
+                if (!cmdList) throw std::invalid_argument("RenderGraph pass barriers require a command list");
                 auto& resNode = m_Plan.Resources[barrier.Resource.ID];
                 if (resNode.Type == RGResourceType::Texture || resNode.Type == RGResourceType::ImportedTexture)
                 {
@@ -632,6 +632,7 @@ namespace Mixture
                 // Only call BeginRendering if we have attachments
                 if (!renderingInfo.ColorAttachments.empty() || renderingInfo.DepthAttachment)
                 {
+                    if (!cmdList) throw std::invalid_argument("RenderGraph attachments require a command list");
                     uint32_t width = renderingInfo.RenderAreaWidth;
                     uint32_t height = renderingInfo.RenderAreaHeight;
 
