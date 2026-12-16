@@ -2,7 +2,10 @@
 
 #include "Mixture/Core/Base.hpp"
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Render/RHI/IBuffer.hpp"
+#include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -51,26 +54,29 @@ namespace Mixture
         void SetName(const std::string& name) { m_Name = name; }
 
         // Material Data Getters & Setters
-        MaterialData& GetData() { return m_Data; }
+        MaterialData& GetData() { MarkDirty(); return m_Data; }
         const MaterialData& GetData() const { return m_Data; }
 
         const glm::vec4& GetAlbedoColor() const { return m_Data.AlbedoColor; }
-        void SetAlbedoColor(const glm::vec4& color) { m_Data.AlbedoColor = color; }
+        void SetAlbedoColor(const glm::vec4& color) { m_Data.AlbedoColor = color; MarkDirty(); }
 
         float GetMetallic() const { return m_Data.Metallic; }
-        void SetMetallic(float metallic) { m_Data.Metallic = metallic; }
+        void SetMetallic(float metallic) { m_Data.Metallic = metallic; MarkDirty(); }
 
         float GetRoughness() const { return m_Data.Roughness; }
-        void SetRoughness(float roughness) { m_Data.Roughness = roughness; }
+        void SetRoughness(float roughness) { m_Data.Roughness = roughness; MarkDirty(); }
 
         const glm::vec3& GetEmissionColor() const { return m_Data.EmissionColor; }
-        void SetEmissionColor(const glm::vec3& color) { m_Data.EmissionColor = color; }
+        void SetEmissionColor(const glm::vec3& color) { m_Data.EmissionColor = color; MarkDirty(); }
 
         float GetEmissionIntensity() const { return m_Data.EmissionIntensity; }
-        void SetEmissionIntensity(float intensity) { m_Data.EmissionIntensity = intensity; }
+        void SetEmissionIntensity(float intensity) { m_Data.EmissionIntensity = intensity; MarkDirty(); }
 
         const glm::vec2& GetTiling() const { return m_Data.Tiling; }
-        void SetTiling(const glm::vec2& tiling) { m_Data.Tiling = tiling; }
+        void SetTiling(const glm::vec2& tiling) { m_Data.Tiling = tiling; MarkDirty(); }
+
+        /** Returns the frame-slot uniform buffer for existing GPU material callers. */
+        RHI::IBuffer* GetUniformBuffer(RHI::IGraphicsDevice& device, uint32_t frameIndex);
 
         // Texture Map Paths
         const std::string& GetAlbedoMapPath() const { return m_AlbedoMapPath; }
@@ -83,9 +89,16 @@ namespace Mixture
         void SetMetallicRoughnessMapPath(const std::string& path) { m_MetallicRoughnessMapPath = path; }
 
     private:
+        static constexpr uint32_t FramesInFlight = 2;
+        void MarkDirty() { ++m_DataVersion; }
+
         UUID m_ID;
         std::string m_Name;
         MaterialData m_Data;
+        uint64_t m_DataVersion = 1;
+        std::array<Ref<RHI::IBuffer>, FramesInFlight> m_UniformBuffers;
+        std::array<uint64_t, FramesInFlight> m_BufferVersions{};
+        std::string m_DebugName;
 
         std::string m_AlbedoMapPath;
         std::string m_NormalMapPath;
