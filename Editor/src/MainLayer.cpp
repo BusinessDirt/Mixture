@@ -303,7 +303,7 @@ namespace Mixture
                         glm::mat4 modelMatrix = transform.GetTransform();
                         cmd->PushConstants(data.Pipeline, RHI::ShaderStage::Vertex, &modelMatrix, sizeof(modelMatrix));
                         cmd->Draw(m_VertexCount, 1, 0, 0);
-                        if (m_SmokeTest && m_SmokeSeconds >= 2.0f) m_DrewScene = true;
+                        if (!m_SmokeTest || m_SmokeSeconds >= 2.0f) m_DrewScene = true;
                     });
                 }
             }

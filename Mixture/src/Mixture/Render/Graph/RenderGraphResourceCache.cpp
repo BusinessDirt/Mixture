@@ -19,6 +19,7 @@ namespace Mixture
     {
         m_CurrentFrameIndex = frameIndex;
         m_FrameActive = true;
+        m_FrameAllocations = 0;
 
         auto prepareCache = [frameIndex](auto& cache)
         {
@@ -62,6 +63,7 @@ namespace Mixture
         auto texture = m_Device.CreateTexture(desc);
         if (texture)
         {
+            ++m_FrameAllocations;
             entries.push_back({ texture, m_CurrentFrameIndex, true });
         }
         return texture;
@@ -85,6 +87,7 @@ namespace Mixture
         auto buffer = m_Device.CreateBuffer(desc);
         if (buffer)
         {
+            ++m_FrameAllocations;
             entries.push_back({ buffer, m_CurrentFrameIndex, true });
         }
         return buffer;

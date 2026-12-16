@@ -51,6 +51,7 @@ namespace Mixture
         explicit MainLayer(bool smokeTest = false) : Layer("MainLayer"), m_SmokeTest(smokeTest) {}
         ~MainLayer() override = default;
 
+        bool HasDrawnScene() const { return m_DrewScene; }
         void OnAttach() override;
         void OnDetach() override;
         

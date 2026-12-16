@@ -50,6 +50,7 @@ namespace Mixture
          * @brief Clears the cache, releasing all held resources.
          */
         void Clear();
+        size_t FrameAllocations() const { return m_FrameAllocations; }
 
     private:
         RHI::IGraphicsDevice& m_Device;
@@ -91,6 +92,7 @@ namespace Mixture
         };
 
         uint32_t m_CurrentFrameIndex = 0;
+        size_t m_FrameAllocations = 0;
         bool m_FrameActive = false;
 
         std::unordered_map<TextureKey, Vector<CacheEntry<RHI::ITexture>>, TextureKeyHash> m_TextureCache;

@@ -4,32 +4,49 @@
 #include "MainLayer.hpp"
 #include "UILayer.hpp"
 #include <cstdio>
+#include <chrono>
 
 namespace Mixture
 {
+    using Clock = std::chrono::steady_clock;
+    const auto EditorStart = Clock::now();
+
     // Collect completed-frame counters in memory. Emit only after sampling so
     // console and file I/O do not affect the measured frames.
     class BenchmarkLayer final : public Layer
     {
     public:
-        BenchmarkLayer() : Layer("Benchmark") {}
+        explicit BenchmarkLayer(const MainLayer& scene) : Layer("Benchmark"), m_Scene(scene) {}
 
         void OnUpdate(float) override
         {
             auto& app = Application::Get();
             const auto& stats = app.GetRenderStats().GetStats();
+            if (m_FirstUpdate == Clock::time_point{})
+            {
+                m_FirstUpdate = Clock::now();
+                std::printf("MIX_BENCHMARK_V2 %.3f\n",
+                    std::chrono::duration<double, std::milli>(m_FirstUpdate - EditorStart).count());
+            }
+            if (!m_Scene.HasDrawnScene()) return;
+            if (m_Frames == 0)
+                std::printf("MIX_FIRST_DRAW %.3f\n",
+                    std::chrono::duration<double, std::milli>(Clock::now() - m_FirstUpdate).count());
             if (++m_Frames <= 120) return;
             m_Samples[m_Frames - 121] = { stats.FrameTimeMs, stats.GraphCompileMs,
-                stats.SystemRAMUsageMB, stats.DrawCalls, stats.RenderPassCount };
+                stats.SystemRAMUsageMB, stats.DrawCalls, stats.RenderPassCount,
+                stats.RenderCpuMs, app.GetContext().LastGpuMilliseconds(), stats.TransientAllocations };
             if (m_Frames != 120 + m_Samples.size()) return;
             for (const auto& sample : m_Samples)
-                std::printf("MIX_FRAME %.6f %.6f %.3f %u %u\n", sample.FrameMs, sample.CompileMs,
-                    sample.RamMB, sample.Draws, sample.Passes);
+                std::printf("MIX_FRAME %.6f %.6f %.3f %u %u %.6f %.6f %zu\n", sample.FrameMs, sample.CompileMs,
+                    sample.RamMB, sample.Draws, sample.Passes, sample.CpuMs, sample.GpuMs, sample.Allocations);
             app.Close();
         }
 
     private:
-        struct Sample { float FrameMs, CompileMs, RamMB; uint32_t Draws, Passes; };
+        const MainLayer& m_Scene;
+        Clock::time_point m_FirstUpdate{};
+        struct Sample { float FrameMs, CompileMs, RamMB; uint32_t Draws, Passes; float CpuMs; double GpuMs; size_t Allocations; };
         std::array<Sample, 600> m_Samples{};
         size_t m_Frames = 0;
     };
@@ -47,9 +64,9 @@ namespace Mixture
                 if (arg == "--smoke-test") smokeTest = true;
                 if (arg == "--benchmark") benchmark = true;
             }
-            PushLayer<MainLayer>(smokeTest);
+            auto& scene = PushLayer<MainLayer>(smokeTest);
             if (appDescription.EnableImGui) PushOverlay<UILayer>();
-            if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>();
+            if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
         }
     };
 

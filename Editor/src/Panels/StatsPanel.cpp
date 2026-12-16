@@ -21,6 +21,8 @@ namespace Mixture
         ImGui::Begin(m_Name.c_str(), &m_IsOpen);
 
         const auto& stats = m_Stats.GetStats();
+        ImGui::Text("Render CPU: %.3f ms", stats.RenderCpuMs);
+        ImGui::Text("Transient allocations: %zu", stats.TransientAllocations);
         ImGui::Text("Graph compile: %.3f ms", stats.GraphCompileMs);
 
         float framerate = stats.FPS > 0.0f ? stats.FPS : ImGui::GetIO().Framerate;
