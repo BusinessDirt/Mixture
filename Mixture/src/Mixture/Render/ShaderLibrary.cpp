@@ -77,7 +77,12 @@ namespace Mixture
         return s_Device != nullptr;
     }
 
-    Ref<RHI::IShader> ShaderLibrary::GetShader(AssetHandle handle, RHI::ShaderStage stage)
+    RHI::IShader* ShaderLibrary::GetShader(AssetHandle handle, RHI::ShaderStage stage)
+    {
+        return AcquireShader(handle, stage).get();
+    }
+
+    Ref<RHI::IShader> ShaderLibrary::AcquireShader(AssetHandle handle, RHI::ShaderStage stage)
     {
         if (!handle) return nullptr;
 
@@ -120,7 +125,7 @@ namespace Mixture
 
             // A reload raced this creation. Discard the stale object and resolve
             // the current version instead of reintroducing old code into the cache.
-            if (versionChanged) return GetShader(handle, stage);
+            if (versionChanged) return AcquireShader(handle, stage);
             return result;
         }
 

@@ -193,6 +193,9 @@ namespace Mixture::Tests
         static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
     }
 
+    static_assert(std::is_same_v<decltype(ShaderLibrary::GetShader(
+        std::declval<AssetHandle>(), RHI::ShaderStage::Vertex)), RHI::IShader*>);
+
     TEST(VulkanShaderTests, RejectsMalformedBytecodeBeforeCreatingModule)
     {
         const uint32_t header[] = { 0x07230203u, 0x00010000u, 0, 1, 0 };

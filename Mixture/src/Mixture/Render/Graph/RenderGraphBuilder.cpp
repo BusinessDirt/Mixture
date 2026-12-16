@@ -97,7 +97,7 @@ namespace Mixture
 
     RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage)
     {
-        auto shader = ShaderLibrary::GetShader(handle, stage);
+        auto shader = ShaderLibrary::AcquireShader(handle, stage);
         if (shader) m_Graph.m_FrameResources.push_back(shader);
         return shader.get();
     }
