@@ -77,6 +77,10 @@ namespace Mixture
          */
         OPAL_NODISCARD const std::string& GetName() const { return m_DebugName; }
 
+    private:
+        friend class LayerStack;
+        uint64_t m_Attachment = 0;
+
     protected:
         std::string m_DebugName;
     };

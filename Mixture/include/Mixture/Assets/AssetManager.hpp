@@ -117,6 +117,9 @@ namespace Mixture
         /** @brief Removes a previously registered reload callback. */
         bool RemoveReloadCallback(ReloadCallbackHandle handle);
 
+        /** Run on the application thread between frames, after IO publication. */
+        void DispatchReloadCallbacks();
+
         /**
          * @brief Retrieves a handle to an asset, queuing it for load if necessary.
          * 
@@ -200,6 +203,13 @@ namespace Mixture
 
         Ref<IAssetExecutor> m_Executor; // Protected by m_CacheMutex
 
+        struct Notification
+        {
+            AssetType Type;
+            UUID ID;
+            Vector<ReloadCallbackHandle> Subscribers;
+        };
+        Vector<Notification> m_Notifications;
         std::mutex m_CallbackMutex;
         std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
         ReloadCallbackHandle m_NextReloadCallbackHandle = 1;

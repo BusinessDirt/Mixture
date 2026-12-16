@@ -803,7 +803,12 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
     manager.Init(std::move(executor));
     manager.SetAssetRoot(root);
     int published = 0;
-    manager.AddReloadCallback([&](AssetType, UUID) { ++published; });
+    AssetManager::ReloadCallbackHandle self = 0;
+    self = manager.AddReloadCallback([&](AssetType, UUID) {
+        ++published;
+        EXPECT_TRUE(manager.RemoveReloadCallback(self));
+    });
+    const auto removed = manager.AddReloadCallback([](AssetType, UUID) { ADD_FAILURE(); });
     const auto request = [&] { return manager.GetAsset(AssetType::Shader, file.filename()); };
     const auto first = request();
     ASSERT_TRUE(first.ID.IsValid());
@@ -825,6 +830,9 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
     std::ofstream(file) << "second";
     EXPECT_EQ(request().ID, first.ID);
     manager.WaitForIdle();
+    EXPECT_EQ(published, 0);
+    EXPECT_TRUE(manager.RemoveReloadCallback(removed));
+    manager.DispatchReloadCallbacks();
     EXPECT_EQ(published, 1);
     EXPECT_TRUE(manager.IsAssetLoaded(first.ID));
     EXPECT_FALSE(manager.CancelLoad(first.ID));

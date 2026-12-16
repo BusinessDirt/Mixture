@@ -173,6 +173,7 @@ namespace Mixture
 #endif // !defined(OPAL_DIST)
 
             m_Window->OnUpdate();
+            AssetManager::Get().DispatchReloadCallbacks();
 
             // CPU Logic
             for (const auto& layer : m_LayerStack) layer->OnUpdate(timestep);
@@ -219,11 +220,7 @@ namespace Mixture
         dispatcher.Dispatch<WindowCloseEvent>(OPAL_BIND_EVENT_FN(OnWindowClose));
         dispatcher.Dispatch<FramebufferResizeEvent>(OPAL_BIND_EVENT_FN(OnFramebufferResize));
 
-        for (auto it = m_LayerStack.rbegin(); it != m_LayerStack.rend(); ++it)
-        {
-            if (event.Handled) break;
-            (*it)->OnEvent(event);
-        }
+        m_LayerStack.Dispatch(event);
     }
 
     bool Application::OnWindowClose(WindowCloseEvent& e)
