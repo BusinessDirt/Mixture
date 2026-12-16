@@ -38,6 +38,23 @@ project "ImGui"
     filter "system:linux"
   	    pic "On"
 
+    filter "system:macosx"
+        files {
+            "%{wks.location}/vendor/imgui/backends/imgui_impl_metal.h",
+            "%{wks.location}/vendor/imgui/backends/imgui_impl_metal.mm"
+        }
+        links {
+            "Metal.framework",
+            "QuartzCore.framework",
+            "Foundation.framework",
+            "Cocoa.framework",
+            "AppKit.framework"
+        }
+
+    filter "action:xcode4"
+        filter "files:**.mm"
+            compileas "Objective-C++"
+
     filter { "toolset:msc*" }
         files { "%{wks.location}/vendor/imgui/misc/debuggers/*.natvis" }
 

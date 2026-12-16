@@ -64,7 +64,7 @@ namespace Mixture
 
             if (appDescription.EnableImGui)
             {
-                m_ImGuiContext = CreateScope<ImGuiContext>(m_Window->GetNativeWindow(), *m_Context);
+                m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
             }
 
             PipelineCache::Init(m_Context->GetDevice());

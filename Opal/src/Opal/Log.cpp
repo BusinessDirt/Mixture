@@ -158,13 +158,8 @@ namespace Opal
 #elif defined(OPAL_PLATFORM_LINUX)
         pthread_setname_np(pthread_self(), name.c_str());
 #elif defined(OPAL_PLATFORM_WINDOWS)
-        // SetThreadDescription is available on Windows 10 1607+
-        // Need conversion to wstring
         std::wstring wname(name.begin(), name.end());
-        // Load library dynamically or assume win10 sdk usage
-        // For simplicity, we can skip or use a simple hack if needed,
-        // but user requested mainly for Darwin/Vulkan engine context.
-        // SetThreadDescription(GetCurrentThread(), wname.c_str());
+        SetThreadDescription(GetCurrentThread(), wname.c_str());
 #endif
     }
 

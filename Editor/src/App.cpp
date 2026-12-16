@@ -24,7 +24,7 @@ namespace Mixture
         desc.Width = 1280;
         desc.Height = 720;
         desc.Version = "1.0.0";
-        desc.API = RHI::GraphicsAPI::Vulkan;
+        desc.API = RHI::GraphicsAPI::Metal;
         desc.EnableImGui = true;
         desc.Args = args;
 

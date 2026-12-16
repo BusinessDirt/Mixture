@@ -11,27 +11,26 @@ namespace Mixture::RHI
 
 namespace Mixture
 {
-    /** Application-owned Dear ImGui lifecycle and renderer integration. */
+    /** Application-owned Dear ImGui lifecycle and renderer integration interface. */
     class ImGuiContext
     {
     public:
         OPAL_NON_COPIABLE(ImGuiContext);
 
-        ImGuiContext(void* windowHandle, RHI::IGraphicsContext& graphicsContext);
-        ~ImGuiContext();
+        ImGuiContext() = default;
+        virtual ~ImGuiContext() = default;
 
-        void BeginFrame();
-        void EndFrame();
-        void Render(RHI::ICommandList* commandList) const;
+        virtual void BeginFrame() = 0;
+        virtual void EndFrame() = 0;
+        virtual void Render(RHI::ICommandList* commandList) const = 0;
 
-        /** Registers an RHI texture with ImGui's Vulkan backend and returns an ImTextureID handle. */
-        void* GetTextureID(RHI::ITexture* texture) const;
+        /** Registers an RHI texture with ImGui's backend and returns an ImTextureID handle. */
+        virtual void* GetTextureID(RHI::ITexture* texture) const = 0;
 
         /** Removes a previously registered ImTextureID handle. */
-        void RemoveTextureID(void* textureID) const;
+        virtual void RemoveTextureID(void* textureID) const = 0;
 
-    private:
-        struct Impl;
-        Scope<Impl> m_Impl;
+        /** Factory method to create platform-specific ImGui context based on the active graphics context. */
+        static Scope<ImGuiContext> Create(void* windowHandle, RHI::IGraphicsContext& graphicsContext);
     };
 }
