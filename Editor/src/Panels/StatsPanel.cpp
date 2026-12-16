@@ -21,6 +21,7 @@ namespace Mixture
         ImGui::Begin(m_Name.c_str(), &m_IsOpen);
 
         const auto& stats = m_Stats.GetStats();
+        ImGui::Text("Graph compile: %.3f ms", stats.GraphCompileMs);
 
         float framerate = stats.FPS > 0.0f ? stats.FPS : ImGui::GetIO().Framerate;
         float frameTime = stats.FrameTimeMs > 0.0f ? stats.FrameTimeMs : (1000.0f / (framerate > 0.0f ? framerate : 60.0f));

@@ -17,6 +17,7 @@ namespace Mixture
         uint32_t TriangleCount = 0;
         uint32_t RenderPassCount = 0;
 
+        float GraphCompileMs = 0.0f;
         float FrameTimeMs = 0.0f;
         float FPS = 0.0f;
 
@@ -55,6 +56,7 @@ namespace Mixture
         void RecordRenderPass();
 
         /** Updates timing and framerate metrics. */
+        void RecordGraphCompile(float ms) { m_FrameStats.GraphCompileMs = ms; }
         void UpdateFrameTiming(float frameTimeMs, float fps);
 
         /** Sets current graphics API name. */
@@ -72,6 +74,7 @@ namespace Mixture
         inline void RecordDraw(uint32_t, uint32_t = 1) {}
         inline void RecordDrawIndexed(uint32_t, uint32_t = 1) {}
         inline void RecordRenderPass() {}
+        inline void RecordGraphCompile(float) {}
         inline void UpdateFrameTiming(float, float) {}
         inline void SetGraphicsAPI(std::string) {}
         inline void SetMemoryUsage(float, float) {}
