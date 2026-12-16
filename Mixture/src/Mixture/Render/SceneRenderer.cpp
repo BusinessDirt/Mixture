@@ -58,12 +58,12 @@ namespace Mixture
         return view;
     }
 
-    void SceneRenderer::AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
+    bool SceneRenderer::AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
         const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex)
     {
         m_DrewScene = false;
         const auto& target = graph.GetTextureDesc(output);
-        if (!vertices || !count || !target.Width || !target.Height) return;
+        if (!vertices || !count || !target.Width || !target.Height) return false;
         if (m_Frames.size() <= frameIndex) m_Frames.resize(frameIndex + 1);
         auto& frame = m_Frames[frameIndex];
 
@@ -80,7 +80,7 @@ namespace Mixture
             return true;
         };
         if (!update(frame.Camera, frame.CameraValues, view.Camera, "CameraUBO")
-            || !update(frame.Lights, frame.LightValues, view.Lighting, "SceneLightingUBO")) return;
+            || !update(frame.Lights, frame.LightValues, view.Lighting, "SceneLightingUBO")) return false;
 
         struct Draw { glm::mat4 Model; RHI::IBuffer* Uniform; };
         Vector<Draw> draws;
@@ -107,10 +107,15 @@ namespace Mixture
                     desc.DebugName = "MaterialUBO";
                     uniform = m_Device.CreateBuffer(desc, key);
                 }
-                if (uniform) graph.Retain(uniform);
+                if (!uniform)
+                {
+                    OPAL_ERROR("Core/SceneRenderer",
+                        "Failed to create material uniform buffer for draw {}", draws.size());
+                    return false;
+                }
+                graph.Retain(uniform);
             }
-            if (uniform) draws.push_back({ draw.Model, uniform.get() });
-            else used.erase(entry);
+            draws.push_back({ draw.Model, uniform.get() });
         }
         frame.Materials = std::move(used);
         graph.Retain(vertices);
@@ -179,5 +184,6 @@ namespace Mixture
                     m_DrewScene = true;
                 }
             });
+        return true;
     }
 }

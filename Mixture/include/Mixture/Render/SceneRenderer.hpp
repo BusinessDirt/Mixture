@@ -54,7 +54,7 @@ namespace Mixture
     public:
         explicit SceneRenderer(RHI::IGraphicsDevice& device) : m_Device(device) {}
 
-        void AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
+        bool AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
             const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex);
         bool DrewScene() const { return m_DrewScene; }
 

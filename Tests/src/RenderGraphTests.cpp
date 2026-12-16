@@ -3,6 +3,7 @@
 #include "Mixture/Render/Material.hpp"
 
 #include "Mixture/Render/Graph/RenderGraph.hpp"
+#include "Mixture/Render/SceneRenderer.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphResourceCache.hpp"
 #include "Mixture/Render/Graph/RenderGraphRegistry.hpp"
@@ -130,6 +131,7 @@ namespace Mixture::Tests
             Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte>) override
             {
                 ++BufferCreationCount;
+                if (BufferCreationCount == FailBufferCreationAt) return nullptr;
                 return CreateRef<MockBuffer>(desc);
             }
 
@@ -148,6 +150,7 @@ namespace Mixture::Tests
             void WaitForIdle() override {}
 
             size_t BufferCreationCount = 0;
+            size_t FailBufferCreationAt = SIZE_MAX;
             size_t TextureCreationCount = 0;
             size_t PipelineCreationCount = 0;
             size_t PipelineDestructionCount = 0;
@@ -314,6 +317,25 @@ namespace Mixture::Tests
     {
         LegacyGraphicsContext context;
         EXPECT_EQ(context.CompletedFrameSlot(), std::nullopt);
+    }
+
+    TEST(SceneRendererTests, ReportsMaterialBufferAllocationFailure)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        RHI::TextureDesc targetDesc;
+        MockTexture target(targetDesc);
+        auto output = graph.ImportResource("Output", &target);
+        RHI::BufferDesc vertexDesc;
+        vertexDesc.Size = 64;
+        vertexDesc.Usage = RHI::BufferUsage::Vertex;
+        auto vertices = device.CreateBuffer(vertexDesc);
+        SceneView view;
+        view.Draws.push_back({ glm::mat4(1.0f), MaterialData{} });
+        SceneRenderer renderer(device);
+        device.FailBufferCreationAt = device.BufferCreationCount + 3;
+        EXPECT_FALSE(renderer.AddPass(graph, output, view, vertices, 3, 0));
+        EXPECT_TRUE(graph.GetPlan().Passes.empty());
     }
 
     TEST(VulkanSubmissionTests, SkipsEveryIdleQueueCombination)
