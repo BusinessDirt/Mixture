@@ -52,14 +52,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.platform == 'all' && '["ubuntu-24.04","windows-2022","macos-latest"]' || format('[{0}]', toJSON(inputs.platform))) }}
+        os: [ubuntu-24.04, windows-2022, macos-latest]
 
     steps:
     - name: Checkout repository on ${{ matrix.os }}
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       uses: actions/checkout@v4
 
     - name: Install Linux build dependencies
-      if: runner.os == 'Linux'
+      if: (inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
@@ -67,12 +68,14 @@ jobs:
           libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
 
     - name: Setup Python
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
     # Both backends use Slang from the SDK.
     - name: Install Vulkan SDK
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1
       with:
         vulkan_version: 1.4.335.0
@@ -81,28 +84,30 @@ jobs:
         optional_components: com.lunarg.vulkan.vma
 
     - name: Cache Premake
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       uses: actions/cache@v4
       with:
         path: vendor/premake/bin
         key: premake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mixture.toml') }}
 
     - name: Run Setup Script
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       # Setup initializes the pinned submodules once on every platform.
       run: python Scripts/python/Setup.py setup --yes
 
     - name: Setup MSBuild
-      if: runner.os == 'Windows'
+      if: (inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Windows')
       uses: microsoft/setup-msbuild@v2
 
     - name: Identify Linux compiler and dependency revisions
-      if: runner.os == 'Linux'
+      if: (inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
       id: compiler
       run: |
         echo "key=${{ matrix.os }}-${{ runner.arch }}-gcc-$(g++ -dumpfullversion)-$(git rev-parse HEAD:vendor)-${{ hashFiles('.github/workflows/build.yml', 'mixture.toml') }}" >> "$GITHUB_OUTPUT"
         ccache --set-config=max_size=400M
 
     - name: Cache Linux compilation results
-      if: runner.os == 'Linux'
+      if: (inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
       uses: actions/cache@v4
       with:
         path: ~/.cache/ccache
@@ -110,13 +115,15 @@ jobs:
         restore-keys: ${{ steps.compiler.outputs.key }}-
 
     - name: Build Tests
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       run: python Scripts/python/BuildNative.py Tests
 
     - name: Run Tests
+      if: inputs.platform == 'all' || matrix.os == inputs.platform
       run: python Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 
     - name: Upload Test Results
-      if: always()
+      if: (inputs.platform == 'all' || matrix.os == inputs.platform) && (always())
       uses: actions/upload-artifact@v4
       with:
         name: test-results-${{ matrix.os }}
@@ -124,5 +131,5 @@ jobs:
         if-no-files-found: warn
 
     - name: Build Editor
-      if: inputs.scope == 'full'
+      if: (inputs.platform == 'all' || matrix.os == inputs.platform) && (inputs.scope == 'full')
       run: python Scripts/python/BuildNative.py Editor
