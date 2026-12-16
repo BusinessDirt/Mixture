@@ -406,6 +406,22 @@ namespace Mixture::Tests
             vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil);
     }
 
+    TEST(RenderGraphTests, RejectsDuplicateResourceNames)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        RHI::TextureDesc textureDesc;
+        RHI::BufferDesc bufferDesc;
+
+        graph.CreateResource("SharedName", textureDesc);
+        EXPECT_THROW(graph.CreateResource("SharedName", bufferDesc), std::invalid_argument);
+        EXPECT_EQ(graph.GetResource("SharedName").ID, 0u);
+
+        MockTexture imported(textureDesc);
+        EXPECT_THROW(graph.ImportResource("SharedName", &imported), std::invalid_argument);
+        EXPECT_THROW(graph.CreateResource("SharedName", textureDesc), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, IndexedLookupScalesAcrossRepresentativeGraphSizes)
     {
         MockGraphicsDevice device;

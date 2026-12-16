@@ -665,6 +665,9 @@ namespace Mixture
 
     RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource)
     {
+        if (m_ResourceLookup.contains(name))
+            throw std::invalid_argument("Render graph resource name already exists: " + name);
+
         if (!resource) throw std::invalid_argument("Cannot import a null render-graph texture");
         const RGResourceHandle handle = NextResourceHandle();
 
@@ -689,6 +692,9 @@ namespace Mixture
 
     RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::IBuffer* resource)
     {
+        if (m_ResourceLookup.contains(name))
+            throw std::invalid_argument("Render graph resource name already exists: " + name);
+
         if (!resource) throw std::invalid_argument("Cannot import a null render-graph buffer");
         const RGResourceHandle handle = NextResourceHandle();
 
@@ -711,10 +717,11 @@ namespace Mixture
 
     RGResourceHandle RenderGraph::CreateResource(const std::string& name, const RHI::TextureDesc& desc)
     {
-        const RGResourceHandle handle = NextResourceHandle();
-
         if (m_ResourceLookup.contains(name))
             throw std::invalid_argument("Render graph resource name already exists: " + name);
+
+        const RGResourceHandle handle = NextResourceHandle();
+
         RGResourceNode node;
         node.Handle = handle;
         node.Name = name;
@@ -728,6 +735,9 @@ namespace Mixture
 
     RGResourceHandle RenderGraph::CreateResource(const std::string& name, const RHI::BufferDesc& desc)
     {
+        if (m_ResourceLookup.contains(name))
+            throw std::invalid_argument("Render graph resource name already exists: " + name);
+
         const RGResourceHandle handle = NextResourceHandle();
 
         if (m_ResourceLookup.contains(name))
