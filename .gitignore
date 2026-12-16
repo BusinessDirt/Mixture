@@ -45,6 +45,7 @@ xcuserdata/
 # Directories
 Scripts/**/__pycache__
 Scripts/python/generated
+/graphify-out/
 
 # misc
 *.log
