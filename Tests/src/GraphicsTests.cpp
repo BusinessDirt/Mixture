@@ -14,20 +14,28 @@ namespace Mixture::Tests
 {
     namespace
     {
-        // A full-screen triangle. Offset the index and vertex starts to exercise both.
+        // A quad with corners at pixel centers. Offset the index and vertex starts to exercise both.
         constexpr std::string_view Source = R"(
             #include <metal_stdlib>
             using namespace metal;
-            vertex float4 fullscreen(uint i [[vertex_id]]) {
-                float2 p[] = { {-1,-1}, {3,-1}, {-1,3} };
-                return float4(p[i - 1], 0.5, 1);
+            struct Out { float4 position [[position]]; float size [[point_size]]; };
+            vertex Out fullscreen(uint i [[vertex_id]]) {
+                float2 p[] = { {-0.75,0.75}, {0.75,0.75}, {-0.75,-0.75}, {0.75,-0.75} };
+                return {float4(p[i - 1], 0.5, 1), 1.0};
             }
             fragment float4 copyPixel(texture2d<float, access::read> src [[texture(0)]]) {
                 return src.read(uint2(1,1));
             }
         )";
 
-        class MetalGraphicsTests : public testing::Test
+        struct DrawCase
+        {
+            RHI::PrimitiveTopology topology;
+            uint32_t count;
+            bool indexed;
+        };
+
+        class MetalGraphicsTests : public testing::TestWithParam<DrawCase>
         {
         protected:
             NS::SharedPtr<NS::AutoreleasePool> pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
@@ -53,7 +61,7 @@ namespace Mixture::Tests
         };
     }
 
-    TEST_F(MetalGraphicsTests, ClearThenSampleWithIndexedDepthTest)
+    TEST_P(MetalGraphicsTests, ClearThenSampleWithDepthTest)
     {
         RHI::TextureDesc color;
         color.Width = color.Height = 4;
@@ -67,6 +75,7 @@ namespace Mixture::Tests
         ASSERT_TRUE(source && target && depth);
 
         RHI::PipelineDesc desc;
+        desc.Topology = GetParam().topology;
         desc.VertexShader = vertex.get();
         desc.FragmentShader = fragment.get();
         desc.ColorAttachmentFormats = { color.PixelFormat };
@@ -75,7 +84,7 @@ namespace Mixture::Tests
         auto pipeline = device->CreatePipeline(desc);
         ASSERT_TRUE(pipeline && pipeline->IsValid());
 
-        constexpr uint32_t indices[] = { 0, 0, 1, 2 };
+        constexpr uint32_t indices[] = { 0, 0, 1, 2, 3 };
         RHI::BufferDesc buffer;
         buffer.Size = sizeof(indices);
         buffer.Usage = RHI::BufferUsage::Index;
@@ -99,8 +108,13 @@ namespace Mixture::Tests
         commands.BeginRendering(pass);
         commands.BindPipeline(pipeline.get());
         commands.SetTexture(0, source.get());
-        commands.BindIndexBuffer(index.get());
-        commands.DrawIndexed(3, 1, 1, 1, 0);
+        if (GetParam().indexed)
+        {
+            commands.BindIndexBuffer(index.get());
+            commands.DrawIndexed(GetParam().count, 1, 1, 1, 0);
+        }
+        else
+            commands.Draw(GetParam().count, 1, 1, 0);
         commands.EndRendering();
         commands.End();
         auto* submission = commands.GetCommandBuffer();
@@ -108,10 +122,23 @@ namespace Mixture::Tests
         submission->waitUntilCompleted();
         ASSERT_EQ(submission->status(), MTL::CommandBufferStatusCompleted);
 
-        std::array<uint8_t, 4> pixel{};
+        using Pixel = std::array<uint8_t, 4>;
+        std::array<Pixel, 16> pixels{};
         auto* output = static_cast<Metal::Texture*>(target.get())->GetHandle();
-        output->getBytes(pixel.data(), pixel.size(), MTL::Region(1, 1, 1, 1), 0);
-        EXPECT_EQ(pixel, (std::array<uint8_t, 4>{ 0, 255, 0, 255 }));
+        output->getBytes(pixels.data(), 4 * sizeof(Pixel), MTL::Region(0, 0, 4, 4), 0);
+        const Pixel green{ 0, 255, 0, 255 };
+        const Pixel black{ 0, 0, 0, 255 };
+        EXPECT_EQ(pixels[0], green);
+        EXPECT_EQ(pixels[1], GetParam().count >= 2 ? green : black);
+        EXPECT_EQ(pixels[5], GetParam().count >= 3 ? green : black);
+        EXPECT_EQ(pixels[10], GetParam().count == 4 ? green : black);
     }
+
+    using Topology = RHI::PrimitiveTopology;
+    INSTANTIATE_TEST_SUITE_P(Draw, MetalGraphicsTests, testing::Values(
+        DrawCase{ Topology::PointList, 1, false }, DrawCase{ Topology::PointList, 1, true },
+        DrawCase{ Topology::LineList, 2, false }, DrawCase{ Topology::LineList, 2, true },
+        DrawCase{ Topology::TriangleList, 3, false }, DrawCase{ Topology::TriangleList, 3, true },
+        DrawCase{ Topology::TriangleStrip, 4, false }, DrawCase{ Topology::TriangleStrip, 4, true }));
 }
 #endif

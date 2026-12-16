@@ -164,7 +164,7 @@ namespace Mixture::RHI
         virtual void BindVertexBuffer(IBuffer* buffer, uint32_t binding = 0) = 0;
 
         /**
-         * Binds an index buffer.
+         * Binds an index buffer containing unsigned 32-bit indices.
          *
          * @param buffer The buffer to bind.
          */

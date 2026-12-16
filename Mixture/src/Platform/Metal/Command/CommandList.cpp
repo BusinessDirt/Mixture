@@ -65,6 +65,7 @@ namespace Mixture::Metal
 
         m_Encoder = m_CommandBuffer->renderCommandEncoder(passDesc);
         m_BoundPipeline = nullptr;
+        m_IndexBuffer = nullptr;
     }
 
     void CommandList::EndRendering()
@@ -179,18 +180,18 @@ namespace Mixture::Metal
 
     void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
     {
-        if (m_Encoder)
+        if (m_Encoder && m_BoundPipeline)
         {
-            m_Encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, firstVertex, vertexCount, instanceCount, firstInstance);
+            m_Encoder->drawPrimitives(m_BoundPipeline->GetPrimitiveType(), firstVertex, vertexCount, instanceCount, firstInstance);
         }
     }
 
     void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
     {
-        if (m_Encoder && m_IndexBuffer)
+        if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
         {
             m_Encoder->drawIndexedPrimitives(
-                MTL::PrimitiveTypeTriangle,
+                m_BoundPipeline->GetPrimitiveType(),
                 indexCount,
                 MTL::IndexTypeUInt32,
                 m_IndexBuffer,
