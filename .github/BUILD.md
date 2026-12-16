@@ -51,3 +51,17 @@ When ready, enable pull requests targeting master and a weekly schedule.
 Select Tests on Ubuntu for PRs after the ruleset change and Full on all
 platforms for scheduled runs. Keep manual scopes. Verify a failing PR is
 blocked and a new commit cancels its previous run before closing CI-4.
+
+## Manual results on December 16, 2026
+
+| Scope | Revision | Native job time | Result |
+| --- | --- | --- | --- |
+| [Full matrix](https://github.com/BusinessDirt/Mixture/actions/runs/49887757036) | 3e82169 | macOS 8m52s, Linux 12m00s | Both passed. Windows failed linking Flecs. |
+| [Windows full retry](https://github.com/BusinessDirt/Mixture/actions/runs/49889653189) | 44ea9e6 |  | Static linking fixed. Tests exited before writing XML with a restored SDK. |
+| [Windows full with SDK installation](https://github.com/BusinessDirt/Mixture/actions/runs/49892245328) | fd23802 | 8m50s | Tests and editor passed. The previous failure produced no native diagnostic, so the exact runtime cause is unconfirmed. |
+| [Ubuntu Tests cold](https://github.com/BusinessDirt/Mixture/actions/runs/49888650218) | 5528274 | 13m21s | Passed. Fast job took 7s. |
+| [Ubuntu Tests warm](https://github.com/BusinessDirt/Mixture/actions/runs/49892156562) | 2998407 | 1m43s | Passed. Only this guide changed between the two Ubuntu runs. |
+
+The later Windows installer change also changes the workflow hash in the
+Linux compiler cache key. Expect a cold compile on first use. Check all
+platforms together on the final PR SHA before reactivation.
