@@ -100,6 +100,8 @@ namespace Mixture::Metal
         NS::SharedPtr<NS::AutoreleasePool> m_FramePool;
         NS::SharedPtr<MTL::CommandBuffer> m_Recording;
         std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> m_InFlight;
+        uint32_t m_CaptureCountdown = 0;
+        bool m_Capturing = false;
         double m_LastGpuMs = 0;
         uint32_t m_CurrentFrame = 0;
     };

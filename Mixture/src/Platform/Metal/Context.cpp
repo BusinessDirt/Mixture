@@ -1,5 +1,6 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
+#include <cstdlib>
 #include "Platform/Metal/Context.hpp"
 #include "Mixture/Core/Application.hpp"
 
@@ -19,11 +20,13 @@ namespace Mixture::Metal
         if (!m_Device->GetCommandQueue())
             throw std::runtime_error("Metal command queue unavailable");
         m_Swapchain = CreateScope<Swapchain>(*m_Device, windowHandle, appDescription.Width, appDescription.Height);
+        if (std::getenv("MIXTURE_METAL_CAPTURE")) m_CaptureCountdown = 45;
         s_Instance = this;
     }
 
     Context::~Context()
     {
+        if (m_Capturing) MTL::CaptureManager::sharedCaptureManager()->stopCapture();
         for (auto& pending : m_InFlight)
             if (pending) pending->waitUntilCompleted();
         m_Recording.reset();
@@ -67,6 +70,20 @@ namespace Mixture::Metal
         }
 
         auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        if (m_CaptureCountdown && --m_CaptureCountdown == 0)
+        {
+            auto* manager = MTL::CaptureManager::sharedCaptureManager();
+            auto descriptor = NS::TransferPtr(MTL::CaptureDescriptor::alloc()->init());
+            descriptor->setCaptureObject(m_Device->GetHandle());
+            descriptor->setDestination(MTL::CaptureDestinationGPUTraceDocument);
+            auto* path = NS::String::string(std::getenv("MIXTURE_METAL_CAPTURE"), NS::UTF8StringEncoding);
+            descriptor->setOutputURL(NS::URL::fileURLWithPath(path));
+            NS::Error* error = nullptr;
+            m_Capturing = manager->startCapture(descriptor.get(), &error);
+            if (!m_Capturing)
+                OPAL_ERROR("Core/Metal", "Cannot start trace: {}",
+                    error ? error->localizedDescription()->utf8String() : "capture disabled");
+        }
         auto* submission = m_Device->GetCommandQueue()->commandBuffer();
         if (!submission) return nullptr;
         auto* target = m_Swapchain->AcquireNextTexture();
@@ -81,6 +98,12 @@ namespace Mixture::Metal
         if (!m_Recording) return;
         m_Swapchain->SchedulePresentation(*m_Recording.get());
         m_Recording->commit();
+        if (m_Capturing)
+        {
+            MTL::CaptureManager::sharedCaptureManager()->stopCapture();
+            m_Capturing = false;
+            OPAL_INFO("Core/Metal", "Metal frame captured");
+        }
         m_InFlight[m_CurrentFrame] = std::move(m_Recording);
         m_CurrentFrame = (m_CurrentFrame + 1) % m_InFlight.size();
         m_FramePool.reset();

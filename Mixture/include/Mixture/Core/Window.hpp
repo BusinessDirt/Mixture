@@ -46,6 +46,7 @@ namespace Mixture
         explicit Window(const WindowProps& props);
         ~Window();
 
+        void SetSize(int width, int height) const;
         OPAL_NODISCARD unsigned int GetWidth() const { return m_Data.Width; }
         OPAL_NODISCARD unsigned int GetHeight() const { return m_Data.Height; }
         OPAL_NODISCARD float GetAspectRatio() const { return m_Data.AspectRatio; }

@@ -230,8 +230,15 @@ namespace Mixture
         if (!metadata.ID.IsValid()) return;
         if (metadataChanged || action == FileAction::Deleted)
         {
+            // The first lookup writes a sidecar. Its watcher event must not
+            // detach a live asset that is only requested once.
+            AssetMetadata current;
+            if (metadataChanged && action != FileAction::Deleted
+                && AssetSerializer::TryLoadMetadata(assetPath, current)
+                && current.ID == metadata.ID && current.Type == metadata.Type) return;
+            CancelLoad(metadata.ID);
             AssetRegistry::Get().UnregisterAsset(metadata.ID);
-            if (metadataChanged || action != FileAction::Modified) return;
+            return;
         }
         if (action != FileAction::Modified) return;
 
