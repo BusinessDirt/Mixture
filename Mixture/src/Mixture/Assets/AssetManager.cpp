@@ -426,6 +426,7 @@ namespace Mixture
 
     void AssetManager::SetUploader(AssetType type, PrepareUpload prepare)
     {
+        std::lock_guard lock(m_CacheMutex);
         if (prepare) m_Uploaders[type] = std::move(prepare);
         else m_Uploaders.erase(type);
     }
@@ -457,10 +458,17 @@ namespace Mixture
             }
 
             const auto& request = candidate.Request;
-            CommitUpload commit = [] {};
-            if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
+            PrepareUpload prepare;
             {
-                try { commit = it->second(candidate.Asset); }
+                std::lock_guard lock(m_CacheMutex);
+                if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
+                    prepare = it->second;
+            }
+
+            CommitUpload commit = [] {};
+            if (prepare)
+            {
+                try { commit = prepare(candidate.Asset); }
                 catch (...) { commit = {}; }
             }
 

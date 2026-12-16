@@ -888,6 +888,10 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
         {
             retry = false;
             EXPECT_TRUE(manager.CancelLoad(first.ID));
+            manager.SetUploader(AssetType::Shader,
+                [&](const Ref<IAsset>&) -> AssetManager::CommitUpload {
+                    return [&] { ++commits; };
+                });
             request();
         }
         return [&] { ++commits; };
