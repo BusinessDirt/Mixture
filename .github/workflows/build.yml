@@ -9,6 +9,11 @@ on:
         type: choice
         options: [quick, tests, full]
         default: quick
+      platform:
+        description: Native build runners
+        type: choice
+        options: [all, windows-2022, ubuntu-24.04, macos-latest]
+        default: all
 
 permissions:
   contents: read
@@ -46,16 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            build_command: make -j$(nproc) config=release CC="ccache gcc" CXX="ccache g++"
-            target_flag: ""
-          - os: windows-2022
-            build_command: msbuild Mixture.sln /m /p:Configuration=Release /p:Platform=x64
-            target_flag: "/t:"
-          - os: macos-latest
-            build_command: xcodebuild -workspace Mixture.xcworkspace -configuration Release
-            target_flag: "-scheme "
+        os: ${{ fromJSON(inputs.platform == 'all' && '["ubuntu-24.04","windows-2022","macos-latest"]' || format('[{0}]', toJSON(inputs.platform))) }}
 
     steps:
     - name: Checkout Repository
@@ -112,7 +108,7 @@ jobs:
         restore-keys: ${{ steps.compiler.outputs.key }}-
 
     - name: Build Tests
-      run: ${{ matrix.build_command }} ${{ matrix.target_flag }}Tests
+      run: python Scripts/python/BuildNative.py Tests
 
     - name: Run Tests
       run: python Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
@@ -127,4 +123,4 @@ jobs:
 
     - name: Build Editor
       if: inputs.scope == 'full'
-      run: ${{ matrix.build_command }} ${{ matrix.target_flag }}Editor
+      run: python Scripts/python/BuildNative.py Editor
