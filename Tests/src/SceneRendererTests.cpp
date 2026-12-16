@@ -19,7 +19,9 @@ namespace Mixture::Tests
         auto surface = visible.GetComponent<MeshRendererComponent>().MaterialAsset;
         scene.DestroyEntity(visible);
         EXPECT_TRUE(SceneView::Extract(scene, 1.0f).Draws.empty());
-        EXPECT_EQ(snapshot.Draws.front().Surface, surface);
+        const float initial = surface->GetRoughness();
+        surface->SetRoughness(0.9f);
+        EXPECT_FLOAT_EQ(snapshot.Draws.front().Surface.Roughness, initial);
         hidden.GetComponent<MeshRendererComponent>().Enabled = true;
         EXPECT_EQ(SceneView::Extract(scene, 1.0f).Draws.size(), 1u);
     }

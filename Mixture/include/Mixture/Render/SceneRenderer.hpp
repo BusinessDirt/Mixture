@@ -3,6 +3,7 @@
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/Material.hpp"
 #include <array>
+#include <map>
 
 namespace Mixture
 {
@@ -35,7 +36,7 @@ namespace Mixture
     struct SceneDraw
     {
         glm::mat4 Model;
-        Ref<Material> Surface;
+        MaterialData Surface;
     };
 
     /** A frame-local snapshot. Recording never traverses or retains the ECS world. */
@@ -58,10 +59,13 @@ namespace Mixture
         bool DrewScene() const { return m_DrewScene; }
 
     private:
+        using MaterialKey = std::array<std::byte, sizeof(MaterialData)>;
+        using MaterialBuffers = std::map<MaterialKey, Ref<RHI::IBuffer>>;
         struct Frame
         {
             Ref<RHI::IBuffer> Camera;
             Ref<RHI::IBuffer> Lights;
+            MaterialBuffers Materials;
             CameraData CameraValues{};
             SceneLightingData LightValues{};
         };
