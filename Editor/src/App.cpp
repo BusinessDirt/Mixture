@@ -65,7 +65,7 @@ namespace Mixture
                 if (arg == "--benchmark") benchmark = true;
             }
             auto& scene = PushLayer<MainLayer>(smokeTest);
-            if (appDescription.EnableImGui) PushOverlay<UILayer>();
+            if (appDescription.EnableImGui) PushOverlay<UILayer>(scene.GetScene());
             if (benchmark && !smokeTest) PushOverlay<BenchmarkLayer>(scene);
         }
     };
