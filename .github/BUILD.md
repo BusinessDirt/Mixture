@@ -24,7 +24,7 @@ image upgrades. Each is emitted by the corresponding native build.
 | --- | --- |
 | Build on ubuntu-latest | ubuntu-24.04 |
 | Build on windows-latest | windows-2022 |
-| Build on macos-latest | macos-latest |
+| Build on macos-latest | macos-15 |
 
 A quick run or single-platform run cannot satisfy all three. Check the rules
 again before changing triggers. Check that the run SHA matches the current

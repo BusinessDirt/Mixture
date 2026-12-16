@@ -11,7 +11,7 @@ on:
       platform:
         description: Native build runners
         type: choice
-        options: [all, windows-2022, ubuntu-24.04, macos-latest]
+        options: [all, windows-2022, ubuntu-24.04, macos-15]
         default: all
 
 permissions:
@@ -47,12 +47,12 @@ jobs:
     timeout-minutes: 35
     # Preserve the three check names required by the master ruleset. Each
     # status represents a real build on its OS. Runner versions stay pinned.
-    name: Build on ${{ matrix.os }}
+    name: Build on ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu-latest' || startsWith(matrix.os, 'windows-') && 'windows-latest' || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-latest]
+        os: [ubuntu-24.04, windows-2022, macos-15]
 
     steps:
     - name: Checkout repository on ${{ matrix.os }}
