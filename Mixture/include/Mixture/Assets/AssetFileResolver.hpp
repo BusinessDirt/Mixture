@@ -17,7 +17,10 @@ namespace Mixture
         virtual std::optional<std::filesystem::path> Resolve(
             AssetType type, const std::filesystem::path& path) const = 0;
 
-        /** Creates the platform's default asset file resolver. */
+        /** Prefer the working tree when present, with a macOS app bundle fallback. */
+        static std::filesystem::path DefaultRoot();
+
+        /** Always resolve against the explicitly supplied root. */
         static Ref<IAssetFileResolver> Create(const std::filesystem::path& root);
     };
 }

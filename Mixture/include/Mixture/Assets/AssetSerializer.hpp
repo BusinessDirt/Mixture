@@ -33,6 +33,9 @@ namespace Mixture
 
         // --- Static Metadata Helpers ---
 
+        /** Read or create a stable identity. Never replace a malformed sidecar. */
+        static bool ResolveMetadata(const std::filesystem::path& path, AssetType type, AssetMetadata& result);
+
         /**
          * @brief Tries to load metadata from a sidecar file (.meta).
          * @param assetPath Path to the source asset file.
@@ -45,7 +48,7 @@ namespace Mixture
          * @brief Writes metadata to a sidecar file (.meta).
          * @param metadata The metadata to write.
          */
-        static void WriteMetadata(const AssetMetadata& metadata);
+        static bool WriteMetadata(const AssetMetadata& metadata);
 
         /**
          * @brief Checks if a metadata file exists for the given asset.

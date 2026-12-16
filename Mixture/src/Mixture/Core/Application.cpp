@@ -45,7 +45,7 @@ namespace Mixture
             TaskSystem::Init();
 
             AssetManager::Get().Init();
-            AssetManager::Get().SetAssetRoot("Assets");
+            AssetManager::Get().SetAssetRoot(IAssetFileResolver::DefaultRoot());
             AssetManager::Get().SetGraphicsAPI(appDescription.API);
 
             auto props = WindowProps();
