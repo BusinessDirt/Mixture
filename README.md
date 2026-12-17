@@ -1,5 +1,7 @@
 # Mixture
 
+[Development roadmap](ROADMAP.md)
+
 ![Build Status](https://img.shields.io/github/actions/workflow/status/YOUR_USERNAME/Mixture/ci.yml?branch=main&label=Build&logo=github)
 ![License](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)

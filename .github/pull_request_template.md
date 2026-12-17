@@ -1,37 +1,35 @@
-# 🛠️ Pull Request
+<!-- Keep the summary, branch changes and validation. Remove optional sections that do not apply. -->
 
-## 🔗 Jira Ticket
-**Ticket ID:** ## 📝 Description
-## ⚙️ Type of Change
-- [ ] 🐛 **Bug fix** (non-breaking change which fixes an issue)
-- [ ] ✨ **New feature** (non-breaking change which adds functionality)
-- [ ] 💥 **Breaking change** (fix or feature that causes existing functionality to not work as expected)
-- [ ] 📚 **Documentation** (Doxygen updates, README)
-- [ ] 🔧 **Infrastructure** (CMake/Premake, CI, Build scripts)
-- [ ] 🚀 **Performance** (Optimization)
+## Summary
 
-## 🎨 Visuals / Screenshots
-| Before | After |
-| :---: | :---: |
-| *(Image or N/A)* | *(Image or N/A)* |
+<!-- Explain the problem, who it affects and what they can do after this change. Link related issues or roadmap items. -->
 
-## 🧪 Testing
-### Unit Tests
-- [ ] **GTest:** All tests passed locally.
-- [ ] **New Tests:** I have added new tests covering this logic.
+## Changes in this branch
 
-### Manual Verification
-- [ ] **Validation Layers:** Ran with `Validation Layers` enabled and saw no errors.
-- [ ] **RenderDoc:** Checked the frame capture (if applicable) for resource transitions.
-- [ ] **Resize:** Verified the window/swapchain handles resizing correctly.
+<!-- Group the full branch diff by subsystem. Describe observable changes and why they matter. -->
 
-## 🏗️ Implementation Details
-## ✅ Checklist
-- [ ] I have performed a self-review of my code.
-- [ ] I have commented my code, particularly in hard-to-understand areas.
-- [ ] I have added **Doxygen** (`///`) comments for new classes/methods.
-- [ ] My changes generate no new compiler warnings.
-- [ ] I have updated the `premake5.lua` (if adding new files).
+- **Subsystem** — Describe the previous behavior and the new behavior.
 
----
-*By submitting this pull request, I confirm that my code follows the project's style guidelines.*
+## Engine impact and compatibility
+
+<!-- Identify affected platforms and graphics backends. Call out public API changes, scene or asset migrations, shader bindings, threading, resource lifetimes and fallback behavior where relevant. Include migration steps for breaking changes. -->
+
+## Validation
+
+<!-- Give reviewers reproducible steps. Include the regression case, expected result and actual result. Distinguish skipped checks from passes. Link the CI run for the reviewed revision when available. -->
+
+| Check or scenario | Environment and configuration | Result or evidence |
+| --- | --- | --- |
+| | | |
+
+### Rendering and performance
+
+<!-- For visual changes, include a scene, camera, reproduction steps and before/after images or captures. For performance claims, compare the same Release workload on the same hardware. Include GPU, backend, resolution, sample count and units. -->
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| | | |
+
+## Risks and follow-up
+
+<!-- List unverified platforms, known limitations, rollback steps or remaining work. Point reviewers to any decisions that need particular attention. -->

@@ -1,24 +1,27 @@
 # Build checks
 
-Build stays manual during the rework. Dispatch from the branch containing
-the changes. A second dispatch on that branch cancels its predecessor.
+Opening a PR starts Python tests and actionlint, then builds and runs
+Release tests on all three platforms. Pushing more commits or reopening a
+PR does not start another run. For an updated branch, dispatch tests/all
+against its latest commit. Replace BRANCH with the source branch.
 
 ```sh
-gh workflow run build.yml --ref codex/rework-integration -f scope=quick
-gh workflow run build.yml --ref codex/rework-integration -f scope=tests -f platform=ubuntu-24.04
-gh workflow run build.yml --ref codex/rework-integration -f scope=full -f platform=all
+gh workflow run build.yml --ref BRANCH -f scope=tests -f platform=all
+gh workflow run build.yml --ref BRANCH -f scope=quick
+gh workflow run build.yml --ref BRANCH -f scope=tests -f platform=ubuntu-24.04
+gh workflow run build.yml --ref BRANCH -f scope=full -f platform=all
 ```
 
-Choose one command. Every run starts with Python tests and actionlint.
-Native jobs generate projects, build Release Tests and publish Google Test
-XML. Full runs also compile the editor. Verify presentation separately with
+Choose one command. Runs with the same ref, scope and platform cancel
+their predecessors. Quick runs stop after workflow checks and planning.
+Full runs also compile the editor. Verify presentation separately with
 the [hardware checks](../Tests/GRAPHICS.md).
 
 ## Required checks
 
 On December 16, 2026 the master ruleset required all three GitHub Actions
 contexts below on an up-to-date branch. Preserve these names across runner
-image upgrades. Each is emitted by the corresponding native build.
+image upgrades. The [matrix planner](../Scripts/python/BuildMatrix.py) maps each runner to its stable name.
 
 | Required context | Runner |
 | --- | --- |
@@ -26,31 +29,36 @@ image upgrades. Each is emitted by the corresponding native build.
 | Build on windows-latest | windows-2022 |
 | Build on macos-latest | macos-15 |
 
-A quick run or single-platform run cannot satisfy all three. Check the rules
-again before changing triggers. Check that the run SHA matches the current
-head of the PR.
+A targeted dispatch reports all three names. Excluded platforms only
+write a summary and can show green without compiling. Use an all-platform
+run for merge evidence. Each selected job must upload Google Test XML
+after running tests, including when tests fail.
+
+## Next PR baseline
+
+1. Compare the PR head with the run head. For a PR event the checkout
+   recorded in the job summary can be GitHub's synthetic merge commit.
+   For a manual run the checkout must match the current source head.
+2. Confirm quick checks passed and all three jobs executed Build Tests and
+   Run Tests in the same run. Verify three test-results artifacts, each
+   containing results.xml. A skipped job or missing artifact leaves the
+   baseline incomplete.
+3. Record the run URL, head SHA, checkout SHA and quick duration in the PR.
+   Fill the table from job timings and summaries. For a non-exact cache
+   hit, check the cache step log for a partial restore versus a cold build.
+   Capture the first failing step and diagnostic before retrying.
 
 ```sh
-gh api repos/BusinessDirt/Mixture/rules/branches/master
-gh run view RUN_ID --json headSha,jobs
+gh pr view PR_NUMBER --json headRefOid
+gh run view RUN_ID --json headSha,event,jobs,url
+gh api repos/BusinessDirt/Mixture/actions/runs/RUN_ID/artifacts --jq '.artifacts[].name'
 ```
 
-## Reactivation
-
-The [isolated failure probe](https://github.com/BusinessDirt/Mixture/actions/runs/49888423221)
-failed at Test setup utilities and skipped native work. Its deliberately
-failing test never entered the integration branch.
-
-Before switching to the proposed fast PR workflow, record cold and warm
-successes with the same workflow revision. Coordinate a ruleset change to
-require **Setup tests and workflow lint** and **Build on ubuntu-latest**.
-Keep all three native checks if all three contexts remain required. Avoid
-placeholder jobs for omitted platforms.
-
-When ready, enable pull requests targeting master and a weekly schedule.
-Select Tests on Ubuntu for PRs after the ruleset change and Full on all
-platforms for scheduled runs. Keep manual scopes. Verify a failing PR is
-blocked and a new commit cancels its previous run before closing CI-4.
+| Runner | Duration | Premake cache | Compiler cache | XML | First failure |
+| --- | --- | --- | --- | --- | --- |
+| ubuntu-24.04 | | | | | |
+| windows-2022 | | | n/a | | |
+| macos-15 | | | n/a | | |
 
 ## Manual results on December 16, 2026
 
@@ -61,7 +69,3 @@ blocked and a new commit cancels its previous run before closing CI-4.
 | [Windows full with SDK installation](https://github.com/BusinessDirt/Mixture/actions/runs/49892245328) | fd23802 | 8m50s | Tests and editor passed. The previous failure produced no native diagnostic, so the exact runtime cause is unconfirmed. |
 | [Ubuntu Tests cold](https://github.com/BusinessDirt/Mixture/actions/runs/49888650218) | 5528274 | 13m21s | Passed. Fast job took 7s. |
 | [Ubuntu Tests warm](https://github.com/BusinessDirt/Mixture/actions/runs/49892156562) | 2998407 | 1m43s | Passed. Only this guide changed between the two Ubuntu runs. |
-
-The later Windows installer change also changes the workflow hash in the
-Linux compiler cache key. Expect a cold compile on first use. Check all
-platforms together on the final PR SHA before reactivation.
