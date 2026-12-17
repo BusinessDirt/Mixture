@@ -10,8 +10,8 @@ Each checkbox is a proposed PR. Split backend work by platform where hardware va
 
 [PR #87](https://github.com/BusinessDirt/Mixture/pull/87) merged with all 24 review threads resolved. GitHub reported only Graphify (neutral) on [the final head](https://github.com/BusinessDirt/Mixture/commit/af1bc94). No pull_request Actions run was associated with that SHA. The PR reports earlier passes on separate revisions. There is no evidence of a combined final build. The last commit added an opened-only trigger after the PR was already open.
 
-- [ ] **Repair the workflow regression test first.** [The test](Scripts/python/tests/test_workflow_matrix.py) requires a parenthesized condition starting with `inputs.platform == 'all'`. [The workflow](.github/workflows/build.yml) now checks an empty input first. The literal assertion will fail in quick checks and block native jobs. Cover the behavior for absent, all and single-platform inputs, including which steps actually execute. Preserve the three required check names.
-- [ ] **Establish a baseline.** On the next PR, confirm quick checks and three real native runs with test XML on the same SHA. Record job durations, cache hits and failing steps. For subsequent commits use manual tests/all on the current branch and verify the SHA. An opened-only trigger leaves later commits uncovered. Decide separately whether to add synchronize. Keep full editor builds and [hardware smoke checks](Tests/GRAPHICS.md) explicit.
+- [x] **Repair the workflow regression test.** [Matrix tests](Scripts/python/tests/test_workflow_matrix.py) cover missing, all and single-platform inputs, stable check names and native step guards. The workflow now requires XML after tests run and reports cache results.
+- [ ] **Establish a baseline.** Follow the [next PR checklist](.github/BUILD.md#next-pr-baseline) on the next PR and record one complete three-platform run. Keep the opened-only trigger until a separate decision on synchronize.
 
 ## 1. Source backlog
 

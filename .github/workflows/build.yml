@@ -20,13 +20,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.scope || 'quick' }}-${{ inputs.platform || 'all' }}
+  group: build-${{ github.ref }}-${{ inputs.scope || 'tests' }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: true
 
 jobs:
   quick:
     name: Setup tests and workflow lint
     runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -43,26 +45,34 @@ jobs:
           tar -xzf actionlint.tar.gz actionlint
           ./actionlint
 
+      - name: Plan native builds
+        id: plan
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: python Scripts/python/BuildMatrix.py >> "$GITHUB_OUTPUT"
+
   build:
     needs: quick
     if: inputs.scope == 'tests' || inputs.scope == 'full' || github.event_name == 'pull_request'
     timeout-minutes: 35
-    # Preserve the three check names required by the master ruleset. Each
-    # status represents a real build on its OS. Runner versions stay pinned.
-    name: Build on ${{ startsWith(matrix.os, 'ubuntu-') && 'ubuntu-latest' || startsWith(matrix.os, 'windows-') && 'windows-latest' || 'macos-latest' }}
+    # Always report all three required names, even on a targeted dispatch.
+    name: Build on ${{ matrix.check }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+      matrix: ${{ fromJSON(needs.quick.outputs.matrix) }}
 
     steps:
+    - name: Report excluded platform
+      if: ${{ !matrix.selected }}
+      shell: bash
+      run: echo "Native checks excluded by platform selection." >> "$GITHUB_STEP_SUMMARY"
     - name: Checkout repository on ${{ matrix.os }}
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      if: matrix.selected
       uses: actions/checkout@v4
 
     - name: Install Linux build dependencies
-      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
+      if: matrix.selected && runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
@@ -70,14 +80,14 @@ jobs:
           libxi-dev libxext-dev libwayland-dev libxkbcommon-dev
 
     - name: Setup Python
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      if: matrix.selected
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
     # Both backends use Slang from the SDK.
     - name: Install Vulkan SDK
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      if: matrix.selected
       uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1
       with:
         vulkan_version: 1.4.335.0
@@ -86,30 +96,32 @@ jobs:
         optional_components: com.lunarg.vulkan.vma
 
     - name: Cache Premake
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      id: premake
+      if: matrix.selected
       uses: actions/cache@v4
       with:
         path: vendor/premake/bin
         key: premake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mixture.toml') }}
 
     - name: Run Setup Script
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      if: matrix.selected
       # Setup initializes the pinned submodules once on every platform.
       run: python Scripts/python/Setup.py setup --yes
 
     - name: Setup MSBuild
-      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Windows')
+      if: matrix.selected && runner.os == 'Windows'
       uses: microsoft/setup-msbuild@v2
 
     - name: Identify Linux compiler and dependency revisions
-      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
+      if: matrix.selected && runner.os == 'Linux'
       id: compiler
       run: |
         echo "key=${{ matrix.os }}-${{ runner.arch }}-gcc-$(g++ -dumpfullversion)-$(git rev-parse HEAD:vendor)-${{ hashFiles('.github/workflows/build.yml', 'mixture.toml') }}" >> "$GITHUB_OUTPUT"
         ccache --set-config=max_size=400M
 
     - name: Cache Linux compilation results
-      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (runner.os == 'Linux')
+      id: compilation
+      if: matrix.selected && runner.os == 'Linux'
       uses: actions/cache@v4
       with:
         path: ~/.cache/ccache
@@ -117,21 +129,33 @@ jobs:
         restore-keys: ${{ steps.compiler.outputs.key }}-
 
     - name: Build Tests
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      if: matrix.selected
       run: python Scripts/python/BuildNative.py Tests
 
     - name: Run Tests
-      if: inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform
+      id: tests
+      if: matrix.selected
       run: python Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 
     - name: Upload Test Results
-      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (always())
+      if: always() && matrix.selected && steps.tests.outcome != 'skipped' && steps.tests.outcome != ''
       uses: actions/upload-artifact@v4
       with:
         name: test-results-${{ matrix.os }}
         path: test-results/results.xml
-        if-no-files-found: warn
+        if-no-files-found: error
 
     - name: Build Editor
-      if: (inputs.platform == '' || inputs.platform == 'all' || matrix.os == inputs.platform) && (inputs.scope == 'full')
+      if: matrix.selected && inputs.scope == 'full'
       run: python Scripts/python/BuildNative.py Editor
+
+    - name: Record build evidence
+      if: always() && matrix.selected
+      shell: bash
+      run: |
+        {
+          echo "Tested checkout: $GITHUB_SHA"
+          echo "Native tests: ${{ steps.tests.outcome || 'not reached' }}"
+          echo "Premake exact cache hit: ${{ steps.premake.outputs.cache-hit || 'no match or skipped' }}"
+          echo "Linux compiler exact cache hit: ${{ steps.compilation.outputs.cache-hit || 'no match or skipped' }}"
+        } >> "$GITHUB_STEP_SUMMARY"
