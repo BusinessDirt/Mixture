@@ -13,7 +13,12 @@ Each checkbox is a proposed PR. Split backend work by platform where hardware va
 - [x] **Repair the workflow regression test.** [Matrix tests](Scripts/python/tests/test_workflow_matrix.py) cover missing, all and single-platform inputs, stable check names and native step guards. The workflow now requires XML after tests run and reports cache results.
 - [ ] **Establish a baseline.** Follow the [next PR checklist](.github/BUILD.md#next-pr-baseline) on the next PR and record one complete three-platform run. Keep the opened-only trigger until a separate decision on synchronize.
 
-## 1. Source backlog
+## 1. C++23 modernization and source backlog
+
+- [ ] **Align the toolchains.** Check Premake generation and compiler and standard library support on Windows, Linux and macOS. Consolidate the C++20 settings in `Mixture/premake5.lua`, `Opal/premake5.lua` and `vendor/premake/customizations/common_config.lua` into one C++23 policy for Mixture, Opal, Editor and Tests. Leave third-party targets on their supported dialects. Verify generated flags, including Metal Objective-C++ files, and build Editor and run Release Tests on all three platforms.
+- [ ] **Adopt C++23 in focused changes.** Pilot `std::expected` for asset decoding errors and `std::to_underlying` for enum conversions in metadata. Keep public callers and numeric sidecar values compatible. Use library feature checks where support differs. Cover malformed inputs, existing sidecars and successful reloads. Measure hot paths before adopting ranges or changing allocation behavior.
+
+### Source TODOs
 
 A tracked-file scan found 10 TODOs and no FIXMEs outside vendor and Doxygen configuration. Repeat with `git grep -inE 'TODO|FIXME' -- ':!vendor/**' ':!Doxyfile'`. Locations below are relative to the engine unless marked Editor. Line numbers refer to the baseline.
 

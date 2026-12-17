@@ -26,8 +26,8 @@ candidates per frame. `WaitForIdle` also publishes ready candidates and is for
 the application thread. Configure upload handlers on that thread outside a
 publish call. Preparation may fail or be superseded. Only a current candidate
 can commit, and the commit must succeed without reentering publication.
-A failed candidate leaves the previous resident asset intact. Reacquire the
-handle after reload to obtain its new generation. Existing shared references
+A failed candidate leaves the previous resident asset intact. Hot reload keeps
+the handle valid. Resolve it again to access the replacement. Existing shared references
 remain usable after eviction. Memory counters measure decoded candidates
 (including preparation) and cache entries. They exclude decoder scratch space,
 GPU allocations and references retained exclusively by callers.
