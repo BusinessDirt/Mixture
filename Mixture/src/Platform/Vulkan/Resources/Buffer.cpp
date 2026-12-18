@@ -7,6 +7,7 @@
 #include "Platform/Vulkan/Context.hpp"
 
 #include <stdexcept>
+#include <cstring>
 
 namespace Mixture::Vulkan
 {
@@ -24,16 +25,30 @@ namespace Mixture::Vulkan
         bufferInfo.sharingMode = vk::SharingMode::eExclusive;
 
         VmaAllocationCreateInfo allocInfo = AllocationPolicy::DeviceLocal();
-        // TODO: For frequent CPU updates (Uniforms), we might want VMA_MEMORY_USAGE_CPU_TO_GPU
-        // and avoid staging, but for Vertex/Index, this is best.
+        if (desc.Usage == RHI::BufferUsage::Uniform && !initialData.empty())
+            allocInfo = AllocationPolicy::UniformUpload(
+                static_cast<VkPhysicalDeviceType>(m_Device->GetPhysicalDevice().GetProperties().deviceType));
+        VmaAllocationInfo allocation{};
 
         VkBuffer rawBuffer;
-        if (vmaCreateBuffer(allocator, reinterpret_cast<VkBufferCreateInfo*>(&bufferInfo), &allocInfo, &rawBuffer, &m_Allocation, nullptr) != VK_SUCCESS)
+        if (vmaCreateBuffer(allocator, reinterpret_cast<VkBufferCreateInfo*>(&bufferInfo), &allocInfo, &rawBuffer, &m_Allocation, &allocation) != VK_SUCCESS)
         {
             throw std::runtime_error("Failed to allocate Vulkan buffer");
         }
 
         m_Buffer = rawBuffer;
+
+        // Each buffer owns an immutable upload. Never overwrite an in-flight allocation.
+        if (allocation.pMappedData && !initialData.empty())
+        {
+            std::memcpy(allocation.pMappedData, initialData.data(), initialData.size());
+            if (vmaFlushAllocation(allocator, m_Allocation, 0, initialData.size()) != VK_SUCCESS)
+            {
+                vmaDestroyBuffer(allocator, m_Buffer, m_Allocation);
+                throw std::runtime_error("Failed to flush Vulkan uniform buffer");
+            }
+            return;
+        }
 
         if (!initialData.empty())
         {
@@ -66,7 +81,14 @@ namespace Mixture::Vulkan
                 throw std::runtime_error("Failed to map Vulkan buffer upload staging memory");
             }
             memcpy(mappedData, initialData.data(), initialData.size());
+            const auto flushed = vmaFlushAllocation(allocator, stagingAlloc, 0, initialData.size());
             vmaUnmapMemory(allocator, stagingAlloc);
+            if (flushed != VK_SUCCESS)
+            {
+                vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc);
+                vmaDestroyBuffer(allocator, m_Buffer, m_Allocation);
+                throw std::runtime_error("Failed to flush Vulkan staging buffer");
+            }
 
             const vk::Buffer destination = m_Buffer;
             Context::Get().EnqueueTransferUpload(

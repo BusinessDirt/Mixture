@@ -78,3 +78,37 @@ No pixel equivalence measurement was made.
 With UI enabled, `--stress` also closes and reopens the viewport. The smoke
 layer checks that the backbuffer alias switches to the swapchain while
 closed and returns to a valid offscreen viewport after reopening.
+
+## Phase 1 attachment and upload checks
+
+The MetalGraphicsTestsAdvanced fixture draws a fullscreen triangle from separate
+position and color streams. A scissored black draw writes stencil 1 on the left.
+A green draw tests equality over the whole target. All 16 pixels must match the
+green left half and opaque black right half at 1× and the best common count up to 4×.
+The multisampled pass resolves to a single-sample color texture.
+
+Build the standalone upload benchmark on macOS with the Vulkan SDK configured.
+
+```sh
+clang++ -std=c++23 -O3 -DNDEBUG -IMixture/include -isystem "$VULKAN_SDK/include" Tests/Benchmarks/VulkanUploads.cpp -L"$VULKAN_SDK/lib" -Wl,-rpath,"$VULKAN_SDK/lib" -lvulkan -o /tmp/mix-upload
+/tmp/mix-upload
+```
+
+Apple M2, MoltenVK, Vulkan SDK 1.4.335.0. Each trial warms up 50 times and
+averages 500 submissions of 64 KiB with a verified readback. The staged path
+adds a device-local copy and transfer barrier. Both paths reuse allocations and
+commands. Times below are microseconds in execution order.
+
+| Path | CPU write through submit | Host fence wait | GPU timestamp interval |
+| --- | ---: | ---: | ---: |
+| Mapped | 20.49 | 250.09 | 47.04 |
+| Staged | 25.76 | 349.39 | 77.44 |
+| Staged | 25.75 | 298.26 | 61.84 |
+| Mapped | 22.56 | 200.20 | 37.77 |
+| Mapped | 24.04 | 214.23 | 41.54 |
+| Staged | 23.50 | 267.44 | 61.31 |
+
+The fence serializes each trial iteration to avoid overwriting data in flight.
+Its duration includes scheduling and completion overhead. GPU timestamps include
+the common readback copy. These results isolate transfer costs and do not predict
+editor frame times, allocation overhead or discrete GPU behavior.

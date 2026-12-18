@@ -950,6 +950,15 @@ namespace Mixture::Tests
         EXPECT_EQ(allocation.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
     }
 
+    TEST(VulkanAllocationPolicyTests, IntegratedUniformsAllowMappedOrStagedMemory)
+    {
+        const auto integrated = Vulkan::AllocationPolicy::UniformUpload(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+        EXPECT_NE(integrated.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
+        EXPECT_NE(integrated.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT, 0u);
+        const auto discrete = Vulkan::AllocationPolicy::UniformUpload(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
+        EXPECT_EQ(discrete.flags, Vulkan::AllocationPolicy::DeviceLocal().flags);
+    }
+
     TEST(VulkanAllocationPolicyTests, UploadBuffersRemainSuballocatable)
     {
         const VmaAllocationCreateInfo transient = Vulkan::AllocationPolicy::Upload();
