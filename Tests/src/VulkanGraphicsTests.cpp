@@ -59,6 +59,13 @@ namespace Mixture::Tests
 		auto fragment = shader("frag.spv", RHI::ShaderStage::Fragment);
 		ASSERT_TRUE(vertex && fragment);
 
+		RHI::TextureDesc invalid;
+		invalid.Samples = 4;
+		invalid.Usage = RHI::TextureUsage::ColorAttachment;
+		std::array<std::byte, 4> pixel{};
+		EXPECT_FALSE(device.CreateTexture(invalid, pixel));
+		EXPECT_THROW((Vulkan::Texture(device.shared_from_this(), invalid, pixel)), std::invalid_argument);
+
 		VkBufferCreateInfo info{};
 		info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
 		info.size = 64;

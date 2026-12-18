@@ -3,6 +3,7 @@
 #include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 
 #include "Platform/Vulkan/Device.hpp"
+#include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include "Platform/Vulkan/Context.hpp"
 #include "Platform/Vulkan/ResourcePolicy.hpp"
 
@@ -16,6 +17,8 @@ namespace Mixture::Vulkan
 	{
 		if (!m_Device)
 			throw std::invalid_argument("Texture requires an owning device");
+		if (!RHI::IsTextureUploadValid(spec, data))
+			throw std::invalid_argument("Invalid Vulkan texture descriptor or upload. Multisampled attachments cannot receive initial data");
 		m_Samples = spec.Samples;
 		if (!data.empty())
 			m_Usage |= RHI::TextureUsage::TransferDestination;
