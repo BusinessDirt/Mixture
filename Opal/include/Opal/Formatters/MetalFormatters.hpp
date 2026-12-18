@@ -445,6 +445,12 @@ namespace MTL
 			result += "RenderTarget | ";
 		if (usage & MTL::TextureUsagePixelFormatView)
 			result += "PixelFormatView | ";
+		if (usage & MTL::TextureUsageShaderAtomic)
+			result += "ShaderAtomic | ";
+		constexpr auto known = MTL::TextureUsageShaderRead | MTL::TextureUsageShaderWrite |
+							   MTL::TextureUsageRenderTarget | MTL::TextureUsagePixelFormatView | MTL::TextureUsageShaderAtomic;
+		if (usage & ~known)
+			result += "Unknown | ";
 		if (!result.empty() && result.ends_with(" | "))
 			result.resize(result.size() - 3);
 		return result;

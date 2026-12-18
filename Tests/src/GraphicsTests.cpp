@@ -4,6 +4,7 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "Mixture/Core/Application.hpp"
 #include "MaskedDraw.hpp"
+#include "Opal/Formatters/MetalFormatters.hpp"
 #include "Platform/Metal/Context.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
 #include "Platform/Metal/Device.hpp"
@@ -151,6 +152,14 @@ namespace Mixture::Tests
 			commands->End();
 			context.EndFrame();
 		}
+	}
+
+	TEST(MetalGraphicsTestsInvalid, FormatsUnlistedTextureUsageBits)
+	{
+		EXPECT_EQ(MTL::TextureUsageToString(MTL::TextureUsageShaderAtomic), "ShaderAtomic");
+		const auto unknown = static_cast<MTL::TextureUsage>(1u << 20);
+		EXPECT_EQ(MTL::TextureUsageToString(unknown), "Unknown");
+		EXPECT_EQ(MTL::TextureUsageToString(unknown | MTL::TextureUsageShaderRead), "ShaderRead | Unknown");
 	}
 
 	TEST(MetalGraphicsTestsInvalid, InvalidDescriptorsFailBeforeEncoding)
