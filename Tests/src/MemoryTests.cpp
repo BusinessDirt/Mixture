@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include "Mixture/Core/Memory/LRUCache.hpp"
 #include "Mixture/Core/Memory/ArenaAllocator.hpp"
 #include "Mixture/Core/Memory/PoolAllocator.hpp"
@@ -55,6 +56,28 @@ namespace Mixture::Tests
 		EXPECT_TRUE(cache.Contains(3));
 		EXPECT_TRUE(cache.Contains(4));
 		EXPECT_EQ(cache.GetUsage(), 30);
+	}
+
+	TEST(MemoryTests, FailedReplacementKeepsOriginalAccounting)
+	{
+		struct Value
+		{
+			Value() = default;
+			Value(const Value&) = default;
+
+			Value& operator=(Value&&)
+			{
+				throw std::runtime_error("assignment failed");
+			}
+		};
+
+		LRUCache<int, Value> cache(32);
+		cache.Put(1, Value{}, 12);
+		EXPECT_THROW(cache.Put(1, Value{}, 30), std::runtime_error);
+		EXPECT_EQ(cache.GetUsage(), 12u);
+		cache.Put(2, Value{}, 20);
+		EXPECT_TRUE(cache.Contains(1));
+		EXPECT_EQ(cache.GetUsage(), 32u);
 	}
 
 	TEST(MemoryTests, LRUCacheUpdate)

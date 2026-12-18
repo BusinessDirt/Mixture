@@ -72,10 +72,10 @@ namespace Mixture
 			auto it = m_Map.find(key);
 			if (it != m_Map.end())
 			{
-				// Update existing
+				// Assignment may throw. Commit accounting and recency only on success.
+				it->second->Val = std::forward<V>(value);
 				m_CurrentMemoryUsage -= it->second->Size;
 				m_CurrentMemoryUsage += size;
-				it->second->Val = std::forward<V>(value);
 				it->second->Size = size;
 				m_List.splice(m_List.begin(), m_List, it->second);
 			}
