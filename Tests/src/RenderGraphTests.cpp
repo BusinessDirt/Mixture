@@ -751,7 +751,9 @@ namespace Mixture::Tests
     {
         MockGraphicsDevice device;
         RenderGraph graph(device);
-        RGPassNode producer, transform, consumer;
+        auto producer = MakePass("Producer");
+        auto transform = MakePass("Transform");
+        auto consumer = MakePass("Consumer");
         RenderGraphBuilder first(graph, producer), next(graph, transform), last(graph, consumer);
         const auto old = first.CreateTexture("Old", {});
         EXPECT_EQ(first.Write(old), old);
@@ -764,6 +766,21 @@ namespace Mixture::Tests
         EXPECT_EQ(consumer.Reads.at(1), fresh);
         EXPECT_EQ(transform.Writes.at(0).Handle, fresh);
         EXPECT_THROW(next.WriteNewVersion(old, "Fresh"), std::invalid_argument);
+
+        Vector<RGPassNode> passes;
+        passes.push_back(std::move(producer));
+        passes.push_back(std::move(transform));
+        passes.push_back(std::move(consumer));
+        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+        ExpectOrder(passes, { "Producer", "Transform", "Consumer" });
+        Vector<RGResourceNode> resources(2);
+        resources[0].Handle = old;
+        resources[1].Handle = fresh;
+        RenderGraphAlgorithms::CalculateResourceLifetimes(passes, resources);
+        EXPECT_EQ(resources[0].FirstPassIndex, 0);
+        EXPECT_EQ(resources[0].LastPassIndex, 2);
+        EXPECT_EQ(resources[1].FirstPassIndex, 1);
+        EXPECT_EQ(resources[1].LastPassIndex, 2);
     }
 
     TEST(RenderGraphTests, RejectsInvalidHandlesAndHandleOverflow)
