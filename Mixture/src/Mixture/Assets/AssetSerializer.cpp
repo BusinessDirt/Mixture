@@ -1,11 +1,17 @@
 #include "mxpch.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
 
+#include "Mixture/Util/FileStreamReader.hpp"
+
+#include <charconv>
+#include <expected>
 #include <fstream>
 #include <mutex>
-#include "Mixture/Util/FileStreamReader.hpp"
 #include <utility>
-#include <charconv>
+
+#if !defined(__cpp_lib_to_underlying) || __cpp_lib_to_underlying < 202102L
+#error "Asset metadata requires a C++23 standard library with std::to_underlying"
+#endif
 
 namespace Mixture
 {

@@ -13,6 +13,10 @@
 #include <system_error>
 #include <vector>
 
+#if !defined(__cpp_lib_expected) || __cpp_lib_expected < 202202L
+#error "FileStreamReader requires a C++23 standard library with std::expected"
+#endif
+
 namespace Mixture
 {
 

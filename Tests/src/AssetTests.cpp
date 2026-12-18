@@ -584,8 +584,9 @@ TEST(AssetSerializerTests, ResolveMetadataDoesNotOverlapSidecarWrites)
         for (int i = 0; i < 2000; ++i)
         {
             AssetMetadata resolved;
-            if (!AssetSerializer::ResolveMetadata(assetPath, AssetType::Shader, resolved)
-                || (resolved.ID != first.ID && resolved.ID != second.ID))
+            const bool success = (i & 1) ? AssetSerializer::TryLoadMetadata(assetPath, resolved)
+                : AssetSerializer::ResolveMetadata(assetPath, AssetType::Shader, resolved);
+            if (!success || (resolved.ID != first.ID && resolved.ID != second.ID))
                 ++failures;
         }
     });
@@ -595,6 +596,31 @@ TEST(AssetSerializerTests, ResolveMetadataDoesNotOverlapSidecarWrites)
     EXPECT_EQ(failures.load(), 0);
     std::filesystem::remove(assetPath);
     std::filesystem::remove(std::filesystem::path(assetPath.string() + ".meta"));
+}
+
+TEST(AssetSerializerTests, LegacyNumericRecordsSurviveFailedDecoding)
+{
+    const auto path = std::filesystem::temp_directory_path()
+        / ("MixtureLegacy-" + std::to_string(static_cast<uint64_t>(UUID())));
+    const auto sidecar = path.string() + ".meta";
+    std::ofstream(sidecar, std::ios::binary) << "GUID=42\r\nType=1";
+    AssetMetadata metadata;
+    ASSERT_TRUE(AssetSerializer::TryLoadMetadata(path, metadata));
+    EXPECT_EQ(metadata.Type, AssetType::Texture);
+    EXPECT_EQ(metadata.ID, UUID(42));
+    std::ofstream(sidecar) << "GUID=43\nType=2\n" << std::string(4097, 'x');
+    EXPECT_FALSE(AssetSerializer::TryLoadMetadata(path, metadata));
+    EXPECT_EQ(metadata.Type, AssetType::Texture);
+    EXPECT_EQ(metadata.ID, UUID(42));
+    ASSERT_TRUE(AssetSerializer::WriteMetadata(metadata));
+    std::ifstream input(sidecar);
+    std::string line;
+    std::getline(input, line);
+    EXPECT_EQ(line, "GUID=42");
+    std::getline(input, line);
+    EXPECT_EQ(line, "Type=1");
+    input.close();
+    std::filesystem::remove(sidecar);
 }
 
 TEST(AssetSerializerTests, RejectsMalformedMissingAndOutOfRangeMetadata)
