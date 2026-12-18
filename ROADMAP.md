@@ -11,7 +11,13 @@ Each checkbox is a proposed PR. Split backend work by platform where hardware va
 [PR #87](https://github.com/BusinessDirt/Mixture/pull/87) merged with all 24 review threads resolved. GitHub reported only Graphify (neutral) on [the final head](https://github.com/BusinessDirt/Mixture/commit/af1bc94). No pull_request Actions run was associated with that SHA. The PR reports earlier passes on separate revisions. There is no evidence of a combined final build. The last commit added an opened-only trigger after the PR was already open.
 
 - [x] **Repair the workflow regression test.** [Matrix tests](Scripts/python/tests/test_workflow_matrix.py) cover missing, all and single-platform inputs, stable check names and native step guards. The workflow now requires XML after tests run and reports cache results.
-- [ ] **Establish a baseline.** Follow the [next PR checklist](.github/BUILD.md#next-pr-baseline) on the next PR and record one complete three-platform run. Keep the opened-only trigger until a separate decision on synchronize.
+- [x] **Establish a baseline.** [PR #88, run 50006255892](https://github.com/BusinessDirt/Mixture/actions/runs/50006255892) matched head `497ec021385abff330d3baccd59f64628a67d418` and checked out merge `58abe5cf047d6701da8a837fd878e521d84e1c2d`. Quick checks passed in 15s. All three jobs passed Build Tests and Run Tests. Each downloaded results.xml reported zero failures and errors. The opened-only trigger remains in place.
+
+| Runner | Duration | Premake cache | Compiler cache | XML tests | First failure |
+| --- | --- | --- | --- | --- | --- |
+| ubuntu-24.04 | 9m 59s | Cold | Cold | 130 | None |
+| windows-2022 | 7m 31s | Cold | n/a | 130 | None |
+| macos-15 | 8m 09s | Cold | n/a | 142 | None |
 
 ## 1. C++23 modernization and source backlog
 
