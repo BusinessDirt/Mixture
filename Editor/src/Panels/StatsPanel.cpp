@@ -52,7 +52,10 @@ namespace Mixture
         if (ImGui::CollapsingHeader("Memory", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::Text("VRAM Usage: %.1f MB", stats.VRAMUsageMB);
-            ImGui::Text("System RAM: %.1f MB", stats.SystemRAMUsageMB);
+            if (stats.HasSystemRAMUsage)
+                ImGui::Text("System RAM: %.1f MiB", stats.SystemRAMUsageMB);
+            else
+                ImGui::TextUnformatted("System RAM: unavailable");
         }
 #endif
 

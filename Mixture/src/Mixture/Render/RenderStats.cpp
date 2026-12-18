@@ -48,10 +48,11 @@ namespace Mixture
         m_FrameStats.GraphicsAPI = std::move(apiName);
     }
 
-    void RenderStats::SetMemoryUsage(float vramMB, float ramMB)
+    void RenderStats::SetMemoryUsage(float vramMB, std::optional<float> ramMB)
     {
         m_FrameStats.VRAMUsageMB = vramMB;
-        m_FrameStats.SystemRAMUsageMB = ramMB;
+        m_FrameStats.HasSystemRAMUsage = ramMB.has_value();
+        m_FrameStats.SystemRAMUsageMB = ramMB.value_or(0.0f);
     }
 #endif
 }

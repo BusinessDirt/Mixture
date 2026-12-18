@@ -7,11 +7,23 @@
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Opal/Log.hpp"
 #include "Mixture/Events/ApplicationEvent.hpp"
+#include "Mixture/Render/RenderStats.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
 
 namespace Mixture::Tests {
+
+#if !defined(OPAL_DIST)
+    TEST(CoreTests, DistinguishesUnavailableResidentMemoryFromZero)
+    {
+        RenderStats stats;
+        stats.SetMemoryUsage(0, 0.0f);
+        EXPECT_TRUE(stats.GetStats().HasSystemRAMUsage);
+        stats.SetMemoryUsage(0, std::nullopt);
+        EXPECT_FALSE(stats.GetStats().HasSystemRAMUsage);
+    }
+#endif
 
     TEST(CoreTests, DefaultLogFileResolverPreservesLogsDirectory) {
         auto resolver = Opal::ILogFileResolver::Create();

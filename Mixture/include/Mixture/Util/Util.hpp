@@ -7,9 +7,13 @@
 
 #include <unordered_map>
 #include <filesystem>
+#include <optional>
 
 namespace Mixture::Util
 {
+    /** Process resident MiB, or nullopt if the OS cannot provide a sample. */
+    std::optional<float> ResidentMemoryMB();
+
     /**
      * @brief Combines a hash with a new value.
      *

@@ -3,6 +3,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include <string>
+#include <optional>
 #include <cstdint>
 
 namespace Mixture
@@ -25,6 +26,7 @@ namespace Mixture
 
         float VRAMUsageMB = 0.0f;
         float SystemRAMUsageMB = 0.0f;
+        bool HasSystemRAMUsage = false;
 
         std::string GraphicsAPI = "Vulkan 1.3";
     };
@@ -70,7 +72,7 @@ namespace Mixture
         void SetGraphicsAPI(std::string apiName);
 
         /** Sets current memory utilization metrics. */
-        void SetMemoryUsage(float vramMB, float ramMB);
+        void SetMemoryUsage(float vramMB, std::optional<float> ramMB);
 
         /** Gets current frame statistics data. */
         OPAL_NODISCARD const RenderStatsData& GetStats() const { return m_FrameStats; }
@@ -85,7 +87,7 @@ namespace Mixture
         inline void RecordGraphCompile(float) {}
         inline void UpdateFrameTiming(float, float) {}
         inline void SetGraphicsAPI(std::string) {}
-        inline void SetMemoryUsage(float, float) {}
+        inline void SetMemoryUsage(float, std::optional<float>) {}
 
         OPAL_NODISCARD inline RenderStatsData GetStats() const { return {}; }
 #endif
