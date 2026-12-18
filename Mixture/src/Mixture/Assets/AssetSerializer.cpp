@@ -3,7 +3,8 @@
 
 #include <fstream>
 #include <mutex>
-#include <sstream>
+#include "Mixture/Util/FileStreamReader.hpp"
+#include <utility>
 #include <charconv>
 
 namespace Mixture
@@ -27,7 +28,7 @@ namespace Mixture
             }
 
             stream << "GUID=" << static_cast<uint64_t>(metadata.ID) << "\n";
-            stream << "Type=" << static_cast<int>(metadata.Type) << "\n";
+            stream << "Type=" << static_cast<unsigned>(std::to_underlying(metadata.Type)) << "\n";
             stream << "# Asset Type: " << Utils::AssetTypeToString(metadata.Type) << "\n";
             stream.close();
             return !stream.fail();
@@ -43,20 +44,23 @@ namespace Mixture
         return std::filesystem::exists(GetMetadataPath(assetPath));
     }
 
-    bool AssetSerializer::TryLoadMetadata(const std::filesystem::path& assetPath, AssetMetadata& outMetadata)
+    // Caller holds MetadataSidecarMutex for the entire read or read-create transaction.
+    static std::expected<AssetMetadata, std::errc> DecodeMetadata(const std::filesystem::path& assetPath, const std::filesystem::path& sidecar)
     {
-        auto metaPath = GetMetadataPath(assetPath);
-        if (!std::filesystem::exists(metaPath)) return false;
-
-        std::ifstream stream(metaPath);
-        if (!stream.is_open()) return false;
-
+        FileStreamReader stream(sidecar);
+        if (!stream.IsOpen()) return std::unexpected(std::errc::io_error);
         AssetMetadata parsed;
         bool foundGUID = false;
         bool foundType = false;
-        std::string line;
-        while (std::getline(stream, line))
+        for (;;)
         {
+            auto record = stream.ReadLine(4096);
+            if (!record)
+            {
+                if (record.error() == std::errc::result_out_of_range) break;
+                return std::unexpected(record.error());
+            }
+            const auto& line = *record;
             if (line.empty()) continue;
 
             size_t delimiterPos = line.find('=');
@@ -70,7 +74,7 @@ namespace Mixture
                 uint64_t uuidValue = 0;
                 const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), uuidValue);
                 if (foundGUID || error != std::errc{} || end != value.data() + value.size() || uuidValue == 0)
-                    return false;
+                    return std::unexpected(std::errc::invalid_argument);
                 parsed.ID = UUID(uuidValue);
                 foundGUID = true;
             }
@@ -79,17 +83,25 @@ namespace Mixture
                 unsigned int typeValue = 0;
                 const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), typeValue);
                 if (foundType || error != std::errc{} || end != value.data() + value.size()
-                    || typeValue <= static_cast<unsigned int>(AssetType::None)
-                    || typeValue >= static_cast<unsigned int>(AssetType::Count))
-                    return false;
+                    || typeValue <= std::to_underlying(AssetType::None)
+                    || typeValue >= std::to_underlying(AssetType::Count))
+                    return std::unexpected(std::errc::invalid_argument);
                 parsed.Type = static_cast<AssetType>(typeValue);
                 foundType = true;
             }
         }
 
-        if (!foundGUID || !foundType || !stream.eof()) return false;
+        if (!foundGUID || !foundType) return std::unexpected(std::errc::invalid_argument);
         parsed.FilePath = assetPath;
-        outMetadata = std::move(parsed);
+        return parsed;
+    }
+
+    bool AssetSerializer::TryLoadMetadata(const std::filesystem::path& assetPath, AssetMetadata& outMetadata)
+    {
+        std::lock_guard lock(MetadataSidecarMutex());
+        auto parsed = DecodeMetadata(assetPath, GetMetadataPath(assetPath));
+        if (!parsed) return false;
+        outMetadata = std::move(*parsed);
         return true;
     }
 
@@ -99,9 +111,9 @@ namespace Mixture
         std::lock_guard lock(MetadataSidecarMutex());
         if (HasMetadata(path))
         {
-            AssetMetadata existing;
-            if (!TryLoadMetadata(path, existing) || existing.Type != type) return false;
-            result = std::move(existing);
+            auto existing = DecodeMetadata(path, GetMetadataPath(path));
+            if (!existing || existing->Type != type) return false;
+            result = std::move(*existing);
             return true;
         }
         if (!std::filesystem::is_regular_file(path)) return false;

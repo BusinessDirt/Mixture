@@ -29,10 +29,29 @@ namespace Mixture
         return true;
     }
 
+    std::expected<std::string, std::errc> FileStreamReader::ReadLine(size_t maxBytes)
+    {
+        std::string line;
+        char byte;
+        while (m_Stream.get(byte))
+        {
+            if (byte == '\n')
+            {
+                if (line.ends_with('\r')) line.pop_back();
+                return line;
+            }
+            if (line.size() == maxBytes) return std::unexpected(std::errc::message_size);
+            line.push_back(byte);
+        }
+        if (m_Stream.bad() || !m_Stream.eof()) return std::unexpected(std::errc::io_error);
+        if (line.empty()) return std::unexpected(std::errc::result_out_of_range);
+        return line;
+    }
+
     bool FileStreamReader::ReadRaw(void* dest, size_t size)
     {
         if (!m_Stream.is_open()) return false;
-        if (size > static_cast<size_t>(std::numeric_limits<std::streamsize>::max())) return false;
+        if ((!dest && size) || size > static_cast<size_t>(std::numeric_limits<std::streamsize>::max())) return false;
         m_Stream.read(static_cast<char*>(dest), static_cast<std::streamsize>(size));
         return m_Stream.gcount() == static_cast<std::streamsize>(size);
     }

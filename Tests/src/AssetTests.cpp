@@ -641,6 +641,11 @@ TEST(FileStreamReaderTests, ReportsCompleteAndFailedReads)
 
     Vector<char> data;
     {
+        FileStreamReader bounded(path);
+        EXPECT_EQ(bounded.ReadLine(3).error(), std::errc::message_size);
+        FileStreamReader truncated(path);
+        char bytes[5];
+        EXPECT_FALSE(truncated.ReadRaw(bytes, sizeof(bytes)));
         FileStreamReader reader(path);
         EXPECT_EQ(reader.GetFileSize(), 4u);
         EXPECT_TRUE(reader.ReadBuffer(data));

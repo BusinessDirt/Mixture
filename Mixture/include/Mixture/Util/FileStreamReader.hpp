@@ -8,6 +8,9 @@
 #include "Mixture/Core/Base.hpp"
 
 #include <fstream>
+#include <expected>
+#include <string>
+#include <system_error>
 #include <vector>
 
 namespace Mixture
@@ -56,8 +59,10 @@ namespace Mixture
          */
         size_t GetFileSize();
 
-        // TODO: Add specific read methods (ReadInt, ReadString) as needed
-        // ...
+        /** Read a bounded text record, accepting CRLF and a final line without LF.
+         * Returns result_out_of_range at clean EOF. Stop reading on any error.
+         */
+        std::expected<std::string, std::errc> ReadLine(size_t maxBytes);
 
     private:
         std::ifstream m_Stream;
