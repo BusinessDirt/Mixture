@@ -52,11 +52,12 @@ namespace Mixture
         OPAL_NODISCARD float GetAspectRatio() const { return m_Data.AspectRatio; }
         OPAL_NODISCARD void* GetNativeWindow() const { return m_WindowHandle; }
 
-        // TODO:
+        /** Compatibility stub. Presentation belongs to the application's graphics context. */
+        [[deprecated("Use Application::GetContext() for presentation")]]
         OPAL_NODISCARD void* GetSwapchain() const { return nullptr; }
 
         /**
-         * @brief Updates the window (polls events, swaps buffers).
+         * @brief Polls window events. The graphics context presents the frame.
          */
         void OnUpdate() const;
 
