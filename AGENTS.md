@@ -18,7 +18,7 @@ These instructions apply throughout the repository. Read [ROADMAP.md](ROADMAP.md
 ## Coding standards
 
 - Follow nearby conventions. In C++ use four spaces, braces on separate lines for declarations and function bodies, PascalCase for types and functions, and `m_` for member fields. Include direct dependencies. Keep `mxpch.hpp` first in translation units that use it.
-- Use the configured C++20 baseline until the [Phase 1 migration](ROADMAP.md#1-c23-modernization-and-source-backlog) lands. Introduce C++23 features only with verified compiler and library support across the affected targets.
+- Use the shared [C++23 policy](vendor/premake/customizations/common_config.lua) for first-party targets. Check compiler and standard library support across affected targets before adopting additional features.
 - Prefer value semantics and RAII. Use `Scope<T>` for exclusive ownership and `Ref<T>` for shared lifetime. Document borrowed pointers and views, especially across frames and asynchronous boundaries. Validate sizes, indices and narrowing conversions at input boundaries.
 - Keep functions focused. Document public contracts with Doxygen, including ownership, thread affinity and failure behavior where relevant. Explain non-obvious decisions in comments. Avoid unrelated formatting changes, silent failure, new warnings and speculative abstractions.
 - For bug fixes, capture the failing behavior in a regression test and fix the cause. Exercise public behavior, including legacy callers and failure paths. Prefer deterministic synchronization over sleeps. Support performance claims with comparable workloads, build settings and measurements.
