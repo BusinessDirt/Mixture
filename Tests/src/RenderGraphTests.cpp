@@ -825,6 +825,20 @@ namespace Mixture::Tests
 		EXPECT_FALSE(RHI::BuildVertexLayout(desc, reflection));
 	}
 
+	TEST(RenderGraphTests, DepthStencilDiagnosticsIncludeMasksAndReference)
+	{
+		RHI::DepthStencilState state;
+		state.stencilTest = state.replaceOnPass = true;
+		state.stencilCompareOp = RHI::CompareOp::Equal;
+		state.stencilReference = 17;
+		state.stencilReadMask = 15;
+		state.stencilWriteMask = 240;
+		const auto description = RHI::ToString(state);
+		for (auto field : {"StencilTest: true", "StencilCompareOp: Equal", "ReplaceOnPass: true",
+						   "StencilReference: 17", "StencilReadMask: 15", "StencilWriteMask: 240"})
+			EXPECT_NE(description.find(field), std::string::npos) << field;
+	}
+
 	TEST(RenderGraphTests, BlendingRequiresKnownNormalizedOrFloatingColor)
 	{
 		EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R8G8B8A8_UNORM));

@@ -633,8 +633,12 @@ namespace Mixture::RHI
 
 	inline std::string ToString(const DepthStencilState& state)
 	{
-		return fmt::format("DepthStencilState{{ DepthTest: {}, DepthWrite: {}, CompareOp: {} }}",
-						   state.depthTest, state.depthWrite, ToString(state.depthCompareOp));
+		return fmt::format("DepthStencilState{{ DepthTest: {}, DepthWrite: {}, CompareOp: {}, "
+						   "StencilTest: {}, StencilCompareOp: {}, ReplaceOnPass: {}, "
+						   "StencilReference: {}, StencilReadMask: {}, StencilWriteMask: {} }}",
+						   state.depthTest, state.depthWrite, ToString(state.depthCompareOp),
+						   state.stencilTest, ToString(state.stencilCompareOp), state.replaceOnPass,
+						   state.stencilReference, state.stencilReadMask, state.stencilWriteMask);
 	}
 
 	inline std::string ToString(const BlendState& state)
