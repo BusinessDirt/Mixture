@@ -1,6 +1,8 @@
 #include "mxpch.hpp"
 #include "Platform/Vulkan/Util.hpp"
 
+#include <charconv>
+
 std::optional<uint32_t> Mixture::Vulkan::ParseVulkanVersion(std::string_view value)
 {
     uint32_t major = 0;
