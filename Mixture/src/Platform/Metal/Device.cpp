@@ -108,7 +108,10 @@ namespace Mixture::Metal
         }
         if (desc.ColorAttachmentFormats.size() > 8
             || std::any_of(desc.ColorAttachmentFormats.begin(), desc.ColorAttachmentFormats.end(),
-                [this](auto format) { return !SupportsFormat(format) || RHI::IsDepthFormat(format); })
+                [this, &desc](auto format) {
+                    return !SupportsFormat(format) || RHI::IsDepthFormat(format)
+                        || (desc.Blend.enabled && !RHI::IsBlendable(format));
+                })
             || (desc.DepthAttachmentFormat != RHI::Format::Undefined
                 && (!SupportsFormat(desc.DepthAttachmentFormat) || !RHI::IsDepthFormat(desc.DepthAttachmentFormat))))
         {

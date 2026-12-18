@@ -196,17 +196,27 @@ namespace Mixture::RHI
         }
     }
 
-    // TODO: make more robust
+    /** Format eligibility only. The backend must also check native support. */
     inline bool IsBlendable(Format format)
     {
-        switch(format)
+        switch (format)
         {
-            // Example of non-blendable types
-            case Format::R32_UINT:
-            case Format::R32_INT:
-                return false;
-            default:
+            case Format::R8_UNORM:
+            case Format::R8G8_UNORM:
+            case Format::R8G8B8_UNORM:
+            case Format::R8G8B8A8_UNORM:
+            case Format::B8G8R8A8_UNORM:
+            case Format::R16_FLOAT:
+            case Format::R16G16_FLOAT:
+            case Format::R16G16B16_FLOAT:
+            case Format::R16G16B16A16_FLOAT:
+            case Format::R32_FLOAT:
+            case Format::R32G32_FLOAT:
+            case Format::R32G32B32_FLOAT:
+            case Format::R32G32B32A32_FLOAT:
                 return true;
+            default:
+                return false;
         }
     }
 

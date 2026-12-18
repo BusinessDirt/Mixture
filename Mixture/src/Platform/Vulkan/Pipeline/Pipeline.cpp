@@ -178,10 +178,18 @@ namespace Mixture::Vulkan
         Vector<vk::PipelineColorBlendAttachmentState> blendAttachments;
         for (const auto& format : desc.ColorAttachmentFormats)
         {
-            bool formatSupportsBlend = RHI::IsBlendable(format);
-            
+            const auto native = EnumMapper::MapFormat(format);
+            if (native == vk::Format::eUndefined || RHI::IsDepthFormat(format))
+                throw std::invalid_argument("Invalid Vulkan color attachment format");
+            const auto features = m_Device->GetPhysicalDevice().GetHandle().getFormatProperties(native).optimalTilingFeatures;
+            if (!(features & vk::FormatFeatureFlagBits::eColorAttachment))
+                throw std::invalid_argument("Device does not support this color attachment format");
+            if (desc.Blend.enabled && (!RHI::IsBlendable(format)
+                || !(features & vk::FormatFeatureFlagBits::eColorAttachmentBlend)))
+                throw std::invalid_argument("Device does not support blending for " + std::string(RHI::ToString(format)));
+
             vk::PipelineColorBlendAttachmentState colorBlendAttachment;
-            colorBlendAttachment.blendEnable = desc.Blend.enabled && formatSupportsBlend;
+            colorBlendAttachment.blendEnable = desc.Blend.enabled;
             colorBlendAttachment.colorWriteMask = vk::ColorComponentFlagBits::eR
                                                 | vk::ColorComponentFlagBits::eG
                                                 | vk::ColorComponentFlagBits::eB

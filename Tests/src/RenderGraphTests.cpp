@@ -698,6 +698,16 @@ namespace Mixture::Tests
         std::filesystem::remove_all(directory, error);
     }
 
+    TEST(RenderGraphTests, BlendingRequiresKnownNormalizedOrFloatingColor)
+    {
+        EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R8G8B8A8_UNORM));
+        EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R16G16B16A16_FLOAT));
+        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::R32G32B32A32_INT));
+        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::R32_UINT));
+        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::D32_FLOAT));
+        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::Undefined));
+    }
+
     TEST(RenderGraphTests, NewVersionPreservesOldTextureForLaterReaders)
     {
         MockGraphicsDevice device;
