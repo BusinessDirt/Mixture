@@ -7,6 +7,7 @@ project "Tests"
 
     externalincludedirs {
         application_externalincludedirs(),
+        "%{IncludeDir.glfw}",
         "%{IncludeDir.googletest}"
     }
 
@@ -31,7 +32,7 @@ project "Tests"
         linux_settings()
 
     filter "action:xcode4"
-        externalincludedirs { "%{IncludeDir.metal}", "%{IncludeDir.glfw}" }
+        externalincludedirs { "%{IncludeDir.metal}" }
         xcode_settings()
 
     filter {}

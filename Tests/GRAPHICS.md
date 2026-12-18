@@ -14,7 +14,7 @@ The offscreen fixture uses the engine device and command list without a window. 
 | Vertex and uniform binding, push constants, scissor and viewport | Editor smoke test required | Editor smoke test required |
 | Context acquisition, resize, frame reuse, presentation and idle wait | Hidden GLFW window with resize and slot reuse, missing drawable and queue idle | Windowed test required |
 
-For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. A native Vulkan readback path is still required. Keep device initialization failures distinct from unavailable hardware.
+For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. The masked draw below exercises Vulkan readback separately. Keep device initialization failures distinct from unavailable hardware.
 
 ## Editor smoke test
 
@@ -81,7 +81,7 @@ closed and returns to a valid offscreen viewport after reopening.
 
 ## Phase 1 attachment and upload checks
 
-The MetalGraphicsTestsAdvanced fixture draws a fullscreen triangle from separate
+The MetalGraphicsTestsAdvanced and VulkanGraphicsTests shared fixture draws a fullscreen triangle from separate
 position and color streams. A scissored black draw writes stencil 1 on the left.
 A green draw tests equality over the whole target. All 16 pixels must match the
 green left half and opaque black right half at 1× and the best common count up to 4×.
@@ -112,3 +112,20 @@ The fence serializes each trial iteration to avoid overwriting data in flight.
 Its duration includes scheduling and completion overhead. GPU timestamps include
 the common readback copy. These results isolate transfer costs and do not predict
 editor frame times, allocation overhead or discrete GPU behavior.
+
+### Vulkan masked draw
+
+With a window server, Vulkan SDK and Vulkan 1.3 device, compile the two fixture
+shaders and point the Release tests at them. An unset shader directory skips
+only this opt-in hardware test. A supplied directory with unusable shaders fails.
+The Vulkan test creates a hidden GLFW surface and checks the offscreen pixels
+after queue completion and host invalidation. The same fixture runs on Metal
+with native MSL. This check is separate from the render-to-sample matrix above.
+
+```sh
+fixtures=$(mktemp -d)
+glslc Tests/Shaders/Streams.vert -o "$fixtures/vert.spv"
+glslc Tests/Shaders/Streams.frag -o "$fixtures/frag.spv"
+MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
+  python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
+```
