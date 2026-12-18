@@ -2,5 +2,5 @@
 
 namespace Mixture::Vulkan
 {
-    std::optional<uint32_t> ParseVulkanVersion(std::string_view value);
+	std::optional<uint32_t> ParseVulkanVersion(std::string_view value);
 }

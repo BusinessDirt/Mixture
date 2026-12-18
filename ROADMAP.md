@@ -11,29 +11,41 @@ Each checkbox is a proposed PR. Split backend work by platform where hardware va
 [PR #87](https://github.com/BusinessDirt/Mixture/pull/87) merged with all 24 review threads resolved. GitHub reported only Graphify (neutral) on [the final head](https://github.com/BusinessDirt/Mixture/commit/af1bc94). No pull_request Actions run was associated with that SHA. The PR reports earlier passes on separate revisions. There is no evidence of a combined final build. The last commit added an opened-only trigger after the PR was already open.
 
 - [x] **Repair the workflow regression test.** [Matrix tests](Scripts/python/tests/test_workflow_matrix.py) cover missing, all and single-platform inputs, stable check names and native step guards. The workflow now requires XML after tests run and reports cache results.
-- [ ] **Establish a baseline.** Follow the [next PR checklist](.github/BUILD.md#next-pr-baseline) on the next PR and record one complete three-platform run. Keep the opened-only trigger until a separate decision on synchronize.
+- [x] **Establish a baseline.** [PR #88, run 50006255892](https://github.com/BusinessDirt/Mixture/actions/runs/50006255892) matched head `497ec021385abff330d3baccd59f64628a67d418` and checked out merge `58abe5cf047d6701da8a837fd878e521d84e1c2d`. Quick checks passed in 15s. All three jobs passed Build Tests and Run Tests. Each downloaded results.xml reported zero failures and errors. The opened-only trigger remains in place.
+
+| Runner | Duration | Premake cache | Compiler cache | XML tests | First failure |
+| --- | --- | --- | --- | --- | --- |
+| ubuntu-24.04 | 9m 59s | Cold | Cold | 130 | None |
+| windows-2022 | 7m 31s | Cold | n/a | 130 | None |
+| macos-15 | 8m 09s | Cold | n/a | 142 | None |
 
 ## 1. C++23 modernization and source backlog
 
-- [ ] **Align the toolchains.** Check Premake generation and compiler and standard library support on Windows, Linux and macOS. Consolidate the C++20 settings in `Mixture/premake5.lua`, `Opal/premake5.lua` and `vendor/premake/customizations/common_config.lua` into one C++23 policy for Mixture, Opal, Editor and Tests. Leave third-party targets on their supported dialects. Verify generated flags, including Metal Objective-C++ files, and build Editor and run Release Tests on all three platforms.
-- [ ] **Adopt C++23 in focused changes.** Pilot `std::expected` for asset decoding errors and `std::to_underlying` for enum conversions in metadata. Keep public callers and numeric sidecar values compatible. Use library feature checks where support differs. Cover malformed inputs, existing sidecars and successful reloads. Measure hot paths before adopting ranges or changing allocation behavior.
+Local implementation and verification on 18 December 2026. The PR acceptance boxes remain open until the results are recorded in a PR. Windows and Linux still need native builds and tests for this revision. The Phase 0 run predates these changes.
 
-### Source TODOs
+- [ ] **Align the toolchains.** Mixture, Opal, Editor and Tests share [one Premake policy](vendor/premake/customizations/common_config.lua). Premake 5 beta 8 generated C++23 for GCC and Xcode, including Metal Objective-C++, and `stdcpplatest` for VS 2022, which lacks the final C++23 setting. Checked all three configurations for all four targets. Third-party dialects remain unchanged. Build Editor and run Release Tests natively on Windows and Linux to complete verification.
+- [ ] **Adopt C++23 in focused changes.** [Sidecar decoding](Mixture/src/Mixture/Assets/AssetSerializer.cpp) uses `std::expected` internally and `std::to_underlying` for persisted types. Feature checks diagnose unsupported libraries. The public bool API and numeric IDs are unchanged. Tests cover legacy CRLF records, malformed fields, bounded reads, concurrent access and reloads.
 
-A tracked-file scan found 10 TODOs and no FIXMEs outside vendor and Doxygen configuration. Repeat with `git grep -inE 'TODO|FIXME' -- ':!vendor/**' ':!Doxyfile'`. Locations below are relative to the engine unless marked Editor. Line numbers refer to the baseline.
+### Source backlog implementation
 
-| When | Location | Action and acceptance |
-| --- | --- | --- |
-| Before editor tools | Editor ConsolePanel.cpp:17 | Forward logs to a bounded, thread-safe console queue. Verify filtering and clean panel teardown. |
-| Before another backend | Window.hpp:55 | Audit callers of the null GetSwapchain stub. Route presentation through the graphics context and deprecate the stub safely. |
-| Before another backend | RenderFormats.hpp:199 | Replace the permissive blend default with format and device capability checks. Reject unsupported integer and depth targets. |
-| With importers | FileStreamReader.hpp:59 | Add typed reads only for concrete formats. Reject truncated data and oversized lengths. |
-| Independent | Application.cpp:135 | Move memory sampling into platform utilities. Distinguish unavailable data from zero usage. |
-| When a pass needs multiple versions | RenderGraphBuilder.cpp:47 | Document current write semantics first. If versioning is needed, test old and new readers, ordering and lifetime overlap. |
-| With meshes | Vulkan Pipeline.cpp:123 | Support multiple vertex bindings. Draw separate position and attribute streams correctly. |
-| After raster parity | Vulkan Pipeline.cpp:166 | Implement sample count negotiation and resolve. Verify 1x and a supported multisample mode. |
-| After raster parity | Vulkan Pipeline.cpp:175 | Add stencil state and attachment validation with a masked draw fixture. |
-| Measure first | Vulkan Buffer.cpp:27 | Compare mapped writes and staging for frequent updates. Record CPU time and GPU stalls before changing allocation policy. |
+The ten original source items are implemented. The [graphics guide](Tests/GRAPHICS.md) contains hardware test commands and upload measurements.
+
+| Area | Behavior and evidence |
+| --- | --- |
+| Editor console | A synchronized spdlog observer retains 1,024 entries of up to 4,096 bytes each. A worker-thread test checks eviction, filtering and detach. |
+| Window | Presentation already used the graphics context. No caller used the deprecated null swapchain accessor. |
+| Blending | Integer, depth and unknown formats fail eligibility. Vulkan checks optimal tiling features and Metal validates native formats and pipeline creation. |
+| File reads | Sidecar lines are bounded to 4,096 bytes. Short raw reads and oversized records fail. |
+| Memory sampling | Platform utilities return optional resident MiB. The editor and benchmark distinguish unavailable data from zero. |
+| Graph versions | Write retains the original handle. WriteNewVersion creates a separate transient texture. Tests verify reader ordering and overlapping lifetimes. |
+| Vertex input | Location-to-binding maps support independently packed streams. The hardware fixture draws separate position and color buffers. |
+| Multisampling | Device negotiation selects a common count. Graph writes track color resolve targets. The fixture checks single-sample and multisample output. |
+| Stencil | Combined depth/stencil targets support masked comparisons and replacement. The fixture verifies both sides of a scissored mask. |
+| Vulkan uploads | Three trials per path measured CPU submission, fence wait and GPU time on an M2. Integrated GPU uniforms prefer mapped writes with staging fallback. |
+
+### Local checks
+
+On an Apple M2 with Xcode 26 and Apple Clang 17, Release Tests and Editor built. All 152 native tests passed with Metal validation and the Khronos Vulkan validation layer enabled, including the opt-in MoltenVK readback fixture. Normal and shader-recovery editor smoke runs passed. All 45 Python tests passed.
 
 ## 2. Asset pipeline and editor
 

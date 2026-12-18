@@ -18,15 +18,16 @@ using namespace Mixture;
 
 TEST(UUIDTests, ConcurrentGenerationIsSafeAndProducesValidValues)
 {
-    constexpr size_t threadCount = 8;
-    constexpr size_t idsPerThread = 1000;
-    std::unordered_set<uint64_t> values;
-    std::mutex valuesMutex;
-    std::vector<std::thread> workers;
+	constexpr size_t threadCount = 8;
+	constexpr size_t idsPerThread = 1000;
+	std::unordered_set<uint64_t> values;
+	std::mutex valuesMutex;
+	std::vector<std::thread> workers;
 
-    for (size_t thread = 0; thread < threadCount; ++thread)
-    {
-        workers.emplace_back([&]() {
+	for (size_t thread = 0; thread < threadCount; ++thread)
+	{
+		workers.emplace_back([&]()
+							 {
             std::vector<uint64_t> localValues;
             localValues.reserve(idsPerThread);
             for (size_t index = 0; index < idsPerThread; ++index)
@@ -36,90 +37,91 @@ TEST(UUIDTests, ConcurrentGenerationIsSafeAndProducesValidValues)
                 localValues.push_back(static_cast<uint64_t>(id));
             }
             std::lock_guard<std::mutex> lock(valuesMutex);
-            values.insert(localValues.begin(), localValues.end());
-        });
-    }
-    for (auto& worker : workers) worker.join();
+            values.insert(localValues.begin(), localValues.end()); });
+	}
+	for (auto& worker : workers)
+		worker.join();
 
-    EXPECT_EQ(values.size(), threadCount * idsPerThread);
+	EXPECT_EQ(values.size(), threadCount * idsPerThread);
 }
 
 class AssetRegistryTests : public ::testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        AssetRegistry::Get().Clear();
-    }
+	void SetUp() override
+	{
+		AssetRegistry::Get().Clear();
+	}
 
-    void TearDown() override
-    {
-        AssetRegistry::Get().Clear();
-    }
+	void TearDown() override
+	{
+		AssetRegistry::Get().Clear();
+	}
 };
 
 TEST_F(AssetRegistryTests, NoRedirect)
 {
-    std::filesystem::path p("Texture.png");
-    EXPECT_EQ(AssetRegistry::Get().ResolvePath(AssetType::Texture, p), p);
+	std::filesystem::path p("Texture.png");
+	EXPECT_EQ(AssetRegistry::Get().ResolvePath(AssetType::Texture, p), p);
 }
 
 TEST_F(AssetRegistryTests, SimpleRedirect)
 {
-    AssetRegistry::Get().AddRedirector(AssetType::Texture, "Old.png", "New.png");
-    
-    std::filesystem::path resolved = AssetRegistry::Get().ResolvePath(AssetType::Texture, "Old.png");
-    EXPECT_EQ(resolved, std::filesystem::path("New.png"));
+	AssetRegistry::Get().AddRedirector(AssetType::Texture, "Old.png", "New.png");
+
+	std::filesystem::path resolved = AssetRegistry::Get().ResolvePath(AssetType::Texture, "Old.png");
+	EXPECT_EQ(resolved, std::filesystem::path("New.png"));
 }
 
 TEST_F(AssetRegistryTests, ChainedRedirect)
 {
-    AssetRegistry::Get().AddRedirector(AssetType::Texture, "A.png", "B.png");
-    AssetRegistry::Get().AddRedirector(AssetType::Texture, "B.png", "C.png");
+	AssetRegistry::Get().AddRedirector(AssetType::Texture, "A.png", "B.png");
+	AssetRegistry::Get().AddRedirector(AssetType::Texture, "B.png", "C.png");
 
-    std::filesystem::path resolved = AssetRegistry::Get().ResolvePath(AssetType::Texture, "A.png");
-    EXPECT_EQ(resolved, std::filesystem::path("C.png"));
+	std::filesystem::path resolved = AssetRegistry::Get().ResolvePath(AssetType::Texture, "A.png");
+	EXPECT_EQ(resolved, std::filesystem::path("C.png"));
 }
 
 TEST_F(AssetRegistryTests, LoopDetection)
 {
-    // A -> B -> A
-    AssetRegistry::Get().AddRedirector(AssetType::Texture, "A.png", "B.png");
-    AssetRegistry::Get().AddRedirector(AssetType::Texture, "B.png", "A.png");
+	// A -> B -> A
+	AssetRegistry::Get().AddRedirector(AssetType::Texture, "A.png", "B.png");
+	AssetRegistry::Get().AddRedirector(AssetType::Texture, "B.png", "A.png");
 
-    // Should return one of them and not crash, and log an error (which we can't easily verify here without a mock logger)
-    // Based on implementation: 
-    // i=0: A->B
-    // i=1: B->A
-    // ...
-    // i=9: B->A
-    // Returns A
-    
-    std::filesystem::path resolved = AssetRegistry::Get().ResolvePath(AssetType::Texture, "A.png");
-    EXPECT_FALSE(resolved.empty());
+	// Should return one of them and not crash, and log an error (which we can't easily verify here without a mock logger)
+	// Based on implementation:
+	// i=0: A->B
+	// i=1: B->A
+	// ...
+	// i=9: B->A
+	// Returns A
+
+	std::filesystem::path resolved = AssetRegistry::Get().ResolvePath(AssetType::Texture, "A.png");
+	EXPECT_FALSE(resolved.empty());
 }
 
 TEST_F(AssetRegistryTests, TypeSeparation)
 {
-    AssetRegistry::Get().AddRedirector(AssetType::Texture, "X", "Y");
-    
-    // Should not affect Mesh type
-    EXPECT_EQ(AssetRegistry::Get().ResolvePath(AssetType::Mesh, "X"), std::filesystem::path("X"));
-    
-    // Should affect Texture type
-    EXPECT_EQ(AssetRegistry::Get().ResolvePath(AssetType::Texture, "X"), std::filesystem::path("Y"));
+	AssetRegistry::Get().AddRedirector(AssetType::Texture, "X", "Y");
+
+	// Should not affect Mesh type
+	EXPECT_EQ(AssetRegistry::Get().ResolvePath(AssetType::Mesh, "X"), std::filesystem::path("X"));
+
+	// Should affect Texture type
+	EXPECT_EQ(AssetRegistry::Get().ResolvePath(AssetType::Texture, "X"), std::filesystem::path("Y"));
 }
 
 TEST_F(AssetRegistryTests, ConcurrentRegistrationAndReadsAreSafe)
 {
-    constexpr int threadCount = 8;
-    constexpr int assetsPerThread = 64;
-    std::array<std::vector<UUID>, threadCount> ids;
-    std::vector<std::thread> workers;
+	constexpr int threadCount = 8;
+	constexpr int assetsPerThread = 64;
+	std::array<std::vector<UUID>, threadCount> ids;
+	std::vector<std::thread> workers;
 
-    for (int threadIndex = 0; threadIndex < threadCount; ++threadIndex)
-    {
-        workers.emplace_back([threadIndex, &ids]() {
+	for (int threadIndex = 0; threadIndex < threadCount; ++threadIndex)
+	{
+		workers.emplace_back([threadIndex, &ids]()
+							 {
             for (int assetIndex = 0; assetIndex < assetsPerThread; ++assetIndex)
             {
                 AssetMetadata metadata;
@@ -130,655 +132,701 @@ TEST_F(AssetRegistryTests, ConcurrentRegistrationAndReadsAreSafe)
                 AssetRegistry::Get().RegisterAsset(metadata);
                 EXPECT_TRUE(AssetRegistry::Get().Contains(metadata.ID));
                 EXPECT_EQ(AssetRegistry::Get().GetPath(metadata.ID), metadata.FilePath);
-            }
-        });
-    }
-    for (auto& worker : workers) worker.join();
+            } });
+	}
+	for (auto& worker : workers)
+		worker.join();
 
-    EXPECT_EQ(AssetRegistry::Get().GetAssets().size(), threadCount * assetsPerThread);
-    for (const auto& threadIDs : ids)
-        for (UUID id : threadIDs)
-            EXPECT_TRUE(AssetRegistry::Get().Contains(id));
+	EXPECT_EQ(AssetRegistry::Get().GetAssets().size(), threadCount * assetsPerThread);
+	for (const auto& threadIDs : ids)
+		for (UUID id : threadIDs)
+			EXPECT_TRUE(AssetRegistry::Get().Contains(id));
 }
 
 TEST_F(AssetRegistryTests, NormalizedPathIndexSupportsLargeRegistries)
 {
-    constexpr uint64_t assetCount = 10000;
-    for (uint64_t index = 1; index <= assetCount; ++index)
-    {
-        AssetMetadata metadata;
-        metadata.ID = UUID(index);
-        metadata.Type = AssetType::Shader;
-        metadata.FilePath = "Generated/" + std::to_string(index) + ".spv";
-        AssetRegistry::Get().RegisterAsset(metadata);
-    }
+	constexpr uint64_t assetCount = 10000;
+	for (uint64_t index = 1; index <= assetCount; ++index)
+	{
+		AssetMetadata metadata;
+		metadata.ID = UUID(index);
+		metadata.Type = AssetType::Shader;
+		metadata.FilePath = "Generated/" + std::to_string(index) + ".spv";
+		AssetRegistry::Get().RegisterAsset(metadata);
+	}
 
-    for (uint64_t index = 1; index <= assetCount; index += 97)
-    {
-        const auto metadata = AssetRegistry::Get().FindByPath(AssetType::Shader,
-            "Generated/./" + std::to_string(index) + ".spv");
-        EXPECT_EQ(metadata.ID, UUID(index));
-    }
-    EXPECT_FALSE(AssetRegistry::Get().FindByPath(AssetType::Texture, "Generated/1.spv").ID.IsValid());
+	for (uint64_t index = 1; index <= assetCount; index += 97)
+	{
+		const auto metadata = AssetRegistry::Get().FindByPath(AssetType::Shader,
+															  "Generated/./" + std::to_string(index) + ".spv");
+		EXPECT_EQ(metadata.ID, UUID(index));
+	}
+	EXPECT_FALSE(AssetRegistry::Get().FindByPath(AssetType::Texture, "Generated/1.spv").ID.IsValid());
 }
 
 TEST_F(AssetRegistryTests, RejectsConflictingGUIDsAndPaths)
 {
-    const AssetMetadata original{ UUID(101), AssetType::Texture, "Original.png" };
-    EXPECT_TRUE(AssetRegistry::Get().RegisterAsset(original));
-    EXPECT_TRUE(AssetRegistry::Get().RegisterAsset(original));
+	const AssetMetadata original{UUID(101), AssetType::Texture, "Original.png"};
+	EXPECT_TRUE(AssetRegistry::Get().RegisterAsset(original));
+	EXPECT_TRUE(AssetRegistry::Get().RegisterAsset(original));
 
-    EXPECT_FALSE(AssetRegistry::Get().RegisterAsset({ UUID(101), AssetType::Shader, "Other.spv" }));
-    EXPECT_FALSE(AssetRegistry::Get().RegisterAsset({ UUID(202), AssetType::Texture, "Original.png" }));
-    EXPECT_EQ(AssetRegistry::Get().GetMetadata(UUID(101)).FilePath, original.FilePath);
-    EXPECT_FALSE(AssetRegistry::Get().Contains(UUID(202)));
+	EXPECT_FALSE(AssetRegistry::Get().RegisterAsset({UUID(101), AssetType::Shader, "Other.spv"}));
+	EXPECT_FALSE(AssetRegistry::Get().RegisterAsset({UUID(202), AssetType::Texture, "Original.png"}));
+	EXPECT_EQ(AssetRegistry::Get().GetMetadata(UUID(101)).FilePath, original.FilePath);
+	EXPECT_FALSE(AssetRegistry::Get().Contains(UUID(202)));
 }
 
 TEST(FileSystemWatcherTests, LargeTreeScanTracksChangesWithoutSnapshotCopies)
 {
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureWatcher-" + std::to_string(static_cast<uint64_t>(UUID())));
-    std::filesystem::create_directories(root);
-    constexpr size_t fileCount = 1500;
-    for (size_t index = 0; index < fileCount; ++index)
-    {
-        std::ofstream stream(root / (std::to_string(index) + ".asset"));
-        stream << index;
-    }
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureWatcher-" + std::to_string(static_cast<uint64_t>(UUID())));
+	std::filesystem::create_directories(root);
+	constexpr size_t fileCount = 1500;
+	for (size_t index = 0; index < fileCount; ++index)
+	{
+		std::ofstream stream(root / (std::to_string(index) + ".asset"));
+		stream << index;
+	}
 
-    std::atomic<size_t> eventCount = 0;
-    FileSystemWatcher watcher(root, [&eventCount](const std::filesystem::path&, FileAction) { ++eventCount; });
-    ASSERT_EQ(watcher.GetTrackedFileCount(), fileCount);
+	std::atomic<size_t> eventCount = 0;
+	FileSystemWatcher watcher(root, [&eventCount](const std::filesystem::path&, FileAction)
+							  { ++eventCount; });
+	ASSERT_EQ(watcher.GetTrackedFileCount(), fileCount);
 
-    const auto start = std::chrono::steady_clock::now();
-    watcher.ScanOnce();
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    EXPECT_EQ(eventCount, 0u);
-    EXPECT_EQ(watcher.GetTrackedFileCount(), fileCount);
-    EXPECT_LT(elapsed, std::chrono::seconds(5));
+	const auto start = std::chrono::steady_clock::now();
+	watcher.ScanOnce();
+	const auto elapsed = std::chrono::steady_clock::now() - start;
+	EXPECT_EQ(eventCount, 0u);
+	EXPECT_EQ(watcher.GetTrackedFileCount(), fileCount);
+	EXPECT_LT(elapsed, std::chrono::seconds(5));
 
-    std::filesystem::remove(root / "0.asset");
-    {
-        std::ofstream stream(root / "added.asset");
-        stream << "added";
-    }
-    watcher.ScanOnce();
-    EXPECT_EQ(eventCount, 2u);
-    EXPECT_EQ(watcher.GetTrackedFileCount(), fileCount);
-    std::filesystem::remove_all(root);
+	std::filesystem::remove(root / "0.asset");
+	{
+		std::ofstream stream(root / "added.asset");
+		stream << "added";
+	}
+	watcher.ScanOnce();
+	EXPECT_EQ(eventCount, 2u);
+	EXPECT_EQ(watcher.GetTrackedFileCount(), fileCount);
+	std::filesystem::remove_all(root);
 }
 
 // --- AssetManager Tests ---
 
 TEST(AssetFileResolverTests, DefaultResolverPreservesTypedRootAndRejectsEscapes)
 {
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetStrategy-" + std::to_string(static_cast<uint64_t>(UUID())));
-    std::filesystem::create_directories(root / "Shader");
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetStrategy-" + std::to_string(static_cast<uint64_t>(UUID())));
+	std::filesystem::create_directories(root / "Shader");
 
-    const auto resolver = IAssetFileResolver::Create(root);
-    const auto resolved = resolver->Resolve(AssetType::Shader, "Nested/Test.spv");
-    ASSERT_TRUE(resolved.has_value());
-    EXPECT_EQ(*resolved, std::filesystem::weakly_canonical(root / "Shader/Nested/Test.spv"));
-    EXPECT_FALSE(resolver->Resolve(AssetType::Shader, "../../Outside.spv").has_value());
-    EXPECT_FALSE(resolver->Resolve(AssetType::Shader, root / "Shader/Test.spv").has_value());
+	const auto resolver = IAssetFileResolver::Create(root);
+	const auto resolved = resolver->Resolve(AssetType::Shader, "Nested/Test.spv");
+	ASSERT_TRUE(resolved.has_value());
+	EXPECT_EQ(*resolved, std::filesystem::weakly_canonical(root / "Shader/Nested/Test.spv"));
+	EXPECT_FALSE(resolver->Resolve(AssetType::Shader, "../../Outside.spv").has_value());
+	EXPECT_FALSE(resolver->Resolve(AssetType::Shader, root / "Shader/Test.spv").has_value());
 
-    std::filesystem::remove_all(root);
+	std::filesystem::remove_all(root);
 }
 
 class AssetManagerTests : public ::testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // Ensure clean state if possible. 
-        // AssetManager is singleton, so we rely on its internal cleanup or we assume it's fresh enough.
-        // We can call Init/Shutdown to be sure.
-        AssetManager::Get().Init();
-    }
+	void SetUp() override
+	{
+		// Ensure clean state if possible.
+		// AssetManager is singleton, so we rely on its internal cleanup or we assume it's fresh enough.
+		// We can call Init/Shutdown to be sure.
+		AssetManager::Get().Init();
+	}
 
-    void TearDown() override
-    {
-        AssetManager::Get().Shutdown();
-    }
+	void TearDown() override
+	{
+		AssetManager::Get().Shutdown();
+	}
 };
 
 TEST_F(AssetManagerTests, SingletonAccess)
 {
-    AssetManager& am = AssetManager::Get();
-    EXPECT_EQ(&am, &AssetManager::Get());
+	AssetManager& am = AssetManager::Get();
+	EXPECT_EQ(&am, &AssetManager::Get());
 }
 
 TEST_F(AssetManagerTests, DelegatesPathResolutionToConfiguredResolver)
 {
-    class RejectingResolver final : public IAssetFileResolver
-    {
-    public:
-        std::optional<std::filesystem::path> Resolve(
-            AssetType, const std::filesystem::path&) const override
-        {
-            ++Calls;
-            return std::nullopt;
-        }
+	class RejectingResolver final : public IAssetFileResolver
+	{
+	public:
+		std::optional<std::filesystem::path> Resolve(
+			AssetType, const std::filesystem::path&) const override
+		{
+			++Calls;
+			return std::nullopt;
+		}
 
-        mutable size_t Calls = 0;
-    };
+		mutable size_t Calls = 0;
+	};
 
-    auto resolver = CreateRef<RejectingResolver>();
-    AssetManager::Get().SetAssetFileResolver(resolver);
+	auto resolver = CreateRef<RejectingResolver>();
+	AssetManager::Get().SetAssetFileResolver(resolver);
 
-    EXPECT_FALSE(AssetManager::Get().GetAsset(AssetType::Shader, "Test.spv"));
-    EXPECT_EQ(resolver->Calls, 1u);
+	EXPECT_FALSE(AssetManager::Get().GetAsset(AssetType::Shader, "Test.spv"));
+	EXPECT_EQ(resolver->Calls, 1u);
 }
 
 TEST_F(AssetManagerTests, GraphicsAPI)
 {
-    AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
-    EXPECT_EQ(AssetManager::Get().GetGraphicsAPI(), RHI::GraphicsAPI::Vulkan);
-    
-    AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Metal);
-    EXPECT_EQ(AssetManager::Get().GetGraphicsAPI(), RHI::GraphicsAPI::Metal);
+	AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
+	EXPECT_EQ(AssetManager::Get().GetGraphicsAPI(), RHI::GraphicsAPI::Vulkan);
+
+	AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Metal);
+	EXPECT_EQ(AssetManager::Get().GetGraphicsAPI(), RHI::GraphicsAPI::Metal);
 }
 
 TEST_F(AssetManagerTests, LifecycleIsIdempotentAndResetsState)
 {
-    AssetManager& manager = AssetManager::Get();
-    ASSERT_TRUE(manager.IsInitialized());
+	AssetManager& manager = AssetManager::Get();
+	ASSERT_TRUE(manager.IsInitialized());
 
-    manager.Init();
-    EXPECT_TRUE(manager.IsInitialized());
+	manager.Init();
+	EXPECT_TRUE(manager.IsInitialized());
 
-    manager.Shutdown();
-    EXPECT_FALSE(manager.IsInitialized());
-    EXPECT_EQ(manager.GetGraphicsAPI(), RHI::GraphicsAPI::None);
+	manager.Shutdown();
+	EXPECT_FALSE(manager.IsInitialized());
+	EXPECT_EQ(manager.GetGraphicsAPI(), RHI::GraphicsAPI::None);
 
-    manager.Shutdown();
-    manager.Init();
-    EXPECT_TRUE(manager.IsInitialized());
+	manager.Shutdown();
+	manager.Init();
+	EXPECT_TRUE(manager.IsInitialized());
 }
 
 TEST_F(AssetManagerTests, ReloadCallbackRegistrationsAreRemovable)
 {
-    AssetManager& manager = AssetManager::Get();
-    const auto callback = manager.AddReloadCallback([](AssetType, UUID) {});
+	AssetManager& manager = AssetManager::Get();
+	const auto callback = manager.AddReloadCallback([](AssetType, UUID) {});
 
-    EXPECT_TRUE(manager.RemoveReloadCallback(callback));
-    EXPECT_FALSE(manager.RemoveReloadCallback(callback));
+	EXPECT_TRUE(manager.RemoveReloadCallback(callback));
+	EXPECT_FALSE(manager.RemoveReloadCallback(callback));
 }
 
 TEST_F(AssetManagerTests, LoadsAssetsOnOwnedExecutorAndWaitsForIdle)
 {
-    AssetManager& manager = AssetManager::Get();
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetIO-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path shaderDirectory = root / "Shader";
-    const std::filesystem::path shaderPath = shaderDirectory / "ExecutorTest.spv";
+	AssetManager& manager = AssetManager::Get();
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetIO-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path shaderDirectory = root / "Shader";
+	const std::filesystem::path shaderPath = shaderDirectory / "ExecutorTest.spv";
 
-    std::filesystem::create_directories(shaderDirectory);
-    {
-        const std::array<char, 4> bytecode{ 0x03, 0x02, 0x23, 0x07 };
-        std::ofstream stream(shaderPath, std::ios::binary);
-        stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
-    }
+	std::filesystem::create_directories(shaderDirectory);
+	{
+		const std::array<char, 4> bytecode{0x03, 0x02, 0x23, 0x07};
+		std::ofstream stream(shaderPath, std::ios::binary);
+		stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
+	}
 
-    manager.SetAssetRoot(root);
-    const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    ASSERT_TRUE(pending.ID.IsValid());
-    EXPECT_EQ(pending.Magic, 0u);
+	manager.SetAssetRoot(root);
+	const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+	ASSERT_TRUE(pending.ID.IsValid());
+	EXPECT_EQ(pending.Magic, 0u);
 
-    manager.WaitForIdle();
+	manager.WaitForIdle();
 
-    const AssetHandle loaded = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    ASSERT_TRUE(loaded);
-    Ref<ShaderAsset> shader = manager.GetResource<ShaderAsset>(loaded);
-    ASSERT_NE(shader, nullptr);
-    EXPECT_EQ(shader->GetBufferSize(), 4u);
-    EXPECT_EQ(manager.GetResource<TextureAsset>(loaded), nullptr);
+	const AssetHandle loaded = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+	ASSERT_TRUE(loaded);
+	Ref<ShaderAsset> shader = manager.GetResource<ShaderAsset>(loaded);
+	ASSERT_NE(shader, nullptr);
+	EXPECT_EQ(shader->GetBufferSize(), 4u);
+	EXPECT_EQ(manager.GetResource<TextureAsset>(loaded), nullptr);
 
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
 }
 
 TEST_F(AssetManagerTests, ShutdownJoinsActiveReadsBeforeReturning)
 {
-    AssetManager& manager = AssetManager::Get();
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetShutdown-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path shaderDirectory = root / "Shader";
-    const std::filesystem::path shaderPath = shaderDirectory / "Large.spv";
-    std::filesystem::create_directories(shaderDirectory);
-    {
-        std::ofstream stream(shaderPath, std::ios::binary);
-        stream.seekp((32 * 1024 * 1024) - 1);
-        stream.put('\0');
-    }
+	AssetManager& manager = AssetManager::Get();
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetShutdown-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path shaderDirectory = root / "Shader";
+	const std::filesystem::path shaderPath = shaderDirectory / "Large.spv";
+	std::filesystem::create_directories(shaderDirectory);
+	{
+		std::ofstream stream(shaderPath, std::ios::binary);
+		stream.seekp((32 * 1024 * 1024) - 1);
+		stream.put('\0');
+	}
 
-    std::atomic<size_t> callbackCount = 0;
-    manager.AddReloadCallback([&callbackCount](AssetType, UUID) { ++callbackCount; });
-    manager.SetAssetRoot(root);
-    const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    ASSERT_TRUE(pending.ID.IsValid());
+	std::atomic<size_t> callbackCount = 0;
+	manager.AddReloadCallback([&callbackCount](AssetType, UUID)
+							  { ++callbackCount; });
+	manager.SetAssetRoot(root);
+	const AssetHandle pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+	ASSERT_TRUE(pending.ID.IsValid());
 
-    manager.Shutdown();
-    const size_t callbacksAtShutdown = callbackCount.load();
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	manager.Shutdown();
+	const size_t callbacksAtShutdown = callbackCount.load();
+	std::this_thread::sleep_for(std::chrono::milliseconds(20));
 
-    EXPECT_FALSE(manager.IsInitialized());
-    EXPECT_FALSE(manager.IsAssetLoaded(pending.ID));
-    EXPECT_EQ(callbackCount.load(), callbacksAtShutdown);
-    std::filesystem::remove_all(root);
+	EXPECT_FALSE(manager.IsInitialized());
+	EXPECT_FALSE(manager.IsAssetLoaded(pending.ID));
+	EXPECT_EQ(callbackCount.load(), callbacksAtShutdown);
+	std::filesystem::remove_all(root);
 }
 
 TEST_F(AssetManagerTests, HotReloadKeepsExistingHandleValid)
 {
-    auto& manager = AssetManager::Get();
-    const auto root = std::filesystem::temp_directory_path()
-        / ("MixtureHotReloadHandle-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const auto shaderDir = root / "Shader";
-    const auto shaderPath = shaderDir / "Stable.spv";
-    std::filesystem::create_directories(shaderDir);
-    {
-        std::ofstream stream(shaderPath, std::ios::binary);
-        const std::array<char, 4> bytes{ 3, 2, 35, 7 };
-        stream.write(bytes.data(), bytes.size());
-    }
+	auto& manager = AssetManager::Get();
+	const auto root = std::filesystem::temp_directory_path() / ("MixtureHotReloadHandle-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const auto shaderDir = root / "Shader";
+	const auto shaderPath = shaderDir / "Stable.spv";
+	std::filesystem::create_directories(shaderDir);
+	{
+		std::ofstream stream(shaderPath, std::ios::binary);
+		const std::array<char, 4> bytes{3, 2, 35, 7};
+		stream.write(bytes.data(), bytes.size());
+	}
 
-    manager.SetAssetRoot(root);
-    const auto pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    ASSERT_TRUE(pending.ID.IsValid());
-    manager.WaitForIdle();
-    const auto handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    ASSERT_NE(handle.Magic, 0u);
-    auto initial = manager.GetResource<ShaderAsset>(handle);
-    ASSERT_TRUE(initial);
-    ASSERT_EQ(initial->GetBufferSize(), 4u);
+	manager.SetAssetRoot(root);
+	const auto pending = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+	ASSERT_TRUE(pending.ID.IsValid());
+	manager.WaitForIdle();
+	const auto handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
+	ASSERT_NE(handle.Magic, 0u);
+	auto initial = manager.GetResource<ShaderAsset>(handle);
+	ASSERT_TRUE(initial);
+	ASSERT_EQ(initial->GetBufferSize(), 4u);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
-    {
-        std::ofstream stream(shaderPath, std::ios::binary | std::ios::trunc);
-        const std::array<char, 8> bytes{ 3, 2, 35, 7, 1, 0, 0, 0 };
-        stream.write(bytes.data(), bytes.size());
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(650));
-    manager.WaitForIdle();
+	std::this_thread::sleep_for(std::chrono::milliseconds(600));
+	{
+		std::ofstream stream(shaderPath, std::ios::binary | std::ios::trunc);
+		const std::array<char, 8> bytes{3, 2, 35, 7, 1, 0, 0, 0};
+		stream.write(bytes.data(), bytes.size());
+	}
+	std::this_thread::sleep_for(std::chrono::milliseconds(650));
+	manager.WaitForIdle();
 
-    auto reloaded = manager.GetResource<ShaderAsset>(handle);
-    ASSERT_TRUE(reloaded);
-    EXPECT_EQ(reloaded->GetBufferSize(), 8u);
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
+	auto reloaded = manager.GetResource<ShaderAsset>(handle);
+	ASSERT_TRUE(reloaded);
+	EXPECT_EQ(reloaded->GetBufferSize(), 8u);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
 }
 
 TEST_F(AssetManagerTests, ConcurrentRequestsShareOneCacheEntry)
 {
-    AssetManager& manager = AssetManager::Get();
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetCache-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path shaderDirectory = root / "Shader";
-    const std::filesystem::path shaderPath = shaderDirectory / "Shared.spv";
-    std::filesystem::create_directories(shaderDirectory);
-    {
-        const std::array<char, 4> bytecode{ 0x03, 0x02, 0x23, 0x07 };
-        std::ofstream stream(shaderPath, std::ios::binary);
-        stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
-    }
-    AssetMetadata metadata;
-    metadata.ID = UUID();
-    metadata.Type = AssetType::Shader;
-    metadata.FilePath = shaderPath;
-    AssetSerializer::WriteMetadata(metadata);
+	AssetManager& manager = AssetManager::Get();
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetCache-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path shaderDirectory = root / "Shader";
+	const std::filesystem::path shaderPath = shaderDirectory / "Shared.spv";
+	std::filesystem::create_directories(shaderDirectory);
+	{
+		const std::array<char, 4> bytecode{0x03, 0x02, 0x23, 0x07};
+		std::ofstream stream(shaderPath, std::ios::binary);
+		stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
+	}
+	AssetMetadata metadata;
+	metadata.ID = UUID();
+	metadata.Type = AssetType::Shader;
+	metadata.FilePath = shaderPath;
+	AssetSerializer::WriteMetadata(metadata);
 
-    manager.SetAssetRoot(root);
-    std::array<AssetHandle, 16> handles;
-    std::vector<std::thread> workers;
-    for (auto& handle : handles)
-        workers.emplace_back([&manager, &handle, &shaderPath]() {
-            handle = manager.GetAsset(AssetType::Shader, shaderPath.filename());
-        });
-    for (auto& worker : workers) worker.join();
+	manager.SetAssetRoot(root);
+	std::array<AssetHandle, 16> handles;
+	std::vector<std::thread> workers;
+	for (auto& handle : handles)
+		workers.emplace_back([&manager, &handle, &shaderPath]()
+							 { handle = manager.GetAsset(AssetType::Shader, shaderPath.filename()); });
+	for (auto& worker : workers)
+		worker.join();
 
-    for (const AssetHandle handle : handles)
-        EXPECT_EQ(handle.ID, metadata.ID);
-    manager.WaitForIdle();
-    EXPECT_TRUE(manager.IsAssetLoaded(metadata.ID));
+	for (const AssetHandle handle : handles)
+		EXPECT_EQ(handle.ID, metadata.ID);
+	manager.WaitForIdle();
+	EXPECT_TRUE(manager.IsAssetLoaded(metadata.ID));
 
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
 }
 
 TEST_F(AssetManagerTests, RejectsPathsOutsideAssetTypeRoot)
 {
-    AssetManager& manager = AssetManager::Get();
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetBoundary-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path outside = root.parent_path() / (root.filename().string() + "-outside.spv");
-    std::filesystem::create_directories(root / "Shader");
-    {
-        std::ofstream stream(outside, std::ios::binary);
-        stream << "outside";
-    }
+	AssetManager& manager = AssetManager::Get();
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetBoundary-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path outside = root.parent_path() / (root.filename().string() + "-outside.spv");
+	std::filesystem::create_directories(root / "Shader");
+	{
+		std::ofstream stream(outside, std::ios::binary);
+		stream << "outside";
+	}
 
-    manager.SetAssetRoot(root);
-    EXPECT_FALSE(manager.GetAsset(AssetType::Shader, outside));
-    EXPECT_FALSE(manager.GetAsset(AssetType::Shader, "../../" + outside.filename().string()));
+	manager.SetAssetRoot(root);
+	EXPECT_FALSE(manager.GetAsset(AssetType::Shader, outside));
+	EXPECT_FALSE(manager.GetAsset(AssetType::Shader, "../../" + outside.filename().string()));
 
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
-    std::filesystem::remove(outside);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
+	std::filesystem::remove(outside);
 }
 
 TEST_F(AssetManagerTests, RejectsSymlinkEscapesWhenSupported)
 {
-    AssetManager& manager = AssetManager::Get();
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetSymlink-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path outside = root.parent_path() / (root.filename().string() + "-outside.spv");
-    const std::filesystem::path link = root / "Shader" / "Escaped.spv";
-    std::filesystem::create_directories(root / "Shader");
-    {
-        std::ofstream stream(outside, std::ios::binary);
-        stream << "outside";
-    }
-    std::error_code error;
-    std::filesystem::create_symlink(outside, link, error);
-    if (error)
-    {
-        std::filesystem::remove_all(root);
-        std::filesystem::remove(outside);
-        GTEST_SKIP() << "Symbolic links are unavailable: " << error.message();
-    }
+	AssetManager& manager = AssetManager::Get();
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetSymlink-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path outside = root.parent_path() / (root.filename().string() + "-outside.spv");
+	const std::filesystem::path link = root / "Shader" / "Escaped.spv";
+	std::filesystem::create_directories(root / "Shader");
+	{
+		std::ofstream stream(outside, std::ios::binary);
+		stream << "outside";
+	}
+	std::error_code error;
+	std::filesystem::create_symlink(outside, link, error);
+	if (error)
+	{
+		std::filesystem::remove_all(root);
+		std::filesystem::remove(outside);
+		GTEST_SKIP() << "Symbolic links are unavailable: " << error.message();
+	}
 
-    manager.SetAssetRoot(root);
-    EXPECT_FALSE(manager.GetAsset(AssetType::Shader, link.filename()));
+	manager.SetAssetRoot(root);
+	EXPECT_FALSE(manager.GetAsset(AssetType::Shader, link.filename()));
 
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
-    std::filesystem::remove(outside);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
+	std::filesystem::remove(outside);
 }
 
 TEST_F(AssetManagerTests, SteadyStateLookupAvoidsMetadataFileAccess)
 {
-    AssetManager& manager = AssetManager::Get();
-    const std::filesystem::path root = std::filesystem::temp_directory_path()
-        / ("MixtureAssetLookup-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path shaderDirectory = root / "Shader";
-    const std::filesystem::path shaderPath = shaderDirectory / "Cached.spv";
-    std::filesystem::create_directories(shaderDirectory);
-    {
-        const std::array<char, 4> bytecode{ 0x03, 0x02, 0x23, 0x07 };
-        std::ofstream stream(shaderPath, std::ios::binary);
-        stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
-    }
+	AssetManager& manager = AssetManager::Get();
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("MixtureAssetLookup-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path shaderDirectory = root / "Shader";
+	const std::filesystem::path shaderPath = shaderDirectory / "Cached.spv";
+	std::filesystem::create_directories(shaderDirectory);
+	{
+		const std::array<char, 4> bytecode{0x03, 0x02, 0x23, 0x07};
+		std::ofstream stream(shaderPath, std::ios::binary);
+		stream.write(bytecode.data(), static_cast<std::streamsize>(bytecode.size()));
+	}
 
-    manager.SetAssetRoot(root);
-    manager.GetAsset(AssetType::Shader, shaderPath.filename());
-    manager.WaitForIdle();
-    const uint64_t coldPathAccesses = manager.GetMetadataFileAccessCount();
-    ASSERT_GT(coldPathAccesses, 0u);
+	manager.SetAssetRoot(root);
+	manager.GetAsset(AssetType::Shader, shaderPath.filename());
+	manager.WaitForIdle();
+	const uint64_t coldPathAccesses = manager.GetMetadataFileAccessCount();
+	ASSERT_GT(coldPathAccesses, 0u);
 
-    for (int frame = 0; frame < 1000; ++frame)
-        EXPECT_TRUE(manager.GetAsset(AssetType::Shader, shaderPath.filename()));
-    EXPECT_EQ(manager.GetMetadataFileAccessCount(), coldPathAccesses);
+	for (int frame = 0; frame < 1000; ++frame)
+		EXPECT_TRUE(manager.GetAsset(AssetType::Shader, shaderPath.filename()));
+	EXPECT_EQ(manager.GetMetadataFileAccessCount(), coldPathAccesses);
 
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
 }
 
 // --- AssetSerializer Metadata Tests ---
 
+TEST(AssetSerializerTests, PublishesSidecarsByReplacement)
+{
+	const auto root = std::filesystem::temp_directory_path() / ("MixturePublish-" + std::to_string(static_cast<uint64_t>(UUID())));
+	ASSERT_TRUE(std::filesystem::create_directory(root));
+	const auto path = root / "asset";
+	const auto sidecar = root / "asset.meta";
+	ASSERT_TRUE(AssetSerializer::WriteMetadata({UUID(42), AssetType::Texture, path}));
+	// A hard link keeps an independent view of the previously published file.
+	std::filesystem::create_hard_link(sidecar, root / "snapshot.meta");
+	ASSERT_TRUE(AssetSerializer::WriteMetadata({UUID(43), AssetType::Texture, path}));
+	AssetMetadata result;
+	ASSERT_TRUE(AssetSerializer::TryLoadMetadata(root / "snapshot", result));
+	EXPECT_EQ(result.ID, UUID(42));
+	ASSERT_TRUE(AssetSerializer::TryLoadMetadata(path, result));
+	EXPECT_EQ(result.ID, UUID(43));
+	std::filesystem::remove(sidecar);
+	std::filesystem::create_directory(sidecar);
+	EXPECT_FALSE(AssetSerializer::WriteMetadata({UUID(44), AssetType::Texture, path}));
+	EXPECT_TRUE(std::filesystem::is_directory(sidecar));
+	EXPECT_EQ(std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}), 2);
+	std::filesystem::remove_all(root);
+}
+
 TEST(AssetSerializerTests, MetadataRoundTrip)
 {
-    AssetMetadata metadata;
-    metadata.ID = UUID(); // Generates random
-    metadata.Type = AssetType::Texture;
-    metadata.FilePath = "Assets/Test.png";
-    
-    std::filesystem::path metaPath = "Assets/Test.png.meta";
-    
-    // Ensure directory exists if needed (here we assume current dir is writable or Assets/ exists)
-    // Actually, let's use a temp path
-    std::filesystem::path tempPath = std::filesystem::temp_directory_path() / "MixtureTest.png";
-    metadata.FilePath = tempPath;
-    
-    // Write
-    AssetSerializer::WriteMetadata(metadata);
-    
-    std::filesystem::path metaFile = tempPath;
-    metaFile += ".meta";
-    
-    EXPECT_TRUE(std::filesystem::exists(metaFile));
-    
-    // Read
-    AssetMetadata readMetadata;
-    bool success = AssetSerializer::TryLoadMetadata(tempPath, readMetadata);
-    EXPECT_TRUE(success);
-    EXPECT_EQ(readMetadata.ID, metadata.ID);
-    EXPECT_EQ(readMetadata.Type, metadata.Type);
-    
-    // Cleanup
-    if (std::filesystem::exists(metaFile))
-        std::filesystem::remove(metaFile);
+	AssetMetadata metadata;
+	metadata.ID = UUID(); // Generates random
+	metadata.Type = AssetType::Texture;
+	metadata.FilePath = "Assets/Test.png";
+
+	std::filesystem::path metaPath = "Assets/Test.png.meta";
+
+	// Ensure directory exists if needed (here we assume current dir is writable or Assets/ exists)
+	// Actually, let's use a temp path
+	std::filesystem::path tempPath = std::filesystem::temp_directory_path() / "MixtureTest.png";
+	metadata.FilePath = tempPath;
+
+	// Write
+	AssetSerializer::WriteMetadata(metadata);
+
+	std::filesystem::path metaFile = tempPath;
+	metaFile += ".meta";
+
+	EXPECT_TRUE(std::filesystem::exists(metaFile));
+
+	// Read
+	AssetMetadata readMetadata;
+	bool success = AssetSerializer::TryLoadMetadata(tempPath, readMetadata);
+	EXPECT_TRUE(success);
+	EXPECT_EQ(readMetadata.ID, metadata.ID);
+	EXPECT_EQ(readMetadata.Type, metadata.Type);
+
+	// Cleanup
+	if (std::filesystem::exists(metaFile))
+		std::filesystem::remove(metaFile);
 }
 
 TEST(AssetSerializerTests, ResolveMetadataDoesNotOverlapSidecarWrites)
 {
-    const auto assetPath = std::filesystem::temp_directory_path()
-        / ("MixtureMetadataLock-" + std::to_string(static_cast<uint64_t>(UUID())) + ".spv");
-    {
-        std::ofstream asset(assetPath, std::ios::binary);
-        asset << "shader";
-    }
-    AssetMetadata first{ UUID(), AssetType::Shader, assetPath };
-    AssetMetadata second{ UUID(), AssetType::Shader, assetPath };
-    ASSERT_TRUE(AssetSerializer::WriteMetadata(first));
+	const auto assetPath = std::filesystem::temp_directory_path() / ("MixtureMetadataLock-" + std::to_string(static_cast<uint64_t>(UUID())) + ".spv");
+	{
+		std::ofstream asset(assetPath, std::ios::binary);
+		asset << "shader";
+	}
+	AssetMetadata first{UUID(), AssetType::Shader, assetPath};
+	AssetMetadata second{UUID(), AssetType::Shader, assetPath};
+	ASSERT_TRUE(AssetSerializer::WriteMetadata(first));
 
-    std::atomic<bool> start = false;
-    std::atomic<int> failures = 0;
-    std::thread writer([&] {
+	std::atomic<bool> start = false;
+	std::atomic<int> failures = 0;
+	std::thread writer([&]
+					   {
         while (!start.load()) std::this_thread::yield();
         for (int i = 0; i < 2000; ++i)
-            if (!AssetSerializer::WriteMetadata((i & 1) ? first : second)) ++failures;
-    });
-    std::thread reader([&] {
+            if (!AssetSerializer::WriteMetadata((i & 1) ? first : second)) ++failures; });
+	std::thread reader([&]
+					   {
         while (!start.load()) std::this_thread::yield();
         for (int i = 0; i < 2000; ++i)
         {
             AssetMetadata resolved;
-            if (!AssetSerializer::ResolveMetadata(assetPath, AssetType::Shader, resolved)
-                || (resolved.ID != first.ID && resolved.ID != second.ID))
+            const bool success = (i & 1) ? AssetSerializer::TryLoadMetadata(assetPath, resolved)
+                : AssetSerializer::ResolveMetadata(assetPath, AssetType::Shader, resolved);
+            if (!success || (resolved.ID != first.ID && resolved.ID != second.ID))
                 ++failures;
-        }
-    });
-    start.store(true);
-    writer.join();
-    reader.join();
-    EXPECT_EQ(failures.load(), 0);
-    std::filesystem::remove(assetPath);
-    std::filesystem::remove(std::filesystem::path(assetPath.string() + ".meta"));
+        } });
+	start.store(true);
+	writer.join();
+	reader.join();
+	EXPECT_EQ(failures.load(), 0);
+	std::filesystem::remove(assetPath);
+	std::filesystem::remove(std::filesystem::path(assetPath.string() + ".meta"));
+}
+
+TEST(AssetSerializerTests, LegacyNumericRecordsSurviveFailedDecoding)
+{
+	const auto path = std::filesystem::temp_directory_path() / ("MixtureLegacy-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const auto sidecar = path.string() + ".meta";
+	std::ofstream(sidecar, std::ios::binary) << "GUID=42\r\nType=1";
+	AssetMetadata metadata;
+	ASSERT_TRUE(AssetSerializer::TryLoadMetadata(path, metadata));
+	EXPECT_EQ(metadata.Type, AssetType::Texture);
+	EXPECT_EQ(metadata.ID, UUID(42));
+	std::ofstream(sidecar) << "GUID=43\nType=2\n"
+						   << std::string(4097, 'x');
+	EXPECT_FALSE(AssetSerializer::TryLoadMetadata(path, metadata));
+	EXPECT_EQ(metadata.Type, AssetType::Texture);
+	EXPECT_EQ(metadata.ID, UUID(42));
+	ASSERT_TRUE(AssetSerializer::WriteMetadata(metadata));
+	std::ifstream input(sidecar);
+	std::string line;
+	std::getline(input, line);
+	EXPECT_EQ(line, "GUID=42");
+	std::getline(input, line);
+	EXPECT_EQ(line, "Type=1");
+	input.close();
+	std::filesystem::remove(sidecar);
 }
 
 TEST(AssetSerializerTests, RejectsMalformedMissingAndOutOfRangeMetadata)
 {
-    const std::filesystem::path assetPath = std::filesystem::temp_directory_path()
-        / ("MixtureInvalidMetadata-" + std::to_string(static_cast<uint64_t>(UUID())));
-    const std::filesystem::path metadataPath = assetPath.string() + ".meta";
-    AssetMetadata metadata;
+	const std::filesystem::path assetPath = std::filesystem::temp_directory_path() / ("MixtureInvalidMetadata-" + std::to_string(static_cast<uint64_t>(UUID())));
+	const std::filesystem::path metadataPath = assetPath.string() + ".meta";
+	AssetMetadata metadata;
 
-    {
-        std::ofstream stream(metadataPath);
-        stream << "GUID=not-a-number\nType=1\n";
-    }
-    EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
+	{
+		std::ofstream stream(metadataPath);
+		stream << "GUID=not-a-number\nType=1\n";
+	}
+	EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
 
-    {
-        std::ofstream stream(metadataPath);
-        stream << "GUID=42\n";
-    }
-    EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
+	{
+		std::ofstream stream(metadataPath);
+		stream << "GUID=42\n";
+	}
+	EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
 
-    {
-        std::ofstream stream(metadataPath);
-        stream << "GUID=42\nType=255\n";
-    }
-    EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
+	{
+		std::ofstream stream(metadataPath);
+		stream << "GUID=42\nType=255\n";
+	}
+	EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
 
-    {
-        std::ofstream stream(metadataPath);
-        stream << "GUID=42\nGUID=43\nType=1\n";
-    }
-    EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
-    std::filesystem::remove(metadataPath);
+	{
+		std::ofstream stream(metadataPath);
+		stream << "GUID=42\nGUID=43\nType=1\n";
+	}
+	EXPECT_FALSE(AssetSerializer::TryLoadMetadata(assetPath, metadata));
+	std::filesystem::remove(metadataPath);
 }
 
 TEST(FileStreamReaderTests, ReportsCompleteAndFailedReads)
 {
-    const std::filesystem::path path = std::filesystem::temp_directory_path()
-        / ("MixtureFileReader-" + std::to_string(static_cast<uint64_t>(UUID())));
-    {
-        std::ofstream stream(path, std::ios::binary);
-        stream << "abcd";
-    }
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / ("MixtureFileReader-" + std::to_string(static_cast<uint64_t>(UUID())));
+	{
+		std::ofstream stream(path, std::ios::binary);
+		stream << "abcd";
+	}
 
-    Vector<char> data;
-    {
-        FileStreamReader reader(path);
-        EXPECT_EQ(reader.GetFileSize(), 4u);
-        EXPECT_TRUE(reader.ReadBuffer(data));
-        EXPECT_EQ(data, (Vector<char>{ 'a', 'b', 'c', 'd' }));
+	Vector<char> data;
+	{
+		FileStreamReader bounded(path);
+		EXPECT_EQ(bounded.ReadLine(3).error(), std::errc::message_size);
+		FileStreamReader truncated(path);
+		char bytes[5];
+		EXPECT_FALSE(truncated.ReadRaw(bytes, sizeof(bytes)));
+		FileStreamReader reader(path);
+		EXPECT_EQ(reader.GetFileSize(), 4u);
+		EXPECT_TRUE(reader.ReadBuffer(data));
+		EXPECT_EQ(data, (Vector<char>{'a', 'b', 'c', 'd'}));
 
-        FileStreamReader missing(path.string() + ".missing");
-        EXPECT_EQ(missing.GetFileSize(), 0u);
-        EXPECT_FALSE(missing.ReadBuffer(data));
-    }
-    std::filesystem::remove(path);
+		FileStreamReader missing(path.string() + ".missing");
+		EXPECT_EQ(missing.GetFileSize(), 0u);
+		EXPECT_FALSE(missing.ReadBuffer(data));
+	}
+	std::filesystem::remove(path);
 }
 
 // --- Asset Types Tests ---
 
 TEST(AssetTypeTests, TextureAsset)
 {
-    UUID id;
-    std::vector<uint8_t> data = { 255, 0, 0, 255 }; // Red pixel
-    TextureAsset texture(id, "TestTex", 1, 1, RHI::Format::R8G8B8A8_UNORM, data);
-    
-    EXPECT_EQ(texture.GetID(), id);
-    EXPECT_EQ(texture.GetName(), "TestTex");
-    EXPECT_EQ(texture.GetWidth(), 1);
-    EXPECT_EQ(texture.GetHeight(), 1);
-    EXPECT_EQ(texture.GetFormat(), RHI::Format::R8G8B8A8_UNORM);
-    EXPECT_EQ(texture.GetDataSize(), 4);
-    
-    // Check const void* access
-    const uint8_t* ptr = static_cast<const uint8_t*>(texture.GetData());
-    EXPECT_EQ(ptr[0], 255);
+	UUID id;
+	std::vector<uint8_t> data = {255, 0, 0, 255}; // Red pixel
+	TextureAsset texture(id, "TestTex", 1, 1, RHI::Format::R8G8B8A8_UNORM, data);
+
+	EXPECT_EQ(texture.GetID(), id);
+	EXPECT_EQ(texture.GetName(), "TestTex");
+	EXPECT_EQ(texture.GetWidth(), 1);
+	EXPECT_EQ(texture.GetHeight(), 1);
+	EXPECT_EQ(texture.GetFormat(), RHI::Format::R8G8B8A8_UNORM);
+	EXPECT_EQ(texture.GetDataSize(), 4);
+
+	// Check const void* access
+	const uint8_t* ptr = static_cast<const uint8_t*>(texture.GetData());
+	EXPECT_EQ(ptr[0], 255);
 }
 
 TEST(AssetTypeTests, ShaderAsset)
 {
-    UUID id;
-    std::vector<uint8_t> bytecode = { 0xDE, 0xAD, 0xBE, 0xEF };
-    ShaderAsset shader(id, "TestShader", bytecode, {});
-    
-    EXPECT_EQ(shader.GetID(), id);
-    EXPECT_EQ(shader.GetName(), "TestShader");
-    EXPECT_TRUE(shader.IsValid());
-    EXPECT_EQ(shader.GetBufferSize(), 4);
-    
-    const uint8_t* ptr = static_cast<const uint8_t*>(shader.GetBufferPointer());
-    EXPECT_EQ(ptr[0], 0xDE);
+	UUID id;
+	std::vector<uint8_t> bytecode = {0xDE, 0xAD, 0xBE, 0xEF};
+	ShaderAsset shader(id, "TestShader", bytecode, {});
+
+	EXPECT_EQ(shader.GetID(), id);
+	EXPECT_EQ(shader.GetName(), "TestShader");
+	EXPECT_TRUE(shader.IsValid());
+	EXPECT_EQ(shader.GetBufferSize(), 4);
+
+	const uint8_t* ptr = static_cast<const uint8_t*>(shader.GetBufferPointer());
+	EXPECT_EQ(ptr[0], 0xDE);
 }
 
 // --- Shader Compiler Tests ---
 
 TEST_F(AssetManagerTests, ShaderCompilerProducesValidOutputWhenAvailable)
 {
-    if (!ShaderCompiler::IsAvailable())
-        GTEST_SKIP() << "Slang runtime is unavailable";
+	if (!ShaderCompiler::IsAvailable())
+		GTEST_SKIP() << "Slang runtime is unavailable";
 
-    AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
-    std::string source = R"(
+	AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
+	std::string source = R"(
         [shader("vertex")]
         float4 main(float4 position : POSITION) : SV_Position { return position; }
     )";
 
-    const auto result = ShaderCompiler::CompileDetailed(source);
-    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
-    const auto& spirv = result.Bytecode;
-    ASSERT_EQ(spirv.size() % sizeof(uint32_t), 0u);
-    uint32_t magic = 0;
-    std::memcpy(&magic, spirv.data(), sizeof(magic));
-    EXPECT_EQ(magic, 0x07230203u);
+	const auto result = ShaderCompiler::CompileDetailed(source);
+	ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+	const auto& spirv = result.Bytecode;
+	ASSERT_EQ(spirv.size() % sizeof(uint32_t), 0u);
+	uint32_t magic = 0;
+	std::memcpy(&magic, spirv.data(), sizeof(magic));
+	EXPECT_EQ(magic, 0x07230203u);
 
-    const auto& reflection = result.Reflection;
-    ASSERT_TRUE(reflection.EntryPoints.contains(RHI::ShaderStage::Vertex));
-    EXPECT_EQ(reflection.EntryPoints.at(RHI::ShaderStage::Vertex), "main");
+	const auto& reflection = result.Reflection;
+	ASSERT_TRUE(reflection.EntryPoints.contains(RHI::ShaderStage::Vertex));
+	EXPECT_EQ(reflection.EntryPoints.at(RHI::ShaderStage::Vertex), "main");
 }
 
 TEST_F(AssetManagerTests, ShaderCompilerProducesVulkanAndD3D12Bytecode)
 {
-    if (!ShaderCompiler::IsAvailable())
-        GTEST_SKIP() << "Slang runtime is unavailable";
+	if (!ShaderCompiler::IsAvailable())
+		GTEST_SKIP() << "Slang runtime is unavailable";
 
-    const std::string source = R"(
+	const std::string source = R"(
         [shader("compute")]
         [numthreads(1, 1, 1)]
         void main(uint3 dispatchThreadID : SV_DispatchThreadID) {}
     )";
 
-    for (const RHI::GraphicsAPI api : {
-             RHI::GraphicsAPI::Vulkan,
-             RHI::GraphicsAPI::D3D12,
-         })
-    {
-        const auto result = ShaderCompiler::CompileDetailed(source, api);
-        ASSERT_TRUE(result.Succeeded()) << "API " << static_cast<int>(api) << ": " << result.Diagnostics;
-        EXPECT_FALSE(result.Bytecode.empty());
-    }
+	for (const RHI::GraphicsAPI api : {
+			 RHI::GraphicsAPI::Vulkan,
+			 RHI::GraphicsAPI::D3D12,
+		 })
+	{
+		const auto result = ShaderCompiler::CompileDetailed(source, api);
+		ASSERT_TRUE(result.Succeeded()) << "API " << static_cast<int>(api) << ": " << result.Diagnostics;
+		EXPECT_FALSE(result.Bytecode.empty());
+	}
 }
 
 TEST_F(AssetManagerTests, ShaderCompilerProducesMetalSourceAndReflection)
 {
-    if (!ShaderCompiler::IsAvailable())
-        GTEST_SKIP() << "Slang runtime is unavailable";
+	if (!ShaderCompiler::IsAvailable())
+		GTEST_SKIP() << "Slang runtime is unavailable";
 
-    const auto result = ShaderCompiler::CompileDetailed(R"(
+	const auto result = ShaderCompiler::CompileDetailed(R"(
         [shader("compute")]
         [numthreads(1, 1, 1)]
         void main(uint3 dispatchThreadID : SV_DispatchThreadID) {}
-    )", RHI::GraphicsAPI::Metal);
+    )",
+														RHI::GraphicsAPI::Metal);
 
-    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
-    EXPECT_TRUE(result.Reflection.EntryPoints.contains(RHI::ShaderStage::Compute));
+	ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+	EXPECT_TRUE(result.Reflection.EntryPoints.contains(RHI::ShaderStage::Compute));
 }
 
 TEST(ShaderCompilerTests, RejectsCompilationWithoutATargetAPI)
 {
-    const auto result = ShaderCompiler::CompileDetailed("[shader(\"compute\")] void main() {}", RHI::GraphicsAPI::None);
-    EXPECT_FALSE(result.Succeeded());
-    EXPECT_TRUE(result.Bytecode.empty());
-    EXPECT_EQ(result.Diagnostics, "No valid RHI::GraphicsAPI was selected");
+	const auto result = ShaderCompiler::CompileDetailed("[shader(\"compute\")] void main() {}", RHI::GraphicsAPI::None);
+	EXPECT_FALSE(result.Succeeded());
+	EXPECT_TRUE(result.Bytecode.empty());
+	EXPECT_EQ(result.Diagnostics, "No valid RHI::GraphicsAPI was selected");
 }
 
 TEST(ShaderReflectorTests, MissingProgramLayoutReturnsEmptyReflection)
 {
-    const auto reflection = SlangShaderReflector{}.Reflect(nullptr);
-    EXPECT_TRUE(reflection.EntryPoints.empty());
-    EXPECT_TRUE(reflection.InputAttributes.empty());
-    EXPECT_TRUE(reflection.UniformBuffers.empty());
+	const auto reflection = SlangShaderReflector{}.Reflect(nullptr);
+	EXPECT_TRUE(reflection.EntryPoints.empty());
+	EXPECT_TRUE(reflection.InputAttributes.empty());
+	EXPECT_TRUE(reflection.UniformBuffers.empty());
 }
 
 TEST_F(AssetManagerTests, ShaderCompilerPropagatesFailure)
 {
-    const auto result = ShaderCompiler::CompileDetailed("this is not valid HLSL");
-    EXPECT_FALSE(result.Succeeded());
-    EXPECT_TRUE(result.Bytecode.empty());
-    EXPECT_FALSE(result.Diagnostics.empty());
+	const auto result = ShaderCompiler::CompileDetailed("this is not valid HLSL");
+	EXPECT_FALSE(result.Succeeded());
+	EXPECT_TRUE(result.Bytecode.empty());
+	EXPECT_FALSE(result.Diagnostics.empty());
 }
 
 TEST(ShaderCompilerTests, MetalRetainsLogicalSetsAndDistinctNativeSlots)
 {
-    if (!ShaderCompiler::IsAvailable()) GTEST_SKIP() << "Slang unavailable";
-    const auto result = ShaderCompiler::CompileDetailed(R"(
+	if (!ShaderCompiler::IsAvailable())
+		GTEST_SKIP() << "Slang unavailable";
+	const auto result = ShaderCompiler::CompileDetailed(R"(
         struct Data { float4 value; };
         [[vk::binding(0,0)]] ConstantBuffer<Data> camera;
         [[vk::binding(0,1)]] ConstantBuffer<Data> material;
@@ -787,139 +835,151 @@ TEST(ShaderCompilerTests, MetalRetainsLogicalSetsAndDistinctNativeSlots)
         [shader("pixel")] float4 shade() : SV_Target {
             return camera.value + material.value + lights.value + image.Load(int3(0,0,0));
         }
-    )", RHI::GraphicsAPI::Metal);
-    ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
-    const auto& buffers = result.Reflection.UniformBuffers;
-    ASSERT_EQ(buffers.size(), 3u);
-    EXPECT_EQ(buffers[0].Set, 0u);
-    EXPECT_EQ(buffers[1].Set, 1u);
-    EXPECT_EQ(buffers[1].Binding, 0u);
-    EXPECT_EQ(buffers[2].Set, 1u);
-    EXPECT_EQ(buffers[2].Binding, 2u);
-    for (const auto& resource : buffers) ASSERT_TRUE(resource.NativeBinding.has_value());
-    EXPECT_NE(buffers[0].NativeBinding, buffers[1].NativeBinding);
-    EXPECT_NE(buffers[0].NativeBinding, buffers[2].NativeBinding);
-    EXPECT_NE(buffers[1].NativeBinding, buffers[2].NativeBinding);
-    ASSERT_EQ(result.Reflection.Textures.size(), 1u);
-    EXPECT_EQ(result.Reflection.Textures.front().Set, 1u);
-    EXPECT_EQ(result.Reflection.Textures.front().Binding, 3u);
+    )",
+														RHI::GraphicsAPI::Metal);
+	ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+	const auto& buffers = result.Reflection.UniformBuffers;
+	ASSERT_EQ(buffers.size(), 3u);
+	EXPECT_EQ(buffers[0].Set, 0u);
+	EXPECT_EQ(buffers[1].Set, 1u);
+	EXPECT_EQ(buffers[1].Binding, 0u);
+	EXPECT_EQ(buffers[2].Set, 1u);
+	EXPECT_EQ(buffers[2].Binding, 2u);
+	for (const auto& resource : buffers)
+		ASSERT_TRUE(resource.NativeBinding.has_value());
+	EXPECT_NE(buffers[0].NativeBinding, buffers[1].NativeBinding);
+	EXPECT_NE(buffers[0].NativeBinding, buffers[2].NativeBinding);
+	EXPECT_NE(buffers[1].NativeBinding, buffers[2].NativeBinding);
+	ASSERT_EQ(result.Reflection.Textures.size(), 1u);
+	EXPECT_EQ(result.Reflection.Textures.front().Set, 1u);
+	EXPECT_EQ(result.Reflection.Textures.front().Binding, 3u);
 }
 
 TEST(AssetSerializerTests, ConcurrentFirstLoadAndRenamePreserveSidecarIdentity)
 {
-    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
-    std::filesystem::create_directories(root);
-    const auto path = root / "start.slang";
-    std::ofstream(path) << "source";
-    std::array<AssetMetadata, 8> results;
-    std::vector<std::thread> requests;
-    for (auto& result : results)
-        requests.emplace_back([&path, &result] {
-            EXPECT_TRUE(AssetSerializer::ResolveMetadata(path, AssetType::Shader, result));
-        });
-    for (auto& request : requests) request.join();
-    EXPECT_TRUE(results.front().ID.IsValid());
-    for (const auto& result : results) EXPECT_EQ(result.ID, results.front().ID);
+	const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+	std::filesystem::create_directories(root);
+	const auto path = root / "start.slang";
+	std::ofstream(path) << "source";
+	std::array<AssetMetadata, 8> results;
+	std::vector<std::thread> requests;
+	for (auto& result : results)
+		requests.emplace_back([&path, &result]
+							  { EXPECT_TRUE(AssetSerializer::ResolveMetadata(path, AssetType::Shader, result)); });
+	for (auto& request : requests)
+		request.join();
+	EXPECT_TRUE(results.front().ID.IsValid());
+	for (const auto& result : results)
+		EXPECT_EQ(result.ID, results.front().ID);
 
-    const auto moved = root / "moved.slang";
-    std::filesystem::rename(path, moved);
-    std::filesystem::rename(path.string() + ".meta", moved.string() + ".meta");
-    AssetMetadata restored;
-    EXPECT_TRUE(AssetSerializer::ResolveMetadata(moved, AssetType::Shader, restored));
-    EXPECT_EQ(restored.ID, results.front().ID);
-    EXPECT_EQ(restored.FilePath, moved);
-    std::filesystem::remove_all(root);
+	const auto moved = root / "moved.slang";
+	std::filesystem::rename(path, moved);
+	std::filesystem::rename(path.string() + ".meta", moved.string() + ".meta");
+	AssetMetadata restored;
+	EXPECT_TRUE(AssetSerializer::ResolveMetadata(moved, AssetType::Shader, restored));
+	EXPECT_EQ(restored.ID, results.front().ID);
+	EXPECT_EQ(restored.FilePath, moved);
+	std::filesystem::remove_all(root);
 }
 
 TEST(AssetExecutorTests, DrainAcceptedJobsAndRejectLateWork)
 {
-    auto executor = IAssetExecutor::Create();
-    std::atomic<int> completed = 0;
-    for (int i = 0; i < 32; ++i)
-        ASSERT_TRUE(executor->Submit([&] { ++completed; }));
-    executor->Shutdown();
-    EXPECT_EQ(completed.load(), 32);
-    EXPECT_FALSE(executor->Submit([] {}));
-    executor->WaitForIdle();
+	auto executor = IAssetExecutor::Create();
+	std::atomic<int> completed = 0;
+	for (int i = 0; i < 32; ++i)
+		ASSERT_TRUE(executor->Submit([&]
+									 { ++completed; }));
+	executor->Shutdown();
+	EXPECT_EQ(completed.load(), 32);
+	EXPECT_FALSE(executor->Submit([] {}));
+	executor->WaitForIdle();
 }
 
 TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingStaleJobs)
 {
-    struct ManualExecutor final : IAssetExecutor
-    {
-        std::queue<Job> jobs;
-        bool stopped = false;
+	struct ManualExecutor final : IAssetExecutor
+	{
+		std::queue<Job> jobs;
+		bool stopped = false;
 
-        bool Submit(Job job) override
-        {
-            if (stopped) return false;
-            jobs.push(std::move(job));
-            return true;
-        }
+		bool Submit(Job job) override
+		{
+			if (stopped)
+				return false;
+			jobs.push(std::move(job));
+			return true;
+		}
 
-        void WaitForIdle() override
-        {
-            while (!jobs.empty())
-            {
-                auto job = std::move(jobs.front());
-                jobs.pop();
-                job();
-            }
-        }
+		void WaitForIdle() override
+		{
+			while (!jobs.empty())
+			{
+				auto job = std::move(jobs.front());
+				jobs.pop();
+				job();
+			}
+		}
 
-        void Shutdown() override { stopped = true; WaitForIdle(); }
-    };
+		void Shutdown() override
+		{
+			stopped = true;
+			WaitForIdle();
+		}
+	};
 
-    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
-    std::filesystem::create_directories(root / "Shader");
-    const auto file = root / "Shader/Retry.spv";
-    std::ofstream(file) << "first";
-    auto executor = CreateScope<ManualExecutor>();
-    auto* queue = executor.get();
-    AssetManager manager;
-    manager.Init(std::move(executor));
-    manager.SetAssetRoot(root);
-    int published = 0;
-    AssetManager::ReloadCallbackHandle self = 0;
-    self = manager.AddReloadCallback([&](AssetType, UUID) {
+	const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+	std::filesystem::create_directories(root / "Shader");
+	const auto file = root / "Shader/Retry.spv";
+	std::ofstream(file) << "first";
+	auto executor = CreateScope<ManualExecutor>();
+	auto* queue = executor.get();
+	AssetManager manager;
+	manager.Init(std::move(executor));
+	manager.SetAssetRoot(root);
+	int published = 0;
+	AssetManager::ReloadCallbackHandle self = 0;
+	self = manager.AddReloadCallback([&](AssetType, UUID)
+									 {
         ++published;
-        EXPECT_TRUE(manager.RemoveReloadCallback(self));
-    });
-    const auto removed = manager.AddReloadCallback([](AssetType, UUID) { ADD_FAILURE(); });
-    const auto request = [&] { return manager.GetAsset(AssetType::Shader, file.filename()); };
-    const auto first = request();
-    ASSERT_TRUE(first.ID.IsValid());
-    EXPECT_EQ(request().ID, first.ID);
-    ASSERT_EQ(queue->jobs.size(), 1u);
-    EXPECT_TRUE(manager.CancelLoad(first.ID));
-    EXPECT_FALSE(manager.CancelLoad(first.ID));
-    EXPECT_EQ(request().ID, first.ID);
-    ASSERT_EQ(queue->jobs.size(), 2u);
-    queue->jobs.front()();
-    queue->jobs.pop();
-    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
-    EXPECT_EQ(request().ID, first.ID);
-    EXPECT_EQ(queue->jobs.size(), 1u);
-    std::ofstream(file, std::ios::trunc).close();
-    manager.WaitForIdle();
-    EXPECT_EQ(published, 0);
-    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
-    std::ofstream(file) << "second";
-    manager.SetMemoryLimits(1024 * 1024, 1);
-    request();
-    manager.WaitForIdle();
-    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
-    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
-    manager.SetMemoryLimits(1024 * 1024, 1024 * 1024);
-    EXPECT_EQ(request().ID, first.ID);
-    queue->WaitForIdle();
-    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
-    EXPECT_GT(manager.GetMemoryUsage().Pending, 0u);
+        EXPECT_TRUE(manager.RemoveReloadCallback(self)); });
+	const auto removed = manager.AddReloadCallback([](AssetType, UUID)
+												   { ADD_FAILURE(); });
+	const auto request = [&]
+	{ return manager.GetAsset(AssetType::Shader, file.filename()); };
+	const auto first = request();
+	ASSERT_TRUE(first.ID.IsValid());
+	EXPECT_EQ(request().ID, first.ID);
+	ASSERT_EQ(queue->jobs.size(), 1u);
+	EXPECT_TRUE(manager.CancelLoad(first.ID));
+	EXPECT_FALSE(manager.CancelLoad(first.ID));
+	EXPECT_EQ(request().ID, first.ID);
+	ASSERT_EQ(queue->jobs.size(), 2u);
+	queue->jobs.front()();
+	queue->jobs.pop();
+	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+	EXPECT_EQ(request().ID, first.ID);
+	EXPECT_EQ(queue->jobs.size(), 1u);
+	std::ofstream(file, std::ios::trunc).close();
+	manager.WaitForIdle();
+	EXPECT_EQ(published, 0);
+	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+	std::ofstream(file) << "second";
+	manager.SetMemoryLimits(1024 * 1024, 1);
+	request();
+	manager.WaitForIdle();
+	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+	EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
+	manager.SetMemoryLimits(1024 * 1024, 1024 * 1024);
+	EXPECT_EQ(request().ID, first.ID);
+	queue->WaitForIdle();
+	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+	EXPECT_GT(manager.GetMemoryUsage().Pending, 0u);
 
-    // Cancel and retry while the original upload is preparing its commit.
-    int commits = 0;
-    bool retry = true;
-    manager.SetUploader(AssetType::Shader, [&](const Ref<IAsset>& asset) -> AssetManager::CommitUpload {
+	// Cancel and retry while the original upload is preparing its commit.
+	int commits = 0;
+	bool retry = true;
+	manager.SetUploader(AssetType::Shader, [&](const Ref<IAsset>& asset) -> AssetManager::CommitUpload
+						{
         EXPECT_EQ(asset->GetMemoryUsage(), manager.GetMemoryUsage().Pending);
         if (retry)
         {
@@ -931,27 +991,26 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
                 });
             request();
         }
-        return [&] { ++commits; };
-    });
-    manager.PublishPending();
-    EXPECT_EQ(commits, 0);
-    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
-    manager.WaitForIdle();
-    EXPECT_EQ(commits, 1);
-    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
-    EXPECT_EQ(published, 0);
-    EXPECT_TRUE(manager.RemoveReloadCallback(removed));
-    manager.DispatchReloadCallbacks();
-    EXPECT_EQ(published, 1);
-    EXPECT_TRUE(manager.IsAssetLoaded(first.ID));
-    EXPECT_FALSE(manager.CancelLoad(first.ID));
-    auto retained = manager.GetResource<ShaderAsset>(request());
-    ASSERT_TRUE(retained);
-    EXPECT_EQ(manager.GetMemoryUsage().Resident, retained->GetMemoryUsage());
-    manager.SetMemoryLimits(0, 0);
-    EXPECT_EQ(manager.GetMemoryUsage().Resident, 0u);
-    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
-    EXPECT_EQ(retained->GetBufferSize(), 6u);
-    manager.Shutdown();
-    std::filesystem::remove_all(root);
+        return [&] { ++commits; }; });
+	manager.PublishPending();
+	EXPECT_EQ(commits, 0);
+	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+	manager.WaitForIdle();
+	EXPECT_EQ(commits, 1);
+	EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
+	EXPECT_EQ(published, 0);
+	EXPECT_TRUE(manager.RemoveReloadCallback(removed));
+	manager.DispatchReloadCallbacks();
+	EXPECT_EQ(published, 1);
+	EXPECT_TRUE(manager.IsAssetLoaded(first.ID));
+	EXPECT_FALSE(manager.CancelLoad(first.ID));
+	auto retained = manager.GetResource<ShaderAsset>(request());
+	ASSERT_TRUE(retained);
+	EXPECT_EQ(manager.GetMemoryUsage().Resident, retained->GetMemoryUsage());
+	manager.SetMemoryLimits(0, 0);
+	EXPECT_EQ(manager.GetMemoryUsage().Resident, 0u);
+	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+	EXPECT_EQ(retained->GetBufferSize(), 6u);
+	manager.Shutdown();
+	std::filesystem::remove_all(root);
 }

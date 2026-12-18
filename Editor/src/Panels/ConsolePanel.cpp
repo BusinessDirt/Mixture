@@ -1,100 +1,90 @@
 #include "Panels/ConsolePanel.hpp"
 
 #include <imgui.h>
-#include <chrono>
-#include <iomanip>
-#include <sstream>
 
 namespace Mixture
 {
-    std::vector<LogMessage> ConsolePanel::s_Logs;
-    std::mutex ConsolePanel::s_LogMutex;
+	ConsolePanel::ConsolePanel()
+		: IEditorPanel("Console", true)
+	{
+	}
 
-    ConsolePanel::ConsolePanel()
-        : IEditorPanel("Console", true)
-    {}
+	void ConsolePanel::AddLog(LogLevel level, const std::string& message)
+	{
+		s_Logs.Add(level, message);
+	}
 
-    // TODO: integrate with spdlog
-    void ConsolePanel::AddLog(LogLevel level, const std::string& message)
-    {
-        std::lock_guard<std::mutex> lock(s_LogMutex);
+	void ConsolePanel::ClearLogs()
+	{
+		s_Logs.Clear();
+	}
 
-        auto now = std::chrono::system_clock::now();
-        auto in_time_t = std::chrono::system_clock::to_time_t(now);
-        std::stringstream ss;
-        ss << std::put_time(std::localtime(&in_time_t), "%H:%M:%S");
+	void ConsolePanel::OnDrawImGui()
+	{
+		ImGui::Begin(m_Name.c_str(), &m_IsOpen);
 
-        s_Logs.push_back({ level, message, ss.str() });
-    }
+		// Toolbar Controls
+		if (ImGui::Button("Clear"))
+			ClearLogs();
+		ImGui::SameLine();
+		ImGui::Checkbox("Auto-Scroll", &m_AutoScroll);
+		ImGui::SameLine(0.0f, 20.0f);
 
-    void ConsolePanel::ClearLogs()
-    {
-        std::lock_guard<std::mutex> lock(s_LogMutex);
-        s_Logs.clear();
-    }
+		const auto logs = s_Logs.Snapshot();
+		uint32_t infoCount = 0, warnCount = 0, errCount = 0;
+		{
+			for (const auto& log : logs)
+			{
+				if (log.Level == LogLevel::Info)
+					infoCount++;
+				else if (log.Level == LogLevel::Warning)
+					warnCount++;
+				else if (log.Level == LogLevel::Error)
+					errCount++;
+			}
+		}
 
-    void ConsolePanel::OnDrawImGui()
-    {
-        ImGui::Begin(m_Name.c_str(), &m_IsOpen);
+		char infoLabel[32], warnLabel[32], errLabel[32];
+		snprintf(infoLabel, sizeof(infoLabel), "Info (%u)", infoCount);
+		snprintf(warnLabel, sizeof(warnLabel), "Warn (%u)", warnCount);
+		snprintf(errLabel, sizeof(errLabel), "Error (%u)", errCount);
 
-        // Toolbar Controls
-        if (ImGui::Button("Clear")) ClearLogs();
-        ImGui::SameLine();
-        ImGui::Checkbox("Auto-Scroll", &m_AutoScroll);
-        ImGui::SameLine(0.0f, 20.0f);
+		ImGui::Checkbox(infoLabel, &m_ShowInfo);
+		ImGui::SameLine();
+		ImGui::Checkbox(warnLabel, &m_ShowWarnings);
+		ImGui::SameLine();
+		ImGui::Checkbox(errLabel, &m_ShowErrors);
+		ImGui::SameLine(0.0f, 20.0f);
 
-        uint32_t infoCount = 0, warnCount = 0, errCount = 0;
-        {
-            std::lock_guard<std::mutex> lock(s_LogMutex);
-            for (const auto& log : s_Logs)
-            {
-                if (log.Level == LogLevel::Info) infoCount++;
-                else if (log.Level == LogLevel::Warning) warnCount++;
-                else if (log.Level == LogLevel::Error) errCount++;
-            }
-        }
+		ImGui::SetNextItemWidth(200);
+		ImGui::InputText("Filter", m_FilterBuffer, sizeof(m_FilterBuffer));
 
-        char infoLabel[32], warnLabel[32], errLabel[32];
-        snprintf(infoLabel, sizeof(infoLabel), "Info (%u)", infoCount);
-        snprintf(warnLabel, sizeof(warnLabel), "Warn (%u)", warnCount);
-        snprintf(errLabel, sizeof(errLabel), "Error (%u)", errCount);
+		ImGui::Separator();
 
-        ImGui::Checkbox(infoLabel, &m_ShowInfo); ImGui::SameLine();
-        ImGui::Checkbox(warnLabel, &m_ShowWarnings); ImGui::SameLine();
-        ImGui::Checkbox(errLabel, &m_ShowErrors); ImGui::SameLine(0.0f, 20.0f);
+		// Log Window Scroll Region
+		if (ImGui::BeginChild("LogScrollRegion", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar))
+		{
+			for (const auto& log : logs)
+			{
+				if (!log.Matches(m_ShowInfo, m_ShowWarnings, m_ShowErrors, m_FilterBuffer))
+					continue;
 
-        ImGui::SetNextItemWidth(200);
-        ImGui::InputText("Filter", m_FilterBuffer, sizeof(m_FilterBuffer));
+				ImVec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+				if (log.Level == LogLevel::Warning)
+					color = ImVec4{1.0f, 0.8f, 0.2f, 1.0f};
+				else if (log.Level == LogLevel::Error)
+					color = ImVec4{1.0f, 0.3f, 0.3f, 1.0f};
 
-        ImGui::Separator();
+				ImGui::PushStyleColor(ImGuiCol_Text, color);
+				ImGui::Text("[%s] %s", log.Timestamp.c_str(), log.Message.c_str());
+				ImGui::PopStyleColor();
+			}
 
-        // Log Window Scroll Region
-        if (ImGui::BeginChild("LogScrollRegion", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar))
-        {
-            std::lock_guard<std::mutex> lock(s_LogMutex);
-            for (const auto& log : s_Logs)
-            {
-                if (log.Level == LogLevel::Info && !m_ShowInfo) continue;
-                if (log.Level == LogLevel::Warning && !m_ShowWarnings) continue;
-                if (log.Level == LogLevel::Error && !m_ShowErrors) continue;
+			if (m_AutoScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY())
+				ImGui::SetScrollHereY(1.0f);
+		}
+		ImGui::EndChild();
 
-                if (m_FilterBuffer[0] != '\0' && log.Message.find(m_FilterBuffer) == std::string::npos)
-                    continue;
-
-                ImVec4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
-                if (log.Level == LogLevel::Warning) color = ImVec4{ 1.0f, 0.8f, 0.2f, 1.0f };
-                else if (log.Level == LogLevel::Error) color = ImVec4{ 1.0f, 0.3f, 0.3f, 1.0f };
-
-                ImGui::PushStyleColor(ImGuiCol_Text, color);
-                ImGui::Text("[%s] %s", log.Timestamp.c_str(), log.Message.c_str());
-                ImGui::PopStyleColor();
-            }
-
-            if (m_AutoScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY())
-                ImGui::SetScrollHereY(1.0f);
-        }
-        ImGui::EndChild();
-
-        ImGui::End();
-    }
-}
+		ImGui::End();
+	}
+} // namespace Mixture

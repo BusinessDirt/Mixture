@@ -27,215 +27,244 @@
 
 namespace Mixture
 {
-    /**
-     * @brief Manages the lifecycle and loading of assets.
-     * 
-     * Handles loading assets from disk, caching them, and providing access via handles.
-     * Uses a dedicated I/O thread to prevent blocking the main TaskSystem.
-     */
-    class AssetManager
-    {
-    public:
-        /**
-         * @brief Gets the singleton instance of the AssetManager.
-         * 
-         * @return AssetManager& Reference to the instance.
-         */
-        static AssetManager& Get() { static AssetManager instance; return instance; }
+	/**
+	 * @brief Manages the lifecycle and loading of assets.
+	 *
+	 * Handles loading assets from disk, caching them, and providing access via handles.
+	 * Uses a dedicated I/O thread to prevent blocking the main TaskSystem.
+	 */
+	class AssetManager
+	{
+	public:
+		/**
+		 * @brief Gets the singleton instance of the AssetManager.
+		 *
+		 * @return AssetManager& Reference to the instance.
+		 */
+		static AssetManager& Get()
+		{
+			static AssetManager instance;
+			return instance;
+		}
 
-        AssetManager() 
-            : m_AssetCache(512 * 1024 * 1024) // 512MB Asset Cache by default
-        {} 
-        ~AssetManager() { Shutdown(); }
+		AssetManager()
+			: m_AssetCache(512 * 1024 * 1024) // 512MB Asset Cache by default
+		{
+		}
 
-        /**
-         * @brief Initializes the AssetManager, registers loaders, and starts the I/O thread.
-         */
-        void Init(Scope<IAssetExecutor> executor = {});
+		~AssetManager()
+		{
+			Shutdown();
+		}
 
-        /**
-         * @brief Shuts down the I/O thread and cleans up resources.
-         */
-        void Shutdown();
+		/**
+		 * @brief Initializes the AssetManager, registers loaders, and starts the I/O thread.
+		 */
+		void Init(Scope<IAssetExecutor> executor = {});
 
-        /** @brief Returns whether the manager currently owns a running I/O service. */
-        bool IsInitialized() const { return m_Initialized.load(); }
+		/**
+		 * @brief Shuts down the I/O thread and cleans up resources.
+		 */
+		void Shutdown();
 
-        // The application thread prepares GPU work outside locks. An empty
-        // commit rejects the candidate. A successful commit must not throw.
-        using CommitUpload = std::function<void()>;
-        using PrepareUpload = std::function<CommitUpload(const Ref<IAsset>&)>;
-        void SetUploader(AssetType type, PrepareUpload prepare);
-        void PublishPending(size_t limit = 8);
-        struct MemoryUsage { size_t Resident, Pending; };
-        MemoryUsage GetMemoryUsage();
-        void SetMemoryLimits(size_t resident, size_t pending);
+		/** @brief Returns whether the manager currently owns a running I/O service. */
+		bool IsInitialized() const
+		{
+			return m_Initialized.load();
+		}
 
-        /** Application thread only. Finish decoding and publish all ready uploads. */
-        void WaitForIdle();
+		// The application thread prepares GPU work outside locks. An empty
+		// commit rejects the candidate. A successful commit must not throw.
+		using CommitUpload = std::function<void()>;
+		using PrepareUpload = std::function<CommitUpload(const Ref<IAsset>&)>;
+		void SetUploader(AssetType type, PrepareUpload prepare);
+		void PublishPending(size_t limit = 8);
 
-        /** @brief Cancels a queued or active asset load. */
-        bool CancelLoad(UUID id);
+		struct MemoryUsage
+		{
+			size_t Resident, Pending;
+		};
 
-        /**
-         * @brief Sets the root directory for asset lookups.
-         * 
-         * @param rootPath The root directory path.
-         */
-        void SetAssetRoot(const std::filesystem::path& rootPath);
+		MemoryUsage GetMemoryUsage();
+		void SetMemoryLimits(size_t resident, size_t pending);
 
-        /** Selects the resolver used for logical asset paths. */
-        void SetAssetFileResolver(Ref<IAssetFileResolver> resolver);
+		/** Application thread only. Finish decoding and publish all ready uploads. */
+		void WaitForIdle();
 
-        /**
-         * @brief Sets the memory limit for the asset cache.
-         * 
-         * @param sizeInBytes Maximum memory in bytes.
-         */
-        void SetCacheSize(size_t sizeInBytes);
+		/** @brief Cancels a queued or active asset load. */
+		bool CancelLoad(UUID id);
 
-        /**
-         * @brief Sets the current graphics API for API-specific asset loading (e.g. Shaders).
-         * 
-         * @param api The graphics API.
-         */
-        void SetGraphicsAPI(RHI::GraphicsAPI api) { m_GraphicsAPI = api; }
+		/**
+		 * @brief Sets the root directory for asset lookups.
+		 *
+		 * @param rootPath The root directory path.
+		 */
+		void SetAssetRoot(const std::filesystem::path& rootPath);
 
-        /**
-         * @brief Gets the current graphics API.
-         * 
-         * @return RHI::GraphicsAPI The graphics API.
-         */
-        RHI::GraphicsAPI GetGraphicsAPI() const { return m_GraphicsAPI; }
+		/** Selects the resolver used for logical asset paths. */
+		void SetAssetFileResolver(Ref<IAssetFileResolver> resolver);
 
-        /**
-         * @brief Callback function type for asset reload events.
-         * 
-         * @param type The type of asset that was reloaded.
-         * @param id The UUID of the reloaded asset.
-         */
-        using AssetReloadCallback = std::function<void(AssetType, UUID)>;
-        using ReloadCallbackHandle = uint64_t;
+		/**
+		 * @brief Sets the memory limit for the asset cache.
+		 *
+		 * @param sizeInBytes Maximum memory in bytes.
+		 */
+		void SetCacheSize(size_t sizeInBytes);
 
-        /**
-         * @brief Registers a callback to be notified when an asset is reloaded.
-         * 
-         * @param callback The callback function.
-         */
-        ReloadCallbackHandle AddReloadCallback(AssetReloadCallback callback);
+		/**
+		 * @brief Sets the current graphics API for API-specific asset loading (e.g. Shaders).
+		 *
+		 * @param api The graphics API.
+		 */
+		void SetGraphicsAPI(RHI::GraphicsAPI api)
+		{
+			m_GraphicsAPI = api;
+		}
 
-        /** @brief Removes a previously registered reload callback. */
-        bool RemoveReloadCallback(ReloadCallbackHandle handle);
+		/**
+		 * @brief Gets the current graphics API.
+		 *
+		 * @return RHI::GraphicsAPI The graphics API.
+		 */
+		RHI::GraphicsAPI GetGraphicsAPI() const
+		{
+			return m_GraphicsAPI;
+		}
 
-        /** Run on the application thread between frames, after IO publication. */
-        void DispatchReloadCallbacks();
+		/**
+		 * @brief Callback function type for asset reload events.
+		 *
+		 * @param type The type of asset that was reloaded.
+		 * @param id The UUID of the reloaded asset.
+		 */
+		using AssetReloadCallback = std::function<void(AssetType, UUID)>;
+		using ReloadCallbackHandle = uint64_t;
 
-        /**
-         * @brief Retrieves a handle to an asset, queuing it for load if necessary.
-         * 
-         * @param type The type of asset to load.
-         * @param path The path to the asset file, relative to the asset root.
-         * @return AssetHandle The handle to the asset.
-         */
-        AssetHandle GetAsset(AssetType type, const std::filesystem::path& path);
+		/**
+		 * @brief Registers a callback to be notified when an asset is reloaded.
+		 *
+		 * @param callback The callback function.
+		 */
+		ReloadCallbackHandle AddReloadCallback(AssetReloadCallback callback);
 
-        /**
-         * @brief Retrieves the raw asset pointer from a handle.
-         * 
-         * @tparam T The specific asset type (e.g., Texture, ShaderAsset).
-         * @param handle The asset handle.
-         * @return Ref<T> Pointer to the asset, or nullptr if invalid.
-         */
-        template<typename T>
-        Ref<T> GetResource(AssetHandle handle)
-        {
-            if (!handle.ID.IsValid()) return nullptr;
+		/** @brief Removes a previously registered reload callback. */
+		bool RemoveReloadCallback(ReloadCallbackHandle handle);
 
-            Ref<IAsset> asset = GetAssetFromCache(handle.ID);
-            if (asset)
-            {
-                // Validate Magic Number
-                if (asset->GetMagic() != handle.Magic)
-                {
-                    // Handle is stale (refers to an old instance of the asset)
-                    return nullptr; 
-                }
-                return std::dynamic_pointer_cast<T>(asset);
-            }
+		/** Run on the application thread between frames, after IO publication. */
+		void DispatchReloadCallbacks();
 
-            return nullptr;
-        }
+		/**
+		 * @brief Retrieves a handle to an asset, queuing it for load if necessary.
+		 *
+		 * @param type The type of asset to load.
+		 * @param path The path to the asset file, relative to the asset root.
+		 * @return AssetHandle The handle to the asset.
+		 */
+		AssetHandle GetAsset(AssetType type, const std::filesystem::path& path);
 
-        /**
-         * @brief Checks if an asset with the given ID is currently loaded in memory.
-         * 
-         * @param id The asset ID.
-         * @return true If the asset is loaded.
-         */
-        bool IsAssetLoaded(UUID id);
+		/**
+		 * @brief Retrieves the raw asset pointer from a handle.
+		 *
+		 * @tparam T The specific asset type (e.g., Texture, ShaderAsset).
+		 * @param handle The asset handle.
+		 * @return Ref<T> Pointer to the asset, or nullptr if invalid.
+		 */
+		template <typename T>
+		Ref<T> GetResource(AssetHandle handle)
+		{
+			if (!handle.ID.IsValid())
+				return nullptr;
 
-        /** @brief Number of slow metadata/filesystem lookup passes, for performance instrumentation. */
-        uint64_t GetMetadataFileAccessCount() const { return m_MetadataFileAccessCount.load(); }
+			Ref<IAsset> asset = GetAssetFromCache(handle.ID);
+			if (asset)
+			{
+				// Validate Magic Number
+				if (asset->GetMagic() != handle.Magic)
+				{
+					// Handle is stale (refers to an old instance of the asset)
+					return nullptr;
+				}
+				return std::dynamic_pointer_cast<T>(asset);
+			}
 
-    private:
-        struct LoadRequest;
+			return nullptr;
+		}
 
-        void OnAssetChange(const std::filesystem::path& path, FileAction action);
-        bool EnqueueLoad(LoadRequest request, bool replace = false);
-        bool IsCurrent(const Ref<LoadRequest>& request);
-        std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
-        Ref<IAsset> Decode(const Ref<LoadRequest>& request);
-        void Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset);
-        Ref<IAsset> GetAssetFromCache(UUID id);
+		/**
+		 * @brief Checks if an asset with the given ID is currently loaded in memory.
+		 *
+		 * @param id The asset ID.
+		 * @return true If the asset is loaded.
+		 */
+		bool IsAssetLoaded(UUID id);
 
-    private:
-        struct LoadRequest
-        {
-            AssetType Type;
-            std::filesystem::path Path;
-            UUID ID;
-            uint32_t Magic;
-        };
+		/** @brief Number of slow metadata/filesystem lookup passes, for performance instrumentation. */
+		uint64_t GetMetadataFileAccessCount() const
+		{
+			return m_MetadataFileAccessCount.load();
+		}
 
-        std::filesystem::path m_RootDirectory;
-        Ref<IAssetFileResolver> m_AssetFileResolver;
-        RHI::GraphicsAPI m_GraphicsAPI = RHI::GraphicsAPI::None;
+	private:
+		struct LoadRequest;
 
-        std::mutex m_LifecycleMutex;
-        std::atomic<bool> m_Initialized = false;
-        std::atomic<uint64_t> m_MetadataFileAccessCount = 0;
+		void OnAssetChange(const std::filesystem::path& path, FileAction action);
+		bool EnqueueLoad(LoadRequest request, bool replace = false);
+		bool IsCurrent(const Ref<LoadRequest>& request);
+		std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
+		Ref<IAsset> Decode(const Ref<LoadRequest>& request);
+		void Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset);
+		Ref<IAsset> GetAssetFromCache(UUID id);
 
-        // Cache State
-        struct Candidate
-        {
-            Ref<LoadRequest> Request;
-            Ref<IAsset> Asset;
-            size_t Bytes;
-        };
-        std::deque<Candidate> m_Pending;
-        size_t m_PendingBytes = 0;
-        size_t m_PendingLimit = 512 * 1024 * 1024;
-        std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
-        void DropPending(UUID id);
-        void Notify(AssetType type, UUID id);
-        std::mutex m_CacheMutex;
-        LRUCache<UUID, Ref<IAsset>> m_AssetCache;
-        std::unordered_map<UUID, Ref<LoadRequest>> m_LoadingAssets; // Protected by m_CacheMutex
-        std::unordered_map<AssetType, Scope<AssetSerializer>> m_Serializers;
+	private:
+		struct LoadRequest
+		{
+			AssetType Type;
+			std::filesystem::path Path;
+			UUID ID;
+			uint32_t Magic;
+		};
 
-        Ref<IAssetExecutor> m_Executor; // Protected by m_CacheMutex
+		std::filesystem::path m_RootDirectory;
+		Ref<IAssetFileResolver> m_AssetFileResolver;
+		RHI::GraphicsAPI m_GraphicsAPI = RHI::GraphicsAPI::None;
 
-        struct Notification
-        {
-            AssetType Type;
-            UUID ID;
-            Vector<ReloadCallbackHandle> Subscribers;
-        };
-        Vector<Notification> m_Notifications;
-        std::mutex m_CallbackMutex;
-        std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
-        ReloadCallbackHandle m_NextReloadCallbackHandle = 1;
+		std::mutex m_LifecycleMutex;
+		std::atomic<bool> m_Initialized = false;
+		std::atomic<uint64_t> m_MetadataFileAccessCount = 0;
 
-        Scope<FileSystemWatcher> m_FileWatcher;
-    };
-}
+		// Cache State
+		struct Candidate
+		{
+			Ref<LoadRequest> Request;
+			Ref<IAsset> Asset;
+			size_t Bytes;
+		};
+
+		std::deque<Candidate> m_Pending;
+		size_t m_PendingBytes = 0;
+		size_t m_PendingLimit = 512 * 1024 * 1024;
+		std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
+		void DropPending(UUID id);
+		void Notify(AssetType type, UUID id);
+		std::mutex m_CacheMutex;
+		LRUCache<UUID, Ref<IAsset>> m_AssetCache;
+		std::unordered_map<UUID, Ref<LoadRequest>> m_LoadingAssets; // Protected by m_CacheMutex
+		std::unordered_map<AssetType, Scope<AssetSerializer>> m_Serializers;
+
+		Ref<IAssetExecutor> m_Executor; // Protected by m_CacheMutex
+
+		struct Notification
+		{
+			AssetType Type;
+			UUID ID;
+			Vector<ReloadCallbackHandle> Subscribers;
+		};
+
+		Vector<Notification> m_Notifications;
+		std::mutex m_CallbackMutex;
+		std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
+		ReloadCallbackHandle m_NextReloadCallbackHandle = 1;
+
+		Scope<FileSystemWatcher> m_FileWatcher;
+	};
+} // namespace Mixture

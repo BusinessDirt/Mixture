@@ -12,42 +12,51 @@
 namespace Mixture
 {
 
-    struct Vertex
-    {
-        glm::vec3 Position;
-        glm::vec3 Normal;
-    };
+	struct Vertex
+	{
+		glm::vec3 Position;
+		glm::vec3 Normal;
+	};
 
-    /**
-     * @brief Main layer managing 3D scene instance and scene render graph passes.
-     */
-    class MainLayer final : public Layer
-    {
-    public:
-        OPAL_NON_COPIABLE(MainLayer);
-        explicit MainLayer(bool smokeTest = false) : Layer("MainLayer"), m_SmokeTest(smokeTest) {}
-        ~MainLayer() override = default;
+	/**
+	 * @brief Main layer managing 3D scene instance and scene render graph passes.
+	 */
+	class MainLayer final : public Layer
+	{
+	public:
+		OPAL_NON_COPIABLE(MainLayer);
 
-        bool HasDrawnScene() const { return m_DrewScene; }
-        void OnAttach() override;
-        void OnDetach() override;
-        
-        void OnEvent(Event& event) override;
+		explicit MainLayer(bool smokeTest = false) : Layer("MainLayer"), m_SmokeTest(smokeTest) {}
 
-        void OnUpdate(float dt) override;
-        void OnRender(RenderGraph& graph) override;
+		~MainLayer() override = default;
 
-        /** Gets reference to active scene instance. */
-        OPAL_NODISCARD Ref<Scene> GetScene() const { return m_Scene; }
+		bool HasDrawnScene() const
+		{
+			return m_DrewScene;
+		}
 
-    private:
-        bool m_SmokeTest = false;
-        bool m_SmokeTestFinished = false;
-        float m_SmokeSeconds = 0.0f;
-        bool m_DrewScene = false;
-        Ref<Scene> m_Scene;
-        Ref<RHI::IBuffer> m_VertexBuffer;
-        uint32_t m_VertexCount = 0;
-        Scope<SceneRenderer> m_Renderer;
-    };
-}
+		void OnAttach() override;
+		void OnDetach() override;
+
+		void OnEvent(Event& event) override;
+
+		void OnUpdate(float dt) override;
+		void OnRender(RenderGraph& graph) override;
+
+		/** Gets reference to active scene instance. */
+		OPAL_NODISCARD Ref<Scene> GetScene() const
+		{
+			return m_Scene;
+		}
+
+	private:
+		bool m_SmokeTest = false;
+		bool m_SmokeTestFinished = false;
+		float m_SmokeSeconds = 0.0f;
+		bool m_DrewScene = false;
+		Ref<Scene> m_Scene;
+		Ref<RHI::IBuffer> m_VertexBuffer;
+		uint32_t m_VertexCount = 0;
+		Scope<SceneRenderer> m_Renderer;
+	};
+} // namespace Mixture

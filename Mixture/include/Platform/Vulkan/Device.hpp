@@ -15,88 +15,101 @@
 
 namespace Mixture::Vulkan
 {
-    /**
-     * @brief Wrapper around a Vulkan logical device.
-     */
+	/**
+	 * @brief Wrapper around a Vulkan logical device.
+	 */
 	class Device : public RHI::IGraphicsDevice, public std::enable_shared_from_this<Device>
 	{
 	public:
-        /**
-         * @brief Constructor.
-         *
-         * @param instance The vulkan instance
-         * @param physicalDevice The physical device to create the logical device from.
-         */
+		/**
+		 * @brief Constructor.
+		 *
+		 * @param instance The vulkan instance
+		 * @param physicalDevice The physical device to create the logical device from.
+		 */
 		Device(Ref<Instance> instance, Ref<PhysicalDevice> physicalDevice);
 		~Device();
 
-        /**
-         * @brief Gets the Vulkan device handle.
-         *
-         * @return vk::Device The raw handle.
-         */
-		vk::Device GetHandle() const { return m_Device; }
+		/**
+		 * @brief Gets the Vulkan device handle.
+		 *
+		 * @return vk::Device The raw handle.
+		 */
+		vk::Device GetHandle() const
+		{
+			return m_Device;
+		}
 
-        /**
-         * @brief Gets the handle of the Vulkan Memory Allocator.
-         *
-         * @return VmaAllocator The vulkan handle of the allocator.
-         */
-        VmaAllocator GetAllocator() const { return m_Allocator; }
+		/**
+		 * @brief Gets the handle of the Vulkan Memory Allocator.
+		 *
+		 * @return VmaAllocator The vulkan handle of the allocator.
+		 */
+		VmaAllocator GetAllocator() const
+		{
+			return m_Allocator;
+		}
 
-        /** @brief Gets the physical device retained by this logical device. */
-        PhysicalDevice& GetPhysicalDevice() const { return *m_PhysicalDevice; }
+		/** @brief Gets the physical device retained by this logical device. */
+		PhysicalDevice& GetPhysicalDevice() const
+		{
+			return *m_PhysicalDevice;
+		}
 
-        /** Submits recorded work on the render thread. */
-        void Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo, vk::Fence fence = {});
+		/** Submits recorded work on the render thread. */
+		void Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo, vk::Fence fence = {});
 
-        /**
-         * @brief Creates a Vulkan shader module.
-         * 
-         * @param data Pointer to the shader bytecode.
-         * @param size Size of the bytecode in bytes.
-         * @param stage The shader stage.
-         * @param identity Stable logical identity and code version.
-         * @return Ref<RHI::IShader> The created shader.
-         */
-        Ref<RHI::IShader> CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
-            RHI::ShaderIdentity identity, const ShaderReflectionData& reflection) override;
+		/**
+		 * @brief Creates a Vulkan shader module.
+		 *
+		 * @param data Pointer to the shader bytecode.
+		 * @param size Size of the bytecode in bytes.
+		 * @param stage The shader stage.
+		 * @param identity Stable logical identity and code version.
+		 * @return Ref<RHI::IShader> The created shader.
+		 */
+		Ref<RHI::IShader> CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
+									   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection) override;
 
-        /**
-         * @brief Creates a Vulkan buffer.
-         * 
-         * @param desc The buffer description.
-         * @param initialData Optional pointer to data to upload.
-         * @return Ref<RHI::IBuffer> The created buffer.
-         */
-        Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc,
-            std::span<const std::byte> initialData = {}) override;
+		/**
+		 * @brief Creates a Vulkan buffer.
+		 *
+		 * @param desc The buffer description.
+		 * @param initialData Optional pointer to data to upload.
+		 * @return Ref<RHI::IBuffer> The created buffer.
+		 */
+		Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc,
+									   std::span<const std::byte> initialData = {}) override;
 
-        /**
-         * @brief Creates a Vulkan texture.
-         * 
-         * @param desc The texture description.
-         * @param initialData Optional pointer to raw pixel data.
-         * @return Ref<RHI::ITexture> The created texture.
-         */
-        Ref<RHI::ITexture> CreateTexture(const RHI::TextureDesc& desc,
-            std::span<const std::byte> initialData = {}) override;
+		/**
+		 * @brief Creates a Vulkan texture.
+		 *
+		 * @param desc The texture description.
+		 * @param initialData Optional pointer to raw pixel data.
+		 * @return Ref<RHI::ITexture> The created texture.
+		 */
+		uint32_t AttachmentSamples(RHI::Format format) const override;
+		Ref<RHI::ITexture> CreateTexture(const RHI::TextureDesc& desc,
+										 std::span<const std::byte> initialData = {}) override;
 
-        /**
-         * @brief Creates a Vulkan pipeline.
-         * 
-         * @param desc The pipeline description.
-         * @return Ref<RHI::IPipeline> The created pipeline.
-         */
-        Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
+		/**
+		 * @brief Creates a Vulkan pipeline.
+		 *
+		 * @param desc The pipeline description.
+		 * @return Ref<RHI::IPipeline> The created pipeline.
+		 */
+		Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
 
-		void WaitForIdle() override { m_Device.waitIdle(); }
+		void WaitForIdle() override
+		{
+			m_Device.waitIdle();
+		}
 
 	private:
 		Ref<Instance> m_Instance;
 		Ref<PhysicalDevice> m_PhysicalDevice;
-        vk::Device m_Device = nullptr;
+		vk::Device m_Device = nullptr;
 
-        VmaAllocator m_Allocator = nullptr;
+		VmaAllocator m_Allocator = nullptr;
 	};
-}
+} // namespace Mixture::Vulkan

@@ -1,51 +1,48 @@
 #pragma once
 
 #include "Panels/IEditorPanel.hpp"
-#include <vector>
-#include <string>
-#include <mutex>
+#include "ConsoleLogs.hpp"
 
 namespace Mixture
 {
-    enum class LogLevel
-    {
-        Info,
-        Warning,
-        Error
-    };
+	/**
+	 * @brief Panel responsible for displaying real-time engine logs and diagnostics.
+	 */
+	class ConsolePanel final : public IEditorPanel
+	{
+	public:
+		ConsolePanel();
 
-    struct LogMessage
-    {
-        LogLevel Level = LogLevel::Info;
-        std::string Message;
-        std::string Timestamp;
-    };
+		~ConsolePanel() override
+		{
+			OnDetach();
+		}
 
-    /**
-     * @brief Panel responsible for displaying real-time engine logs and diagnostics.
-     */
-    class ConsolePanel final : public IEditorPanel
-    {
-    public:
-        ConsolePanel();
-        ~ConsolePanel() override = default;
+		void OnAttach() override
+		{
+			s_Logs.Attach();
+		}
 
-        void OnDrawImGui() override;
+		void OnDetach() override
+		{
+			s_Logs.Detach();
+		}
 
-        /** Adds a log message to the console panel. */
-        static void AddLog(LogLevel level, const std::string& message);
+		void OnDrawImGui() override;
 
-        /** Clears all log entries. */
-        void ClearLogs();
+		/** Adds a log message to the console panel. */
+		static void AddLog(LogLevel level, const std::string& message);
 
-    private:
-        static std::vector<LogMessage> s_Logs;
-        static std::mutex s_LogMutex;
+		/** Clears all log entries. */
+		void ClearLogs();
 
-        bool m_ShowInfo = true;
-        bool m_ShowWarnings = true;
-        bool m_ShowErrors = true;
-        bool m_AutoScroll = true;
-        char m_FilterBuffer[256]{};
-    };
-}
+	private:
+		inline static ConsoleLogs s_Logs;
+
+		bool m_ShowInfo = true;
+		bool m_ShowWarnings = true;
+		bool m_ShowErrors = true;
+		bool m_AutoScroll = true;
+		char m_FilterBuffer[256]{};
+	};
+} // namespace Mixture

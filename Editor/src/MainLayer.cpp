@@ -9,131 +9,154 @@
 namespace Mixture
 {
 
-    void MainLayer::OnAttach()
-    {
-        OPAL_INFO("Client", "MainLayer::OnAttach()");
+	void MainLayer::OnAttach()
+	{
+		OPAL_INFO("Client", "MainLayer::OnAttach()");
 
-        // Initialize active Scene
-        m_Scene = Scene::Create("Main Scene");
+		// Initialize active Scene
+		m_Scene = Scene::Create("Main Scene");
 
-        // Create default scene entities if empty
-        auto camera = m_Scene->CreateEntity("Main Camera");
-        camera.AddComponent<CameraComponent>();
-        auto& cameraTransform = camera.GetComponent<TransformComponent>();
-        cameraTransform.Position = { 3.6f, 2.4f, 6.2f };
-        cameraTransform.Rotation = glm::quatLookAt(
-            glm::normalize(-cameraTransform.Position), glm::vec3(0.0f, 1.0f, 0.0f));
+		// Create default scene entities if empty
+		auto camera = m_Scene->CreateEntity("Main Camera");
+		camera.AddComponent<CameraComponent>();
+		auto& cameraTransform = camera.GetComponent<TransformComponent>();
+		cameraTransform.Position = {3.6f, 2.4f, 6.2f};
+		cameraTransform.Rotation = glm::quatLookAt(
+			glm::normalize(-cameraTransform.Position), glm::vec3(0.0f, 1.0f, 0.0f));
 
-        auto keyLight = m_Scene->CreateEntity("Key Light");
-        keyLight.AddComponent<LightComponent>();
-        auto& keyLightData = keyLight.GetComponent<LightComponent>();
-        keyLightData.Color = { 1.0f, 0.78f, 0.55f };
-        keyLightData.Intensity = 2.5f;
-        keyLightData.Range = 12.0f;
-        keyLight.GetComponent<TransformComponent>().Position = { 2.5f, 4.0f, 3.0f };
+		auto keyLight = m_Scene->CreateEntity("Key Light");
+		keyLight.AddComponent<LightComponent>();
+		auto& keyLightData = keyLight.GetComponent<LightComponent>();
+		keyLightData.Color = {1.0f, 0.78f, 0.55f};
+		keyLightData.Intensity = 2.5f;
+		keyLightData.Range = 12.0f;
+		keyLight.GetComponent<TransformComponent>().Position = {2.5f, 4.0f, 3.0f};
 
-        auto fillLight = m_Scene->CreateEntity("Fill Light");
-        fillLight.AddComponent<LightComponent>();
-        auto& fillLightData = fillLight.GetComponent<LightComponent>();
-        fillLightData.Color = { 0.35f, 0.55f, 1.0f };
-        fillLightData.Intensity = 0.8f;
-        fillLightData.Range = 10.0f;
-        fillLight.GetComponent<TransformComponent>().Position = { -3.0f, 1.5f, 1.0f };
+		auto fillLight = m_Scene->CreateEntity("Fill Light");
+		fillLight.AddComponent<LightComponent>();
+		auto& fillLightData = fillLight.GetComponent<LightComponent>();
+		fillLightData.Color = {0.35f, 0.55f, 1.0f};
+		fillLightData.Intensity = 0.8f;
+		fillLightData.Range = 10.0f;
+		fillLight.GetComponent<TransformComponent>().Position = {-3.0f, 1.5f, 1.0f};
 
-        auto cube = m_Scene->CreateEntity("Cube");
-        cube.AddComponent<MeshRendererComponent>();
-        auto& cubeTransform = cube.GetComponent<TransformComponent>();
-        cubeTransform.Rotation = glm::quat(glm::radians(glm::vec3(10.0f, 65.0f, 0.0f)));
-        cubeTransform.Scale = { 1.5f, 1.5f, 1.5f };
-        auto& cubeMaterial = cube.GetComponent<MeshRendererComponent>().MaterialAsset;
-        cubeMaterial->SetAlbedoColor({ 0.18f, 0.48f, 0.92f, 1.0f });
-        cubeMaterial->SetMetallic(0.2f);
-        cubeMaterial->SetRoughness(0.32f);
+		auto cube = m_Scene->CreateEntity("Cube");
+		cube.AddComponent<MeshRendererComponent>();
+		auto& cubeTransform = cube.GetComponent<TransformComponent>();
+		cubeTransform.Rotation = glm::quat(glm::radians(glm::vec3(10.0f, 65.0f, 0.0f)));
+		cubeTransform.Scale = {1.5f, 1.5f, 1.5f};
+		auto& cubeMaterial = cube.GetComponent<MeshRendererComponent>().MaterialAsset;
+		cubeMaterial->SetAlbedoColor({0.18f, 0.48f, 0.92f, 1.0f});
+		cubeMaterial->SetMetallic(0.2f);
+		cubeMaterial->SetRoughness(0.32f);
 
-        // Create 3D Cube primitive vertex buffer (36 vertices - 6 faces)
-        Vertex cubeVertices[] = {
-            // Front face (Z = +0.5)
-            { { -0.5f, -0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } }, { {  0.5f, -0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } }, { {  0.5f,  0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } },
-            { {  0.5f,  0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } }, { { -0.5f,  0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } }, { { -0.5f, -0.5f,  0.5f }, { 0.0f, 0.0f, 1.0f } },
+		// Create 3D Cube primitive vertex buffer (36 vertices - 6 faces)
+		Vertex cubeVertices[] = {
+			// Front face (Z = +0.5)
+			{{-0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
+			{{0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
+			{{0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
+			{{0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
+			{{-0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
+			{{-0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
 
-            // Right face (X = +0.5)
-            { {  0.5f, -0.5f,  0.5f }, { 1.0f, 0.0f, 0.0f } }, { {  0.5f, -0.5f, -0.5f }, { 1.0f, 0.0f, 0.0f } }, { {  0.5f,  0.5f, -0.5f }, { 1.0f, 0.0f, 0.0f } },
-            { {  0.5f,  0.5f, -0.5f }, { 1.0f, 0.0f, 0.0f } }, { {  0.5f,  0.5f,  0.5f }, { 1.0f, 0.0f, 0.0f } }, { {  0.5f, -0.5f,  0.5f }, { 1.0f, 0.0f, 0.0f } },
+			// Right face (X = +0.5)
+			{{0.5f, -0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}},
+			{{0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
+			{{0.5f, 0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
+			{{0.5f, 0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
+			{{0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}},
+			{{0.5f, -0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}},
 
-            // Back face (Z = -0.5)
-            { {  0.5f, -0.5f, -0.5f }, { 0.0f, 0.0f, -1.0f } }, { { -0.5f, -0.5f, -0.5f }, { 0.0f, 0.0f, -1.0f } }, { { -0.5f,  0.5f, -0.5f }, { 0.0f, 0.0f, -1.0f } },
-            { { -0.5f,  0.5f, -0.5f }, { 0.0f, 0.0f, -1.0f } }, { {  0.5f,  0.5f, -0.5f }, { 0.0f, 0.0f, -1.0f } }, { {  0.5f, -0.5f, -0.5f }, { 0.0f, 0.0f, -1.0f } },
+			// Back face (Z = -0.5)
+			{{0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
+			{{-0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
+			{{-0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
+			{{-0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
+			{{0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
+			{{0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
 
-            // Left face (X = -0.5)
-            { { -0.5f, -0.5f, -0.5f }, { -1.0f, 0.0f, 0.0f } }, { { -0.5f, -0.5f,  0.5f }, { -1.0f, 0.0f, 0.0f } }, { { -0.5f,  0.5f,  0.5f }, { -1.0f, 0.0f, 0.0f } },
-            { { -0.5f,  0.5f,  0.5f }, { -1.0f, 0.0f, 0.0f } }, { { -0.5f,  0.5f, -0.5f }, { -1.0f, 0.0f, 0.0f } }, { { -0.5f, -0.5f, -0.5f }, { -1.0f, 0.0f, 0.0f } },
+			// Left face (X = -0.5)
+			{{-0.5f, -0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, -0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, 0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, 0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, 0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}},
+			{{-0.5f, -0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}},
 
-            // Top face (Y = +0.5)
-            { { -0.5f,  0.5f,  0.5f }, { 0.0f, 1.0f, 0.0f } }, { {  0.5f,  0.5f,  0.5f }, { 0.0f, 1.0f, 0.0f } }, { {  0.5f,  0.5f, -0.5f }, { 0.0f, 1.0f, 0.0f } },
-            { {  0.5f,  0.5f, -0.5f }, { 0.0f, 1.0f, 0.0f } }, { { -0.5f,  0.5f, -0.5f }, { 0.0f, 1.0f, 0.0f } }, { { -0.5f,  0.5f,  0.5f }, { 0.0f, 1.0f, 0.0f } },
+			// Top face (Y = +0.5)
+			{{-0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}},
+			{{0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}},
+			{{0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
+			{{0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
+			{{-0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
+			{{-0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}},
 
-            // Bottom face (Y = -0.5)
-            { { -0.5f, -0.5f, -0.5f }, { 0.0f, -1.0f, 0.0f } }, { {  0.5f, -0.5f, -0.5f }, { 0.0f, -1.0f, 0.0f } }, { {  0.5f, -0.5f,  0.5f }, { 0.0f, -1.0f, 0.0f } },
-            { {  0.5f, -0.5f,  0.5f }, { 0.0f, -1.0f, 0.0f } }, { { -0.5f, -0.5f,  0.5f }, { 0.0f, -1.0f, 0.0f } }, { { -0.5f, -0.5f, -0.5f }, { 0.0f, -1.0f, 0.0f } }
-        };
+			// Bottom face (Y = -0.5)
+			{{-0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}},
+			{{0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}},
+			{{0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}},
+			{{0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}},
+			{{-0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}},
+			{{-0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}}};
 
-        m_VertexCount = sizeof(cubeVertices) / sizeof(Vertex);
+		m_VertexCount = sizeof(cubeVertices) / sizeof(Vertex);
 
-        auto& device = Application::Get().GetContext().GetDevice();
+		auto& device = Application::Get().GetContext().GetDevice();
 
-        RHI::BufferDesc desc;
-        desc.Size = sizeof(cubeVertices);
-        desc.Usage = RHI::BufferUsage::Vertex;
-        desc.DebugName = "CubeVB";
+		RHI::BufferDesc desc;
+		desc.Size = sizeof(cubeVertices);
+		desc.Usage = RHI::BufferUsage::Vertex;
+		desc.DebugName = "CubeVB";
 
-        m_VertexBuffer = device.CreateBuffer(desc, std::as_bytes(std::span(cubeVertices)));
+		m_VertexBuffer = device.CreateBuffer(desc, std::as_bytes(std::span(cubeVertices)));
 
-        m_Renderer = CreateScope<SceneRenderer>(device);
-    }
+		m_Renderer = CreateScope<SceneRenderer>(device);
+	}
 
-    void MainLayer::OnDetach()
-    {
-        OPAL_INFO("Client", "MainLayer::OnDetach()");
-        m_Renderer.reset();
-        m_VertexBuffer.reset();
-        m_Scene.reset();
-    }
+	void MainLayer::OnDetach()
+	{
+		OPAL_INFO("Client", "MainLayer::OnDetach()");
+		m_Renderer.reset();
+		m_VertexBuffer.reset();
+		m_Scene.reset();
+	}
 
-    void MainLayer::OnEvent(Event& event)
-    {
+	void MainLayer::OnEvent(Event& event)
+	{
+	}
 
-    }
+	void MainLayer::OnUpdate(float dt)
+	{
+		if (m_Renderer && m_Renderer->DrewScene() && (!m_SmokeTest || m_SmokeSeconds >= 2.0f))
+			m_DrewScene = true;
+		if (m_SmokeTest && m_Renderer && m_Renderer->DrewScene() && int((m_SmokeSeconds + dt) * 4) != int(m_SmokeSeconds * 4))
+			OPAL_INFO("Client", "Smoke scene draw");
+		if (m_SmokeTest && !m_SmokeTestFinished && (m_SmokeSeconds += dt) >= 4.0f)
+		{
+			m_SmokeTestFinished = true;
+			if (m_DrewScene)
+				OPAL_INFO("Client", "Editor smoke test passed");
+			else
+				OPAL_ERROR("Client", "Editor smoke test failed to draw the scene");
+			Application::Get().Close();
+		}
+		if (m_Scene)
+		{
+			m_Scene->OnUpdate(dt);
+		}
+	}
 
-    void MainLayer::OnUpdate(float dt)
-    {
-        if (m_Renderer && m_Renderer->DrewScene() && (!m_SmokeTest || m_SmokeSeconds >= 2.0f))
-            m_DrewScene = true;
-        if (m_SmokeTest && m_Renderer && m_Renderer->DrewScene()
-            && int((m_SmokeSeconds + dt) * 4) != int(m_SmokeSeconds * 4))
-            OPAL_INFO("Client", "Smoke scene draw");
-        if (m_SmokeTest && !m_SmokeTestFinished && (m_SmokeSeconds += dt) >= 4.0f)
-        {
-            m_SmokeTestFinished = true;
-            if (m_DrewScene)
-                OPAL_INFO("Client", "Editor smoke test passed");
-            else
-                OPAL_ERROR("Client", "Editor smoke test failed to draw the scene");
-            Application::Get().Close();
-        }
-        if (m_Scene)
-        {
-            m_Scene->OnUpdate(dt);
-        }
-    }
-
-    void MainLayer::OnRender(RenderGraph& graph)
-    {
-        if (!m_Scene || !m_Renderer) return;
-        const auto output = graph.GetResource("Backbuffer");
-        const auto& target = graph.GetTextureDesc(output);
-        if (!target.Width || !target.Height) return;
-        auto view = SceneView::Extract(*m_Scene, static_cast<float>(target.Width) / target.Height);
-        m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount,
-            Application::Get().GetContext().GetCurrentFrameIndex());
-    }
-}
+	void MainLayer::OnRender(RenderGraph& graph)
+	{
+		if (!m_Scene || !m_Renderer)
+			return;
+		const auto output = graph.GetResource("Backbuffer");
+		const auto& target = graph.GetTextureDesc(output);
+		if (!target.Width || !target.Height)
+			return;
+		auto view = SceneView::Extract(*m_Scene, static_cast<float>(target.Width) / target.Height);
+		m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount,
+							Application::Get().GetContext().GetCurrentFrameIndex());
+	}
+} // namespace Mixture

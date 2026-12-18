@@ -1,0 +1,128 @@
+#include "MaskedDraw.hpp"
+#include "Mixture/Core/Application.hpp"
+#include "Mixture/Util/FileStreamReader.hpp"
+#include "Platform/Vulkan/Command/List.hpp"
+#include "Platform/Vulkan/Context.hpp"
+#include "Platform/Vulkan/Device.hpp"
+#include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
+#include "Platform/Vulkan/Resources/Texture.hpp"
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+
+namespace Mixture::Tests
+{
+	TEST(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
+	{
+		const auto* directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
+		if (!directory)
+			GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
+		ASSERT_TRUE(glfwInit());
+
+		struct Terminate
+		{
+			~Terminate()
+			{
+				glfwTerminate();
+			}
+		} terminate;
+
+		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+		std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
+			glfwCreateWindow(64, 64, "Vulkan attachment test", nullptr, nullptr), glfwDestroyWindow);
+		ASSERT_TRUE(window);
+		ApplicationDescription app;
+		app.Width = app.Height = 64;
+		Vulkan::Context context(app, window.get());
+		auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
+		ShaderReflectionData reflection;
+		reflection.EntryPoints[RHI::ShaderStage::Vertex] = "main";
+		reflection.EntryPoints[RHI::ShaderStage::Fragment] = "main";
+		reflection.InputAttributes = {{"position", 0, RHI::Format::R32G32_FLOAT, 8, 0},
+									  {"color", 1, RHI::Format::R32G32B32A32_FLOAT, 16, 0}};
+		auto shader = [&](const char* name, RHI::ShaderStage stage)
+		{
+			FileStreamReader file(std::filesystem::path(directory) / name);
+			const auto bytes = file.GetFileSize();
+			if (!bytes || bytes % 4 || bytes > 65536)
+				throw std::runtime_error("Invalid fixture shader size");
+			Vector<uint32_t> words(bytes / 4);
+			if (!file.ReadRaw(words.data(), bytes))
+				throw std::runtime_error("Truncated fixture shader");
+			return device.CreateShader(words.data(), bytes, stage, {2, 1, stage}, reflection);
+		};
+		auto vertex = shader("vert.spv", RHI::ShaderStage::Vertex);
+		auto fragment = shader("frag.spv", RHI::ShaderStage::Fragment);
+		ASSERT_TRUE(vertex && fragment);
+
+		RHI::TextureDesc invalid;
+		invalid.Samples = 4;
+		invalid.Usage = RHI::TextureUsage::ColorAttachment;
+		std::array<std::byte, 4> pixel{};
+		EXPECT_FALSE(device.CreateTexture(invalid, pixel));
+		EXPECT_THROW((Vulkan::Texture(device.shared_from_this(), invalid, pixel)), std::invalid_argument);
+
+		VkBufferCreateInfo info{};
+		info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		info.size = 64;
+		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		auto policy = Vulkan::AllocationPolicy::Upload(true);
+		VmaAllocationInfo mapped{};
+
+		struct Readback
+		{
+			VmaAllocator Allocator;
+			VkBuffer Buffer{};
+			VmaAllocation Memory{};
+
+			~Readback()
+			{
+				vmaDestroyBuffer(Allocator, Buffer, Memory);
+			}
+		} readback{device.GetAllocator()};
+
+		ASSERT_EQ(vmaCreateBuffer(readback.Allocator, &info, &policy, &readback.Buffer,
+								  &readback.Memory, &mapped),
+				  VK_SUCCESS);
+		ASSERT_NE(mapped.pMappedData, nullptr);
+		CheckMaskedDraw(device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
+						{
+            ASSERT_NE(context.BeginFrame(), nullptr);
+            RenderStats stats;
+            auto list = context.GetCommandBuffer();
+            list->SetStats(stats);
+            list->Begin();
+            using State = RHI::ResourceState;
+            auto& color = pass.ColorAttachments.front();
+            list->PipelineBarrier(color.Image, State::Undefined, State::RenderTarget);
+            if (color.Resolve) list->PipelineBarrier(color.Resolve, State::Undefined, State::RenderTarget);
+            list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
+            encode(*list);
+            // The fixture pipeline has no descriptor sets. Both attempts must be suppressed.
+            list->SetTexture(0, &target, 9);
+            list->Draw(3, 1, 0, 0);
+            list->Draw(3, 1, 0, 0);
+            list->EndRendering();
+#if !defined(OPAL_DIST)
+            EXPECT_EQ(stats.GetStats().DrawCalls, 2u);
+#endif
+            list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
+            auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
+            vk::BufferImageCopy copy;
+            copy.imageSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
+            copy.imageExtent = vk::Extent3D(4, 4, 1);
+            cmd.copyImageToBuffer(static_cast<Vulkan::Texture&>(target).GetImage(),
+                vk::ImageLayout::eTransferSrcOptimal, readback.Buffer, copy);
+            vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
+            list->End();
+            context.EndFrame();
+            device.WaitForIdle();
+            ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, sizeof(pixels)), VK_SUCCESS);
+            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels)); });
+	}
+} // namespace Mixture::Tests

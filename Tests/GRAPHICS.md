@@ -14,7 +14,7 @@ The offscreen fixture uses the engine device and command list without a window. 
 | Vertex and uniform binding, push constants, scissor and viewport | Editor smoke test required | Editor smoke test required |
 | Context acquisition, resize, frame reuse, presentation and idle wait | Hidden GLFW window with resize and slot reuse, missing drawable and queue idle | Windowed test required |
 
-For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. A native Vulkan readback path is still required. Keep device initialization failures distinct from unavailable hardware.
+For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-capable runner with validation enabled. The masked draw below exercises Vulkan readback separately. Keep device initialization failures distinct from unavailable hardware.
 
 ## Editor smoke test
 
@@ -78,3 +78,54 @@ No pixel equivalence measurement was made.
 With UI enabled, `--stress` also closes and reopens the viewport. The smoke
 layer checks that the backbuffer alias switches to the swapchain while
 closed and returns to a valid offscreen viewport after reopening.
+
+## Phase 1 attachment and upload checks
+
+The MetalGraphicsTestsAdvanced and VulkanGraphicsTests shared fixture draws a fullscreen triangle from separate
+position and color streams. A scissored black draw writes stencil 1 on the left.
+A green draw tests equality over the whole target. All 16 pixels must match the
+green left half and opaque black right half at 1× and the best common count up to 4×.
+The multisampled pass resolves to a single-sample color texture.
+
+Build the standalone upload benchmark on macOS with the Vulkan SDK configured.
+
+```sh
+clang++ -std=c++23 -O3 -DNDEBUG -IMixture/include -isystem "$VULKAN_SDK/include" Tests/Benchmarks/VulkanUploads.cpp -L"$VULKAN_SDK/lib" -Wl,-rpath,"$VULKAN_SDK/lib" -lvulkan -o /tmp/mix-upload
+/tmp/mix-upload
+```
+
+Apple M2, MoltenVK, Vulkan SDK 1.4.335.0. Each trial warms up 50 times and
+averages 500 submissions of 64 KiB with a verified readback. The staged path
+adds a device-local copy and transfer barrier. Both paths reuse allocations and
+commands. Times below are microseconds in execution order.
+
+| Path | CPU write through submit | Host fence wait | GPU timestamp interval |
+| --- | ---: | ---: | ---: |
+| Mapped | 20.49 | 250.09 | 47.04 |
+| Staged | 25.76 | 349.39 | 77.44 |
+| Staged | 25.75 | 298.26 | 61.84 |
+| Mapped | 22.56 | 200.20 | 37.77 |
+| Mapped | 24.04 | 214.23 | 41.54 |
+| Staged | 23.50 | 267.44 | 61.31 |
+
+The fence serializes each trial iteration to avoid overwriting data in flight.
+Its duration includes scheduling and completion overhead. GPU timestamps include
+the common readback copy. These results isolate transfer costs and do not predict
+editor frame times, allocation overhead or discrete GPU behavior.
+
+### Vulkan masked draw
+
+With a window server, Vulkan SDK and Vulkan 1.3 device, compile the two fixture
+shaders and point the Release tests at them. An unset shader directory skips
+only this opt-in hardware test. A supplied directory with unusable shaders fails.
+The Vulkan test creates a hidden GLFW surface and checks the offscreen pixels
+after queue completion and host invalidation. The same fixture runs on Metal
+with native MSL. This check is separate from the render-to-sample matrix above.
+
+```sh
+fixtures=$(mktemp -d)
+glslc Tests/Shaders/Streams.vert -o "$fixtures/vert.spv"
+glslc Tests/Shaders/Streams.frag -o "$fixtures/frag.spv"
+MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
+  python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
+```

@@ -14,95 +14,102 @@
 namespace Mixture
 {
 
-    class RenderGraph; // Forward decl
+	class RenderGraph; // Forward decl
 
-    /**
-     * @brief Helper class to define resource usage (Reads/Writes) for a specific pass during setup.
-     */
-    class RenderGraphBuilder
-    {
-    public:
-        RenderGraphBuilder(RenderGraph& graph, RGPassNode& passNode);
+	/**
+	 * @brief Helper class to define resource usage (Reads/Writes) for a specific pass during setup.
+	 */
+	class RenderGraphBuilder
+	{
+	public:
+		RenderGraphBuilder(RenderGraph& graph, RGPassNode& passNode);
 
-        /**
-         * @brief Declares that this pass reads from a resource.
-         *
-         * @param handle The handle of the resource to read.
-         * @return RGResourceHandle The same handle (passed through).
-         */
-        RGResourceHandle Read(RGResourceHandle handle);
+		/**
+		 * @brief Declares that this pass reads from a resource.
+		 *
+		 * @param handle The handle of the resource to read.
+		 * @return RGResourceHandle The same handle (passed through).
+		 */
+		RGResourceHandle Read(RGResourceHandle handle);
 
-        /**
-         * @brief Declares that this pass writes to a resource.
-         *
-         * @param handle The handle of the resource to write.
-         * @return RGResourceHandle The same handle, or a new versioned handle if implementing versioning.
-         */
-        RGResourceHandle Write(RGResourceHandle handle);
+		/**
+		 * @brief Declares that this pass writes to a resource.
+		 *
+		 * @param handle The handle of the resource to write.
+		 * @return RGResourceHandle The same handle. Writes replace contents in declaration order.
+		 */
+		RGResourceHandle Write(RGResourceHandle handle);
 
-        /**
-         * @brief Declares that this pass writes to a resource with specific attachment settings.
-         *
-         * @param info The attachment info (handle, load/store ops, clear color).
-         * @return RGResourceHandle The handle from the info.
-         */
-        RGResourceHandle Write(const RGAttachmentInfo& info);
+		/**
+		 * @brief Declares that this pass writes to a resource with specific attachment settings.
+		 *
+		 * @param info The attachment info (handle, load/store ops, clear color).
+		 * @return RGResourceHandle The handle from the info.
+		 */
+		RGResourceHandle Write(const RGAttachmentInfo& info);
 
-        /**
-         * @brief Keeps this pass even when it has no live graph resource output.
-         *
-         * Use this for external effects that cannot be represented by a resource
-         * read or write.
-         */
-        void SetSideEffect();
+		/** Write a fresh transient texture with the source shape and format.
+		 * No contents are copied. Declare Read(source) separately to sample the old version.
+		 * The name must be unique. Both handles remain valid for this graph.
+		 */
+		RGResourceHandle WriteNewVersion(RGResourceHandle source, const std::string& name);
 
-        /**
-         * @brief Creates a new internal transient resource for this pass.
-         *
-         * @param name The name of the resource.
-         * @param desc The description of the texture to create.
-         * @return RGResourceHandle A handle to the created resource.
-         */
-        RGResourceHandle CreateTexture(const std::string& name, const RHI::TextureDesc& desc);
+		/**
+		 * @brief Keeps this pass even when it has no live graph resource output.
+		 *
+		 * Use this for external effects that cannot be represented by a resource
+		 * read or write.
+		 */
+		void SetSideEffect();
 
-        /**
-         * @brief Creates a new internal transient buffer for this pass.
-         *
-         * @param name The name of the resource.
-         * @param desc The description of the buffer to create.
-         * @return RGResourceHandle A handle to the created resource.
-         */
-        RGResourceHandle CreateBuffer(const std::string& name, const RHI::BufferDesc& desc);
+		/**
+		 * @brief Creates a new internal transient resource for this pass.
+		 *
+		 * @param name The name of the resource.
+		 * @param desc The description of the texture to create.
+		 * @return RGResourceHandle A handle to the created resource.
+		 */
+		RGResourceHandle CreateTexture(const std::string& name, const RHI::TextureDesc& desc);
 
-        /**
-         * @brief Loads a shader (or retrieves it from cache) using the AssetSystem.
-         *
-         * @param path Relative path to the shader source file (e.g. "Assets/Shader/Triangle.hlsl")
-         * @param stage The shader stage (Vertex, Fragment, etc.)
-         * @return RHI::IShader* Pointer to the loaded shader.
-         */
-        RHI::IShader* LoadShader(const std::string& path, RHI::ShaderStage stage);
+		/**
+		 * @brief Creates a new internal transient buffer for this pass.
+		 *
+		 * @param name The name of the resource.
+		 * @param desc The description of the buffer to create.
+		 * @return RGResourceHandle A handle to the created resource.
+		 */
+		RGResourceHandle CreateBuffer(const std::string& name, const RHI::BufferDesc& desc);
 
-        /** @brief Resolves a shader handle for retention outside per-frame graph setup. */
-        AssetHandle ResolveShader(const std::string& path);
+		/**
+		 * @brief Loads a shader (or retrieves it from cache) using the AssetSystem.
+		 *
+		 * @param path Relative path to the shader source file (e.g. "Assets/Shader/Triangle.hlsl")
+		 * @param stage The shader stage (Vertex, Fragment, etc.)
+		 * @return RHI::IShader* Pointer to the loaded shader.
+		 */
+		RHI::IShader* LoadShader(const std::string& path, RHI::ShaderStage stage);
 
-        /** @brief Loads a shader from a previously resolved handle without path or metadata work. */
-        RHI::IShader* LoadShader(AssetHandle handle, RHI::ShaderStage stage);
+		/** @brief Resolves a shader handle for retention outside per-frame graph setup. */
+		AssetHandle ResolveShader(const std::string& path);
 
-        /**
-         * @brief Creates (or retrieves from cache) a pipeline state object.
-         * Automatically fills in the Color/Depth attachment formats based on the pass Writes.
-         *
-         * @param desc The pipeline description (Shaders, State). Formats can be left empty.
-         * @return RHI::IPipeline* The created pipeline.
-         */
-        RHI::IPipeline* CreatePipeline(RHI::PipelineDesc& desc);
+		/** @brief Loads a shader from a previously resolved handle without path or metadata work. */
+		RHI::IShader* LoadShader(AssetHandle handle, RHI::ShaderStage stage);
 
-    private:
-        RenderGraph& m_Graph;
-        RGPassNode& m_PassNode;
+		/**
+		 * @brief Creates (or retrieves from cache) a pipeline state object.
+		 * Automatically fills in the Color/Depth attachment formats based on the pass Writes.
+		 *
+		 * @param desc The pipeline description (Shaders, State). Formats can be left empty.
+		 * @return RHI::IPipeline* The created pipeline.
+		 */
+		RHI::IPipeline* CreatePipeline(RHI::PipelineDesc& desc);
 
-        Vector<RHI::Format> m_CurrentColorFormats;
-        RHI::Format m_CurrentDepthFormat = RHI::Format::Undefined;
-    };
-}
+	private:
+		RenderGraph& m_Graph;
+		RGPassNode& m_PassNode;
+
+		Vector<RHI::Format> m_CurrentColorFormats;
+		uint32_t m_Samples = 0;
+		RHI::Format m_CurrentDepthFormat = RHI::Format::Undefined;
+	};
+} // namespace Mixture

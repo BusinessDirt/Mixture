@@ -15,26 +15,26 @@
 
 namespace Mixture
 {
-    /**
-     * @brief Panel responsible for inspecting and editing entity component properties.
-     */
-    class InspectorPanel final : public IEditorPanel
-    {
-    public:
-        explicit InspectorPanel(Ref<EditorContext> context);
-        ~InspectorPanel() override = default;
+	/**
+	 * @brief Panel responsible for inspecting and editing entity component properties.
+	 */
+	class InspectorPanel final : public IEditorPanel
+	{
+	public:
+		explicit InspectorPanel(Ref<EditorContext> context);
+		~InspectorPanel() override = default;
 
-        void OnDrawImGui() override;
+		void OnDrawImGui() override;
 
-    private:
-        void DrawComponents(Entity entity);
-        
-        template<typename T, typename UIFunc>
-        static void DrawComponentUI(const std::string& name, Entity entity, UIFunc uiFunc);
+	private:
+		void DrawComponents(Entity entity);
 
-        static void DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f);
+		template <typename T, typename UIFunc>
+		static void DrawComponentUI(const std::string& name, Entity entity, UIFunc uiFunc);
 
-    private:
-        Ref<EditorContext> m_Context;
-    };
-}
+		static void DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f);
+
+	private:
+		Ref<EditorContext> m_Context;
+	};
+} // namespace Mixture

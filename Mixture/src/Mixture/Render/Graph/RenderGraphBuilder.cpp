@@ -10,116 +10,143 @@
 
 namespace Mixture
 {
-    RenderGraphBuilder::RenderGraphBuilder(RenderGraph& graph, RGPassNode& passNode)
-        : m_Graph(graph), m_PassNode(passNode)
-    {}
+	RenderGraphBuilder::RenderGraphBuilder(RenderGraph& graph, RGPassNode& passNode)
+		: m_Graph(graph), m_PassNode(passNode)
+	{
+	}
 
-    RGResourceHandle RenderGraphBuilder::Read(RGResourceHandle handle)
-    {
-        if (!handle.IsValid())
-            throw std::out_of_range("RenderGraphBuilder::Read received an invalid handle");
+	RGResourceHandle RenderGraphBuilder::Read(RGResourceHandle handle)
+	{
+		if (!handle.IsValid())
+			throw std::out_of_range("RenderGraphBuilder::Read received an invalid handle");
 
-        // Record that this pass READS this resource
-        m_PassNode.Reads.push_back(handle);
-        m_Graph.AddTextureUsage(handle, RHI::TextureUsage::Sampled);
-        return handle;
-    }
+		// Record that this pass READS this resource
+		m_PassNode.Reads.push_back(handle);
+		m_Graph.AddTextureUsage(handle, RHI::TextureUsage::Sampled);
+		return handle;
+	}
 
-    RGResourceHandle RenderGraphBuilder::Write(RGResourceHandle handle)
-    {
-        if (!handle.IsValid())
-            throw std::out_of_range("RenderGraphBuilder::Write received an invalid handle");
+	RGResourceHandle RenderGraphBuilder::Write(RGResourceHandle handle)
+	{
+		if (!handle.IsValid())
+			throw std::out_of_range("RenderGraphBuilder::Write received an invalid handle");
 
-        const auto& node = m_Graph.GetResourceNode(handle);
-        if (node.Type == RGResourceType::Buffer || node.Type == RGResourceType::ImportedBuffer)
-        {
-            m_PassNode.BufferWrites.push_back(handle);
-            return handle;
-        }
-        else
-        {
-            RGAttachmentInfo info;
-            info.Handle = handle;
-            return Write(info);
-        }
-    }
+		const auto& node = m_Graph.GetResourceNode(handle);
+		if (node.Type == RGResourceType::Buffer || node.Type == RGResourceType::ImportedBuffer)
+		{
+			m_PassNode.BufferWrites.push_back(handle);
+			return handle;
+		}
+		else
+		{
+			RGAttachmentInfo info;
+			info.Handle = handle;
+			return Write(info);
+		}
+	}
 
-    // TODO: Future Proofing: If implementing resource versioning (renaming),
-    // this is where a NEW handle ID would be returned.
-    // For now, we return the same one.
-    RGResourceHandle RenderGraphBuilder::Write(const RGAttachmentInfo& info)
-    {
-        if (!info.Handle.IsValid())
-            throw std::out_of_range("RenderGraphBuilder::Write received an invalid attachment handle");
+	RGResourceHandle RenderGraphBuilder::WriteNewVersion(RGResourceHandle source, const std::string& name)
+	{
+		auto desc = m_Graph.GetTextureDesc(source);
+		desc.InitialState = RHI::ResourceState::Undefined;
+		desc.Usage = RHI::TextureUsage::None;
+		desc.DebugName = "Transient version";
+		return Write(CreateTexture(name, desc));
+	}
 
-        m_PassNode.Writes.push_back(info);
-        const RHI::TextureDesc& desc = m_Graph.GetTextureDesc(info.Handle);
+	RGResourceHandle RenderGraphBuilder::Write(const RGAttachmentInfo& info)
+	{
+		if (!info.Handle.IsValid())
+			throw std::out_of_range("RenderGraphBuilder::Write received an invalid attachment handle");
 
-        if (RHI::IsDepthFormat(desc.PixelFormat))
-        {
-            m_Graph.AddTextureUsage(info.Handle, RHI::TextureUsage::DepthStencilAttachment);
-            m_CurrentDepthFormat = desc.PixelFormat;
-        }
-        else
-        {
-            m_Graph.AddTextureUsage(info.Handle, RHI::TextureUsage::ColorAttachment);
-            m_CurrentColorFormats.push_back(desc.PixelFormat);
-        }
+		const auto& desc = m_Graph.GetTextureDesc(info.Handle);
+		if (info.ResolveOnly || (m_Samples && m_Samples != desc.Samples))
+			throw std::invalid_argument("Invalid attachment or inconsistent sample counts");
+		if (info.Resolve.IsValid())
+		{
+			const auto& target = m_Graph.GetTextureDesc(info.Resolve);
+			if (desc.Samples <= 1 || target.Samples != 1 || !RHI::IsBlendable(desc.PixelFormat) || desc.PixelFormat != target.PixelFormat || desc.Width != target.Width || desc.Height != target.Height)
+				throw std::invalid_argument("Resolve requires a matching single-sample color texture");
+		}
+		m_Samples = desc.Samples;
+		m_PassNode.Writes.push_back(info);
+		if (info.Resolve.IsValid())
+		{
+			RGAttachmentInfo resolve;
+			resolve.Handle = info.Resolve;
+			resolve.ResolveOnly = true;
+			m_PassNode.Writes.push_back(resolve);
+			m_Graph.AddTextureUsage(info.Resolve, RHI::TextureUsage::ColorAttachment);
+		}
 
-        return info.Handle;
-    }
+		if (RHI::IsDepthFormat(desc.PixelFormat))
+		{
+			m_Graph.AddTextureUsage(info.Handle, RHI::TextureUsage::DepthStencilAttachment);
+			m_CurrentDepthFormat = desc.PixelFormat;
+		}
+		else
+		{
+			m_Graph.AddTextureUsage(info.Handle, RHI::TextureUsage::ColorAttachment);
+			m_CurrentColorFormats.push_back(desc.PixelFormat);
+		}
 
-    void RenderGraphBuilder::SetSideEffect()
-    {
-        m_PassNode.HasSideEffects = true;
-    }
+		return info.Handle;
+	}
 
-    RGResourceHandle RenderGraphBuilder::CreateTexture(const std::string& name, const RHI::TextureDesc& desc)
-    {
-        // Delegate the actual allocation logic to the main graph
-        return m_Graph.CreateResource(name, desc);
-    }
+	void RenderGraphBuilder::SetSideEffect()
+	{
+		m_PassNode.HasSideEffects = true;
+	}
 
-    RGResourceHandle RenderGraphBuilder::CreateBuffer(const std::string& name, const RHI::BufferDesc& desc)
-    {
-        return m_Graph.CreateResource(name, desc);
-    }
+	RGResourceHandle RenderGraphBuilder::CreateTexture(const std::string& name, const RHI::TextureDesc& desc)
+	{
+		// Delegate the actual allocation logic to the main graph
+		return m_Graph.CreateResource(name, desc);
+	}
 
-    RHI::IShader* RenderGraphBuilder::LoadShader(const std::string& path, RHI::ShaderStage stage)
-    {
-        return LoadShader(ResolveShader(path), stage);
-    }
+	RGResourceHandle RenderGraphBuilder::CreateBuffer(const std::string& name, const RHI::BufferDesc& desc)
+	{
+		return m_Graph.CreateResource(name, desc);
+	}
 
-    AssetHandle RenderGraphBuilder::ResolveShader(const std::string& path)
-    {
-        return AssetManager::Get().GetAsset(AssetType::Shader, path);
-    }
+	RHI::IShader* RenderGraphBuilder::LoadShader(const std::string& path, RHI::ShaderStage stage)
+	{
+		return LoadShader(ResolveShader(path), stage);
+	}
 
-    RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage)
-    {
-        auto shader = ShaderLibrary::AcquireShader(handle, stage);
-        if (shader) m_Graph.m_FrameResources.push_back(shader);
-        return shader.get();
-    }
+	AssetHandle RenderGraphBuilder::ResolveShader(const std::string& path)
+	{
+		return AssetManager::Get().GetAsset(AssetType::Shader, path);
+	}
 
-    RHI::IPipeline* RenderGraphBuilder::CreatePipeline(RHI::PipelineDesc& desc)
-    {
-        // If shader assets are not loaded yet, we can't create the pipeline.
-        if (desc.VertexShader == nullptr)
-        {
-            return nullptr;
-        }
+	RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage)
+	{
+		auto shader = ShaderLibrary::AcquireShader(handle, stage);
+		if (shader)
+			m_Graph.m_FrameResources.push_back(shader);
+		return shader.get();
+	}
 
-        desc.ColorAttachmentFormats = m_CurrentColorFormats;
-        desc.DepthAttachmentFormat = m_CurrentDepthFormat;
+	RHI::IPipeline* RenderGraphBuilder::CreatePipeline(RHI::PipelineDesc& desc)
+	{
+		// If shader assets are not loaded yet, we can't create the pipeline.
+		if (desc.VertexShader == nullptr)
+		{
+			return nullptr;
+		}
 
-        if (desc.ColorAttachmentFormats.empty() && desc.DepthAttachmentFormat == RHI::Format::Undefined)
-        {
-            OPAL_WARN("Core/RenderGraph", "Creating a pipeline with no output attachments defined in this pass!");
-        }
+		desc.Samples = m_Samples ? m_Samples : 1;
+		desc.ColorAttachmentFormats = m_CurrentColorFormats;
+		desc.DepthAttachmentFormat = m_CurrentDepthFormat;
 
-        auto pipeline = PipelineCache::AcquirePipeline(desc);
-        if (pipeline) m_Graph.m_FrameResources.push_back(pipeline);
-        return pipeline.get();
-    }
-}
+		if (desc.ColorAttachmentFormats.empty() && desc.DepthAttachmentFormat == RHI::Format::Undefined)
+		{
+			OPAL_WARN("Core/RenderGraph", "Creating a pipeline with no output attachments defined in this pass!");
+		}
+
+		auto pipeline = PipelineCache::AcquirePipeline(desc);
+		if (pipeline)
+			m_Graph.m_FrameResources.push_back(pipeline);
+		return pipeline.get();
+	}
+} // namespace Mixture

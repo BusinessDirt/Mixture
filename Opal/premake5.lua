@@ -1,7 +1,6 @@
 project "Opal"
     kind "StaticLib"
-    language "C++"
-    cppdialect "C++20"
+    common_language_spec()
     targetdir "Binaries/%{cfg.buildcfg}"
     staticruntime "off"
 

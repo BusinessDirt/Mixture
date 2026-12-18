@@ -4,10 +4,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from BenchmarkEditor import parse_timestamp
+from BenchmarkEditor import parse_timestamp, peak_ram_mb
 
 
 class BenchmarkTimestampTests(unittest.TestCase):
+    def test_peak_memory_preserves_zero_and_ignores_missing_samples(self):
+        self.assertIsNone(peak_ram_mb([-1, -1]))
+        self.assertEqual(peak_ram_mb([-1, 0]), 0)
+        self.assertEqual(peak_ram_mb([48, -1, 56]), 56)
+
     def test_reads_requested_timestamp(self):
         output = "MIX_BENCHMARK_V2 123.5\nMIX_FIRST_DRAW 18.25\n"
         self.assertEqual(parse_timestamp(output, "MIX_FIRST_DRAW"), 18.25)

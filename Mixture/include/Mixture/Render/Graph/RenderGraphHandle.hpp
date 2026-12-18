@@ -13,23 +13,34 @@
 namespace Mixture
 {
 
-    /**
-     * @brief A lightweight handle to a resource in the graph (just an index).
-     */
-    struct RGResourceHandle 
-    {
-        using IDType = uint32_t;
-        static constexpr IDType InvalidID = std::numeric_limits<IDType>::max();
+	/**
+	 * @brief A lightweight handle to a resource in the graph (just an index).
+	 */
+	struct RGResourceHandle
+	{
+		using IDType = uint32_t;
+		static constexpr IDType InvalidID = std::numeric_limits<IDType>::max();
 
-        IDType ID = InvalidID;
+		IDType ID = InvalidID;
 
-        static RGResourceHandle FromIndex(size_t index)
-        {
-            return index < InvalidID ? RGResourceHandle{ static_cast<IDType>(index) } : RGResourceHandle{};
-        }
+		static RGResourceHandle FromIndex(size_t index)
+		{
+			return index < InvalidID ? RGResourceHandle{static_cast<IDType>(index)} : RGResourceHandle{};
+		}
 
-        bool IsValid() const { return ID != InvalidID; }
-        bool operator==(const RGResourceHandle& other) const { return ID == other.ID; }
-        bool operator!=(const RGResourceHandle& other) const { return ID != other.ID; }
-    };
-}
+		bool IsValid() const
+		{
+			return ID != InvalidID;
+		}
+
+		bool operator==(const RGResourceHandle& other) const
+		{
+			return ID == other.ID;
+		}
+
+		bool operator!=(const RGResourceHandle& other) const
+		{
+			return ID != other.ID;
+		}
+	};
+} // namespace Mixture

@@ -7,27 +7,27 @@
 
 #include <cstdint>
 
-namespace Mixture 
+namespace Mixture
 {
 
 	using KeyCode = uint16_t;
 
-	namespace Key 
+	namespace Key
 	{
-        /**
-         * @brief Key codes for keyboard input.
-         * 
-         * Based on GLFW key codes.
-         */
-		enum : KeyCode 
+		/**
+		 * @brief Key codes for keyboard input.
+		 *
+		 * Based on GLFW key codes.
+		 */
+		enum : KeyCode
 		{
 			// From glfw3.h
 			Space = 32,
 			Apostrophe = 39, /* ' */
-			Comma = 44, /* , */
-			Minus = 45, /* - */
-			Period = 46, /* . */
-			Slash = 47, /* / */
+			Comma = 44,		 /* , */
+			Minus = 45,		 /* - */
+			Period = 46,	 /* . */
+			Slash = 47,		 /* / */
 
 			D0 = 48, /* 0 */
 			D1 = 49, /* 1 */
@@ -41,7 +41,7 @@ namespace Mixture
 			D9 = 57, /* 9 */
 
 			Semicolon = 59, /* ; */
-			Equal = 61, /* = */
+			Equal = 61,		/* = */
 
 			A = 65,
 			B = 66,
@@ -71,8 +71,8 @@ namespace Mixture
 			Z = 90,
 
 			LeftBracket = 91,  /* [ */
-			Backslash = 92,  /* \ */
-			RightBracket = 93,  /* ] */
+			Backslash = 92,	   /* \ */
+			RightBracket = 93, /* ] */
 			GraveAccent = 96,  /* ` */
 
 			World1 = 161, /* non-US #1 */
@@ -153,5 +153,5 @@ namespace Mixture
 			RightSuper = 347,
 			Menu = 348
 		};
-	}
-}
+	} // namespace Key
+} // namespace Mixture

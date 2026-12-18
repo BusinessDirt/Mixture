@@ -20,221 +20,249 @@
 namespace Mixture
 {
 
-    /**
-     * @brief Manages the render graph, including pass creation, compilation, and execution.
-     */
-    class RenderGraph
-    {
-    public:
-        RenderGraph(RHI::IGraphicsDevice& device) 
-            : m_PassAllocator(64 * 1024), m_Cache(device) 
-        {
-            m_Plan.Passes.reserve(64);
-            m_Plan.Resources.reserve(128);
-            m_ResourceLookup.reserve(128);
-            m_Plan.Releases.reserve(64);
-        }
+	/**
+	 * @brief Manages the render graph, including pass creation, compilation, and execution.
+	 */
+	class RenderGraph
+	{
+	public:
+		RenderGraph(RHI::IGraphicsDevice& device)
+			: m_PassAllocator(64 * 1024), m_Cache(device)
+		{
+			m_Plan.Passes.reserve(64);
+			m_Plan.Resources.reserve(128);
+			m_ResourceLookup.reserve(128);
+			m_Plan.Releases.reserve(64);
+		}
 
-        /**
-         * @brief Resets the render graph, clearing all passes and resources.
-         * Should be called at the start of each frame.
-         */
-        void Clear();
+		/**
+		 * @brief Resets the render graph, clearing all passes and resources.
+		 * Should be called at the start of each frame.
+		 */
+		void Clear();
 
-        /** Adds a stateful, class-based pass while retaining arena ownership. */
-        template<typename PassT, typename... Args>
-            requires std::derived_from<PassT, RenderPass>
-        void AddPass(const std::string& name, Args&&... args)
-        {
-            static_assert(std::is_trivially_destructible_v<PassT>,
-                "RenderGraph pass classes must be trivially destructible");
+		/** Adds a stateful, class-based pass while retaining arena ownership. */
+		template <typename PassT, typename... Args>
+			requires std::derived_from<PassT, RenderPass>
+		void AddPass(const std::string& name, Args&&... args)
+		{
+			static_assert(std::is_trivially_destructible_v<PassT>,
+						  "RenderGraph pass classes must be trivially destructible");
 
-            PassT* data = m_PassAllocator.Alloc<PassT>(std::forward<Args>(args)...);
-            if (!data) throw std::bad_alloc();
+			PassT* data = m_PassAllocator.Alloc<PassT>(std::forward<Args>(args)...);
+			if (!data)
+				throw std::bad_alloc();
 
-            auto& pass = m_Plan.Passes.emplace_back();
-            pass.Name = name;
-            try
-            {
-                RenderGraphBuilder builder(*this, pass);
-                data->Setup(builder);
-            }
-            catch (...)
-            {
-                m_Plan.Passes.pop_back();
-                throw;
-            }
+			auto& pass = m_Plan.Passes.emplace_back();
+			pass.Name = name;
+			try
+			{
+				RenderGraphBuilder builder(*this, pass);
+				data->Setup(builder);
+			}
+			catch (...)
+			{
+				m_Plan.Passes.pop_back();
+				throw;
+			}
 
-            pass.Execute = [data](RenderGraphRegistry& registry, RHI::ICommandList* commandList)
-            {
-                data->Execute(registry, commandList);
-            };
-        }
+			pass.Execute = [data](RenderGraphRegistry& registry, RHI::ICommandList* commandList)
+			{
+				data->Execute(registry, commandList);
+			};
+		}
 
-        /**
-         * @brief Adds a new render pass to the graph.
-         *
-         * @tparam DataT A struct defining the pass data (inputs/outputs).
-         * @param name The name of the pass (for debugging/profiling).
-         * @param setup The setup function where resources are declared.
-         * @param execute The execution function where commands are recorded.
-         */
-        template<typename PassData>
-            requires (!std::derived_from<PassData, RenderPass>)
-        void AddPass(const std::string& name,
-             std::function<void(RenderGraphBuilder&, PassData&)> setup,
-             std::function<void(const RenderGraphRegistry&, const PassData&, RHI::ICommandList*)> execute)
-        {
-            static_assert(std::is_trivially_destructible<PassData>::value, "RenderGraph PassData must be trivially destructible (POD). Do not use std::vector or std::string inside PassData!");
+		/**
+		 * @brief Adds a new render pass to the graph.
+		 *
+		 * @tparam DataT A struct defining the pass data (inputs/outputs).
+		 * @param name The name of the pass (for debugging/profiling).
+		 * @param setup The setup function where resources are declared.
+		 * @param execute The execution function where commands are recorded.
+		 */
+		template <typename PassData>
+			requires(!std::derived_from<PassData, RenderPass>)
+		void AddPass(const std::string& name,
+					 std::function<void(RenderGraphBuilder&, PassData&)> setup,
+					 std::function<void(const RenderGraphRegistry&, const PassData&, RHI::ICommandList*)> execute)
+		{
+			static_assert(std::is_trivially_destructible<PassData>::value, "RenderGraph PassData must be trivially destructible (POD). Do not use std::vector or std::string inside PassData!");
 
-            auto data = m_PassAllocator.Alloc<PassData>();
-            if (!data) throw std::bad_alloc();
+			auto data = m_PassAllocator.Alloc<PassData>();
+			if (!data)
+				throw std::bad_alloc();
 
-            auto& pass = m_Plan.Passes.emplace_back();
-            pass.Name = name;
+			auto& pass = m_Plan.Passes.emplace_back();
+			pass.Name = name;
 
-            RenderGraphBuilder builder(*this, pass);
-            setup(builder, *data);
+			RenderGraphBuilder builder(*this, pass);
+			setup(builder, *data);
 
-            pass.Execute = [=](RenderGraphRegistry& registry, RHI::ICommandList* cmdList)
-                {
-                    execute(registry, *data, cmdList);
-                };
-        }
+			pass.Execute = [=](RenderGraphRegistry& registry, RHI::ICommandList* cmdList)
+			{
+				execute(registry, *data, cmdList);
+			};
+		}
 
-        /**
-         * @brief Compiles the render graph.
-         * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
-         */
-        void Compile();
-        /** Keep a resource alive until this frame slot is safe to reuse. */
-        void Retain(Ref<void> resource) { m_FrameResources.push_back(std::move(resource)); }
-        size_t FrameAllocations() const { return m_Cache.FrameAllocations(); }
+		/**
+		 * @brief Compiles the render graph.
+		 * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
+		 */
+		void Compile();
 
-        /** Valid until the next graph mutation or Clear. */
-        bool ReusedPlan() const { return m_ReusedPlan; }
-        const RGExecutionPlan& GetPlan() const { return m_Plan; }
+		/** Keep a resource alive until this frame slot is safe to reuse. */
+		void Retain(Ref<void> resource)
+		{
+			m_FrameResources.push_back(std::move(resource));
+		}
 
-        /** Writes graph diagnostics as JSON to an explicit caller-selected path. */
-        bool DumpDiagnostics(const std::filesystem::path& outputPath) const;
+		size_t FrameAllocations() const
+		{
+			return m_Cache.FrameAllocations();
+		}
 
-        /**
-         * @brief Executes the compiled render graph.
-         *
-         * @param cmdList The command list to record commands into.
-         * @param context The graphics context (for resource creation).
-         */
-        void Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
+		/** Valid until the next graph mutation or Clear. */
+		bool ReusedPlan() const
+		{
+			return m_ReusedPlan;
+		}
 
-        /**
-         * @brief Imports an external texture resource (e.g., Swapchain Backbuffer) into the graph.
-         * Returns a handle that passes can use to Write() to it.
-         *
-         * @param name The name of the resource.
-         * @param resource The external texture resource.
-         * @return RGResourceHandle A handle to the imported resource.
-         */
-        RGResourceHandle ImportResource(const std::string& name, RHI::ITexture* resource);
+		const RGExecutionPlan& GetPlan() const
+		{
+			return m_Plan;
+		}
 
-        /**
-         * @brief Imports an external buffer resource into the graph.
-         *
-         * @param name The name of the resource.
-         * @param resource The external buffer resource.
-         * @return RGResourceHandle A handle to the imported resource.
-         */
-        RGResourceHandle ImportResource(const std::string& name, RHI::IBuffer* resource);
+		/** Writes graph diagnostics as JSON to an explicit caller-selected path. */
+		bool DumpDiagnostics(const std::filesystem::path& outputPath) const;
 
-        /**
-         * @brief Creates a new internal resource (transient) for the graph.
-         *
-         * @param name The name of the resource.
-         * @param desc The description of the texture to create.
-         * @return RGResourceHandle A handle to the created resource.
-         */
-        RGResourceHandle CreateResource(const std::string& name, const RHI::TextureDesc& desc);
+		/**
+		 * @brief Executes the compiled render graph.
+		 *
+		 * @param cmdList The command list to record commands into.
+		 * @param context The graphics context (for resource creation).
+		 */
+		void Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
 
-        /**
-         * @brief Creates a new internal buffer (transient) for the graph.
-         *
-         * @param name The name of the resource.
-         * @param desc The description of the buffer to create.
-         * @return RGResourceHandle A handle to the created resource.
-         */
-        RGResourceHandle CreateResource(const std::string& name, const RHI::BufferDesc& desc);
+		/**
+		 * @brief Imports an external texture resource (e.g., Swapchain Backbuffer) into the graph.
+		 * Returns a handle that passes can use to Write() to it.
+		 *
+		 * @param name The name of the resource.
+		 * @param resource The external texture resource.
+		 * @return RGResourceHandle A handle to the imported resource.
+		 */
+		RGResourceHandle ImportResource(const std::string& name, RHI::ITexture* resource);
 
-        /**
-         * @brief Gets the current pass node being processed.
-         * Internal getter for the Builder.
-         *
-         * @return RGPassNode& Reference to the current pass node.
-         */
-        RGPassNode& GetCurrentPass() { return m_Plan.Passes.back(); }
+		/**
+		 * @brief Imports an external buffer resource into the graph.
+		 *
+		 * @param name The name of the resource.
+		 * @param resource The external buffer resource.
+		 * @return RGResourceHandle A handle to the imported resource.
+		 */
+		RGResourceHandle ImportResource(const std::string& name, RHI::IBuffer* resource);
 
-        /**
-         * @brief Retrieves an existing resource handle by name.
-         *
-         * @param name The name of the resource to find.
-         * @return RGResourceHandle The handle if found, or an invalid handle.
-         */
-        RGResourceHandle GetResource(const std::string& name) const;
+		/**
+		 * @brief Creates a new internal resource (transient) for the graph.
+		 *
+		 * @param name The name of the resource.
+		 * @param desc The description of the texture to create.
+		 * @return RGResourceHandle A handle to the created resource.
+		 */
+		RGResourceHandle CreateResource(const std::string& name, const RHI::TextureDesc& desc);
 
-        /**
-         * @brief Maps a resource alias name to a target resource name.
-         *
-         * @param aliasName The alias name (e.g. "Backbuffer").
-         * @param targetName The target resource name (e.g. "ViewportTarget" or "SwapchainBackbuffer").
-         */
-        void AddAlias(std::string aliasName, std::string targetName);
+		/**
+		 * @brief Creates a new internal buffer (transient) for the graph.
+		 *
+		 * @param name The name of the resource.
+		 * @param desc The description of the buffer to create.
+		 * @return RGResourceHandle A handle to the created resource.
+		 */
+		RGResourceHandle CreateResource(const std::string& name, const RHI::BufferDesc& desc);
 
-        /**
-         * @brief Clears all registered resource aliases.
-         */
-        void ClearAliases();
+		/**
+		 * @brief Gets the current pass node being processed.
+		 * Internal getter for the Builder.
+		 *
+		 * @return RGPassNode& Reference to the current pass node.
+		 */
+		RGPassNode& GetCurrentPass()
+		{
+			return m_Plan.Passes.back();
+		}
 
-        /**
-         * @brief Retrieves the description of a texture resource by handle.
-         *
-         * @param handle The handle of the resource.
-         * @return const RHI::TextureDesc& The description of the resource.
-         */
-        const RHI::TextureDesc& GetTextureDesc(RGResourceHandle handle) const;
+		/**
+		 * @brief Retrieves an existing resource handle by name.
+		 *
+		 * @param name The name of the resource to find.
+		 * @return RGResourceHandle The handle if found, or an invalid handle.
+		 */
+		RGResourceHandle GetResource(const std::string& name) const;
 
-        /**
-         * @brief Retrieves the description of a buffer resource by handle.
-         *
-         * @param handle The handle of the resource.
-         * @return const RHI::BufferDesc& The description of the resource.
-         */
-        const RHI::BufferDesc& GetBufferDesc(RGResourceHandle handle) const;
-        
-        const RGResourceNode& GetResourceNode(RGResourceHandle handle) const;
-        void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
+		/**
+		 * @brief Maps a resource alias name to a target resource name.
+		 *
+		 * @param aliasName The alias name (e.g. "Backbuffer").
+		 * @param targetName The target resource name (e.g. "ViewportTarget" or "SwapchainBackbuffer").
+		 */
+		void AddAlias(std::string aliasName, std::string targetName);
 
-    private:
-        RGResourceHandle NextResourceHandle() const;
-    private:
-        ArenaAllocator m_PassAllocator;
+		/**
+		 * @brief Clears all registered resource aliases.
+		 */
+		void ClearAliases();
 
-        friend class RenderGraphBuilder;
-        Vector<Ref<void>> m_FrameResources;
-        // A single structural plan. No external resources, callbacks or arena pointers.
-        struct CachedPass { size_t RecordingIndex; Vector<RGBarrier> Barriers; };
-        struct CompiledLayout
-        {
-            Vector<uint64_t> Key;
-            Vector<CachedPass> Passes;
-            Vector<std::pair<int32_t, int32_t>> Lifetimes;
-            Vector<Vector<RGResourceHandle>> Releases;
-        };
-        CompiledLayout m_Layout;
-        Vector<uint64_t> m_Key;
-        bool m_ReusedPlan = false;
-        RGExecutionPlan m_Plan;
-        std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
-        std::unordered_map<std::string, std::string> m_Aliases;
+		/**
+		 * @brief Retrieves the description of a texture resource by handle.
+		 *
+		 * @param handle The handle of the resource.
+		 * @return const RHI::TextureDesc& The description of the resource.
+		 */
+		const RHI::TextureDesc& GetTextureDesc(RGResourceHandle handle) const;
 
-        RenderGraphRegistry m_Registry;
-        RenderGraphResourceCache m_Cache;
-    };
-}
+		/**
+		 * @brief Retrieves the description of a buffer resource by handle.
+		 *
+		 * @param handle The handle of the resource.
+		 * @return const RHI::BufferDesc& The description of the resource.
+		 */
+		const RHI::BufferDesc& GetBufferDesc(RGResourceHandle handle) const;
+
+		const RGResourceNode& GetResourceNode(RGResourceHandle handle) const;
+		void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
+
+	private:
+		RGResourceHandle NextResourceHandle() const;
+
+	private:
+		ArenaAllocator m_PassAllocator;
+
+		friend class RenderGraphBuilder;
+		Vector<Ref<void>> m_FrameResources;
+
+		// A single structural plan. No external resources, callbacks or arena pointers.
+		struct CachedPass
+		{
+			size_t RecordingIndex;
+			Vector<RGBarrier> Barriers;
+		};
+
+		struct CompiledLayout
+		{
+			Vector<uint64_t> Key;
+			Vector<CachedPass> Passes;
+			Vector<std::pair<int32_t, int32_t>> Lifetimes;
+			Vector<Vector<RGResourceHandle>> Releases;
+		};
+
+		CompiledLayout m_Layout;
+		Vector<uint64_t> m_Key;
+		bool m_ReusedPlan = false;
+		RGExecutionPlan m_Plan;
+		std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
+		std::unordered_map<std::string, std::string> m_Aliases;
+
+		RenderGraphRegistry m_Registry;
+		RenderGraphResourceCache m_Cache;
+	};
+} // namespace Mixture

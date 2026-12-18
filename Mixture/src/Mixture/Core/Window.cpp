@@ -18,27 +18,29 @@ namespace Mixture
 		{
 			OPAL_ERROR("Core/Window", "GLFW Error ({0}): {1}", error, description);
 		}
+	} // namespace
+
+	void Window::SetSize(int width, int height) const
+	{
+		if (width <= 0 || height <= 0)
+			throw std::invalid_argument("Invalid window size");
+		glfwSetWindowSize(m_WindowHandle, width, height);
 	}
 
-    void Window::SetSize(int width, int height) const
-    {
-        if (width <= 0 || height <= 0) throw std::invalid_argument("Invalid window size");
-        glfwSetWindowSize(m_WindowHandle, width, height);
-    }
-
-    Window::Window(const WindowProps& props)
-    {
-        if (props.Width <= 0 || props.Height <= 0)
-            throw std::invalid_argument("Window dimensions must be greater than zero");
+	Window::Window(const WindowProps& props)
+	{
+		if (props.Width <= 0 || props.Height <= 0)
+			throw std::invalid_argument("Window dimensions must be greater than zero");
 		m_Data.Title = props.Title;
 		m_Data.Width = props.Width;
 		m_Data.Height = props.Height;
-        m_Data.AspectRatio = static_cast<float>(props.Width) / static_cast<float>(props.Height);
+		m_Data.AspectRatio = static_cast<float>(props.Width) / static_cast<float>(props.Height);
 
 		{
 			OPAL_INFO("Core/Window", "Initializing GLFW");
 			const int success = glfwInit();
-			if (success != GLFW_TRUE) throw std::runtime_error("Could not initialize GLFW");
+			if (success != GLFW_TRUE)
+				throw std::runtime_error("Could not initialize GLFW");
 			glfwSetErrorCallback(GlfwErrorCallback);
 		}
 
@@ -47,10 +49,10 @@ namespace Mixture
 			glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 			m_WindowHandle = glfwCreateWindow(props.Width, props.Height, m_Data.Title.c_str(), nullptr, nullptr);
 			if (!m_WindowHandle)
-            {
-                glfwTerminate();
-                throw std::runtime_error("Could not create a GLFW window");
-            }
+			{
+				glfwTerminate();
+				throw std::runtime_error("Could not create a GLFW window");
+			}
 		}
 
 		glfwSetWindowUserPointer(m_WindowHandle, &m_Data);
@@ -58,7 +60,7 @@ namespace Mixture
 		// CALLBACKS
 		{
 			glfwSetWindowSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height)
-				{
+									  {
 					WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 					data.Width = width;
 					data.Height = height;
@@ -67,27 +69,24 @@ namespace Mixture
                         data.AspectRatio = static_cast<float>(width) / static_cast<float>(height);
 
 					WindowResizeEvent event(width, height);
-					data.EventCallback(event);
-				});
+					data.EventCallback(event); });
 
-            glfwSetFramebufferSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height)
-                {
+			glfwSetFramebufferSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height)
+										   {
                     WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
                     data.Minimized = width == 0 || height == 0;
 
                     FramebufferResizeEvent event(width, height);
-                    data.EventCallback(event);
-                });
+                    data.EventCallback(event); });
 
 			glfwSetWindowCloseCallback(m_WindowHandle, [](GLFWwindow* window)
-				{
+									   {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 					WindowCloseEvent event;
-					data.EventCallback(event);
-				});
+					data.EventCallback(event); });
 
 			glfwSetKeyCallback(m_WindowHandle, [](GLFWwindow* window, const int key, int scancode, const int action, int mods)
-				{
+							   {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					switch (action)
@@ -111,19 +110,17 @@ namespace Mixture
 							break;
 						}
 						default: break;
-					}
-				});
+					} });
 
 			glfwSetCharCallback(m_WindowHandle, [](GLFWwindow* window, const unsigned int keycode)
-				{
+								{
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					KeyTypedEvent event(static_cast<KeyCode>(keycode));
-					data.EventCallback(event);
-				});
+					data.EventCallback(event); });
 
 			glfwSetMouseButtonCallback(m_WindowHandle, [](GLFWwindow* window, const int button, const int action, int mods)
-				{
+									   {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					switch (action)
@@ -141,40 +138,38 @@ namespace Mixture
 							break;
 						}
 						default: break;
-					}
-				});
+					} });
 
 			glfwSetScrollCallback(m_WindowHandle, [](GLFWwindow* window, const double xOffset, const double yOffset)
-				{
+								  {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					MouseScrolledEvent event(static_cast<float>(xOffset), static_cast<float>(yOffset));
-					data.EventCallback(event);
-				});
+					data.EventCallback(event); });
 
 			glfwSetCursorPosCallback(m_WindowHandle, [](GLFWwindow* window, const double xPos, const double yPos)
-				{
+									 {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					MouseMovedEvent event(static_cast<float>(xPos), static_cast<float>(yPos));
-					data.EventCallback(event);
-				});
+					data.EventCallback(event); });
 		}
-    }
+	}
 
-    Window::~Window()
-    {
-		if (m_WindowHandle) glfwDestroyWindow(m_WindowHandle);
+	Window::~Window()
+	{
+		if (m_WindowHandle)
+			glfwDestroyWindow(m_WindowHandle);
 		glfwTerminate();
-    }
+	}
 
-    void Window::OnUpdate() const
-    {
+	void Window::OnUpdate() const
+	{
 		glfwPollEvents();
-    }
+	}
 
-    void Window::GetFramebufferSize(int* width, int* height) const
-    {
+	void Window::GetFramebufferSize(int* width, int* height) const
+	{
 		glfwGetFramebufferSize(m_WindowHandle, width, height);
-    }
-}
+	}
+} // namespace Mixture

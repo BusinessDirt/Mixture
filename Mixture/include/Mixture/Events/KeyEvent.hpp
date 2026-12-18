@@ -8,15 +8,18 @@
 #include "Mixture/Events/Event.hpp"
 #include "Mixture/Input/KeyCodes.hpp"
 
-namespace Mixture 
+namespace Mixture
 {
-    /**
-     * @brief Base class for key events.
-     */
-	class KeyEvent : public Event 
+	/**
+	 * @brief Base class for key events.
+	 */
+	class KeyEvent : public Event
 	{
 	public:
-		OPAL_NODISCARD KeyCode GetKeyCode() const { return m_KeyCode; }
+		OPAL_NODISCARD KeyCode GetKeyCode() const
+		{
+			return m_KeyCode;
+		}
 
 		EVENT_CLASS_CATEGORY(EventCategoryKeyboard | EventCategoryInput)
 	protected:
@@ -25,17 +28,21 @@ namespace Mixture
 		KeyCode m_KeyCode;
 	};
 
-    /**
-     * @brief Event triggered when a key is pressed.
-     */
-	class KeyPressedEvent final : public KeyEvent 
+	/**
+	 * @brief Event triggered when a key is pressed.
+	 */
+	class KeyPressedEvent final : public KeyEvent
 	{
 	public:
 		explicit KeyPressedEvent(const KeyCode keycode, const bool isRepeat = false) : KeyEvent(keycode), m_IsRepeat(isRepeat) {}
 
-		OPAL_NODISCARD bool IsRepeat() const { return m_IsRepeat; }
+		OPAL_NODISCARD bool IsRepeat() const
+		{
+			return m_IsRepeat;
+		}
 
-		OPAL_NODISCARD std::string ToString() const override {
+		OPAL_NODISCARD std::string ToString() const override
+		{
 			std::stringstream ss;
 			ss << "KeyPressedEvent: " << m_KeyCode << " (repeat = " << m_IsRepeat << ")";
 			return ss.str();
@@ -46,10 +53,10 @@ namespace Mixture
 		bool m_IsRepeat;
 	};
 
-    /**
-     * @brief Event triggered when a key is released.
-     */
-	class KeyReleasedEvent final : public KeyEvent 
+	/**
+	 * @brief Event triggered when a key is released.
+	 */
+	class KeyReleasedEvent final : public KeyEvent
 	{
 	public:
 		explicit KeyReleasedEvent(const KeyCode keycode) : KeyEvent(keycode) {}
@@ -64,15 +71,15 @@ namespace Mixture
 		EVENT_CLASS_TYPE(KeyReleased)
 	};
 
-    /**
-     * @brief Event triggered when a character is typed (text input).
-     */
-	class KeyTypedEvent final : public KeyEvent 
+	/**
+	 * @brief Event triggered when a character is typed (text input).
+	 */
+	class KeyTypedEvent final : public KeyEvent
 	{
 	public:
 		explicit KeyTypedEvent(const KeyCode keycode) : KeyEvent(keycode) {}
 
-		OPAL_NODISCARD std::string ToString() const override 
+		OPAL_NODISCARD std::string ToString() const override
 		{
 			std::stringstream ss;
 			ss << "KeyTypedEvent: " << m_KeyCode;
@@ -81,4 +88,4 @@ namespace Mixture
 
 		EVENT_CLASS_TYPE(KeyTyped)
 	};
-}
+} // namespace Mixture
