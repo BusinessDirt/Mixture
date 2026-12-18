@@ -698,6 +698,25 @@ namespace Mixture::Tests
         std::filesystem::remove_all(directory, error);
     }
 
+    TEST(RenderGraphTests, NewVersionPreservesOldTextureForLaterReaders)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        RGPassNode producer, transform, consumer;
+        RenderGraphBuilder first(graph, producer), next(graph, transform), last(graph, consumer);
+        const auto old = first.CreateTexture("Old", {});
+        EXPECT_EQ(first.Write(old), old);
+        next.Read(old);
+        const auto fresh = next.WriteNewVersion(old, "Fresh");
+        EXPECT_NE(old, fresh);
+        last.Read(old);
+        last.Read(fresh);
+        EXPECT_EQ(consumer.Reads.at(0), old);
+        EXPECT_EQ(consumer.Reads.at(1), fresh);
+        EXPECT_EQ(transform.Writes.at(0).Handle, fresh);
+        EXPECT_THROW(next.WriteNewVersion(old, "Fresh"), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, RejectsInvalidHandlesAndHandleOverflow)
     {
         MockGraphicsDevice device;

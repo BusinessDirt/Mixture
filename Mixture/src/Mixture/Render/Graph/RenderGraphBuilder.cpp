@@ -44,9 +44,15 @@ namespace Mixture
         }
     }
 
-    // TODO: Future Proofing: If implementing resource versioning (renaming),
-    // this is where a NEW handle ID would be returned.
-    // For now, we return the same one.
+    RGResourceHandle RenderGraphBuilder::WriteNewVersion(RGResourceHandle source, const std::string& name)
+    {
+        auto desc = m_Graph.GetTextureDesc(source);
+        desc.InitialState = RHI::ResourceState::Undefined;
+        desc.Usage = RHI::TextureUsage::None;
+        desc.DebugName = "Transient version";
+        return Write(CreateTexture(name, desc));
+    }
+
     RGResourceHandle RenderGraphBuilder::Write(const RGAttachmentInfo& info)
     {
         if (!info.Handle.IsValid())

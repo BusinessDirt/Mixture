@@ -36,7 +36,7 @@ namespace Mixture
          * @brief Declares that this pass writes to a resource.
          *
          * @param handle The handle of the resource to write.
-         * @return RGResourceHandle The same handle, or a new versioned handle if implementing versioning.
+         * @return RGResourceHandle The same handle. Writes replace contents in declaration order.
          */
         RGResourceHandle Write(RGResourceHandle handle);
 
@@ -47,6 +47,12 @@ namespace Mixture
          * @return RGResourceHandle The handle from the info.
          */
         RGResourceHandle Write(const RGAttachmentInfo& info);
+
+        /** Write a fresh transient texture with the source shape and format.
+         * No contents are copied. Declare Read(source) separately to sample the old version.
+         * The name must be unique. Both handles remain valid for this graph.
+         */
+        RGResourceHandle WriteNewVersion(RGResourceHandle source, const std::string& name);
 
         /**
          * @brief Keeps this pass even when it has no live graph resource output.
