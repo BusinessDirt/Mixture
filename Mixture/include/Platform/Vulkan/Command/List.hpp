@@ -80,7 +80,8 @@ namespace Mixture::Vulkan
 		}
 
 	private:
-		void FlushDescriptors(); // The magic function
+		/** Failed sets stay dirty. Callers must skip the draw until every set binds. */
+		bool FlushDescriptors();
 
 	private:
 		// Staging area for bindings

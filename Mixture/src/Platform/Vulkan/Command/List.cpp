@@ -49,6 +49,9 @@ namespace Mixture::Vulkan
 	void CommandList::Begin()
 	{
 		m_IsPipelineBound = false;
+		m_CurrentPipeline = nullptr;
+		m_Bindings.clear();
+		m_DescriptorsDirty = false;
 		if (m_CommandContext.Activity)
 			m_CommandContext.Activity->Graphics = true;
 
@@ -207,6 +210,8 @@ namespace Mixture::Vulkan
 
 		m_IsPipelineBound = true;
 		auto* vkPipeline = static_cast<Pipeline*>(pipeline);
+		if (m_CurrentPipeline != vkPipeline)
+			m_DescriptorsDirty = !m_Bindings.empty();
 		m_CurrentPipeline = vkPipeline;
 		m_CurrentPipelineLayout = vkPipeline->GetLayout();
 		m_CommandContext.graphicsCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, vkPipeline->GetHandle());
@@ -322,35 +327,31 @@ namespace Mixture::Vulkan
 
 	void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
 	{
-		if (!m_IsPipelineBound)
+		if (!m_IsPipelineBound || !FlushDescriptors())
 			return;
 
 		Stats().RecordDraw(vertexCount, instanceCount);
 
-		FlushDescriptors();
 		m_CommandContext.graphicsCommandBuffer.draw(vertexCount, instanceCount, firstVertex, firstInstance);
 	}
 
 	void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
 	{
-		if (!m_IsPipelineBound)
+		if (!m_IsPipelineBound || !FlushDescriptors())
 			return;
 
 		Stats().RecordDrawIndexed(indexCount, instanceCount);
 
-		FlushDescriptors();
 		m_CommandContext.graphicsCommandBuffer.drawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 	}
 
-	void CommandList::FlushDescriptors()
+	bool CommandList::FlushDescriptors()
 	{
-		if (!m_DescriptorsDirty || m_Bindings.empty())
-			return;
+		if (!m_DescriptorsDirty)
+			return true;
 
 		auto& context = Context::Get();
 
-		// Get the Allocator for the CURRENT frame
-		// (Assuming you added a getter to Context for the current frame's allocator)
 		auto* allocator = context.GetCurrentDescriptorAllocator();
 		auto* cache = context.GetDescriptorLayoutCache();
 
@@ -363,6 +364,12 @@ namespace Mixture::Vulkan
 
 		for (const uint32_t set : usedSets)
 		{
+			const auto setLayout = m_CurrentPipeline->GetDescriptorSetLayout(set);
+			if (!setLayout)
+			{
+				OPAL_ERROR("Core/Vulkan", "Skipping draw. Pipeline has no descriptor layout for set {}", set);
+				return false;
+			}
 			auto builder = DescriptorBuilder::Begin(allocator, cache);
 			for (auto& [location, state] : m_Bindings)
 			{
@@ -381,19 +388,25 @@ namespace Mixture::Vulkan
 					auto* vkTex = static_cast<Texture*>(state.Texture);
 					builder.BindImage(binding, vkTex->GetDescriptorInfo(), state.Type, vk::ShaderStageFlagBits::eFragment);
 				}
+				else
+				{
+					OPAL_ERROR("Core/Vulkan", "Skipping draw. Null descriptor at set {}, binding {}", set, binding);
+					return false;
+				}
 			}
 
 			vk::DescriptorSet newSet;
-			const auto setLayout = m_CurrentPipeline ? m_CurrentPipeline->GetDescriptorSetLayout(set) : vk::DescriptorSetLayout{};
-			if (setLayout && builder.BuildWithLayout(newSet, setLayout))
+			if (!builder.BuildWithLayout(newSet, setLayout))
 			{
-				m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
-					vk::PipelineBindPoint::eGraphics, m_CurrentPipelineLayout,
-					set, 1, &newSet, 0, nullptr);
+				OPAL_ERROR("Core/Vulkan", "Skipping draw. Failed to allocate descriptor set {}", set);
+				return false;
 			}
+			m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
+				vk::PipelineBindPoint::eGraphics, m_CurrentPipelineLayout,
+				set, 1, &newSet, 0, nullptr);
 		}
 
-		// Reset dirty flag so we don't rebuild if nothing changed next draw
 		m_DescriptorsDirty = false;
+		return true;
 	}
 } // namespace Mixture::Vulkan

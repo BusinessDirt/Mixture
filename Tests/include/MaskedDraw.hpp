@@ -80,8 +80,7 @@ namespace Mixture::Tests
                 commands.BindPipeline(test.get());
                 commands.BindVertexBuffer(green.get(), 1);
                 commands.SetScissor(0, 0, 4, 4);
-                commands.Draw(3, 1, 0, 0);
-                commands.EndRendering(); });
+                commands.Draw(3, 1, 0, 0); });
 			for (size_t i = 0; i < pixels.size(); ++i)
 				EXPECT_EQ(pixels[i], (i % 4 < 2 ? Pixel{0, 255, 0, 255} : Pixel{0, 0, 0, 255}));
 		}

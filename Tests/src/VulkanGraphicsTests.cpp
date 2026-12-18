@@ -102,6 +102,14 @@ namespace Mixture::Tests
             if (color.Resolve) list->PipelineBarrier(color.Resolve, State::Undefined, State::RenderTarget);
             list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
             encode(*list);
+            // The fixture pipeline has no descriptor sets. Both attempts must be suppressed.
+            list->SetTexture(0, &target, 9);
+            list->Draw(3, 1, 0, 0);
+            list->Draw(3, 1, 0, 0);
+            list->EndRendering();
+#if !defined(OPAL_DIST)
+            EXPECT_EQ(stats.GetStats().DrawCalls, 2u);
+#endif
             list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
             auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
             vk::BufferImageCopy copy;

@@ -223,6 +223,7 @@ namespace Mixture::Tests
             commands.SetStats(stats);
             commands.Begin();
             encode(commands);
+            commands.EndRendering();
             commands.End();
             commands.GetCommandBuffer()->waitUntilCompleted();
             ASSERT_EQ(commands.GetCommandBuffer()->status(), MTL::CommandBufferStatusCompleted);
