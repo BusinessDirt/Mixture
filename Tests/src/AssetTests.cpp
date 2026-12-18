@@ -521,6 +521,29 @@ TEST_F(AssetManagerTests, SteadyStateLookupAvoidsMetadataFileAccess)
 
 // --- AssetSerializer Metadata Tests ---
 
+TEST(AssetSerializerTests, PublishesSidecarsByReplacement)
+{
+	const auto root = std::filesystem::temp_directory_path() / ("MixturePublish-" + std::to_string(static_cast<uint64_t>(UUID())));
+	ASSERT_TRUE(std::filesystem::create_directory(root));
+	const auto path = root / "asset";
+	const auto sidecar = root / "asset.meta";
+	ASSERT_TRUE(AssetSerializer::WriteMetadata({UUID(42), AssetType::Texture, path}));
+	// A hard link keeps an independent view of the previously published file.
+	std::filesystem::create_hard_link(sidecar, root / "snapshot.meta");
+	ASSERT_TRUE(AssetSerializer::WriteMetadata({UUID(43), AssetType::Texture, path}));
+	AssetMetadata result;
+	ASSERT_TRUE(AssetSerializer::TryLoadMetadata(root / "snapshot", result));
+	EXPECT_EQ(result.ID, UUID(42));
+	ASSERT_TRUE(AssetSerializer::TryLoadMetadata(path, result));
+	EXPECT_EQ(result.ID, UUID(43));
+	std::filesystem::remove(sidecar);
+	std::filesystem::create_directory(sidecar);
+	EXPECT_FALSE(AssetSerializer::WriteMetadata({UUID(44), AssetType::Texture, path}));
+	EXPECT_TRUE(std::filesystem::is_directory(sidecar));
+	EXPECT_EQ(std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator{}), 2);
+	std::filesystem::remove_all(root);
+}
+
 TEST(AssetSerializerTests, MetadataRoundTrip)
 {
 	AssetMetadata metadata;

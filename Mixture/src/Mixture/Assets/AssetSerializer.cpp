@@ -26,7 +26,10 @@ namespace Mixture
 		bool WriteMetadataFile(const AssetMetadata& metadata)
 		{
 			auto metaPath = std::filesystem::path(metadata.FilePath.string() + ".meta");
-			std::ofstream stream(metaPath);
+			// Publish only a complete file. Keep the temporary on the same filesystem.
+			auto temporary = metaPath;
+			temporary += "." + std::to_string(static_cast<uint64_t>(UUID())) + ".tmp";
+			std::ofstream stream(temporary, std::ios::out | std::ios::noreplace);
 			if (!stream.is_open())
 			{
 				OPAL_ERROR("AssetManager", "Failed to write metadata file: {}", metaPath.string());
@@ -37,7 +40,17 @@ namespace Mixture
 			stream << "Type=" << static_cast<unsigned>(std::to_underlying(metadata.Type)) << "\n";
 			stream << "# Asset Type: " << Utils::AssetTypeToString(metadata.Type) << "\n";
 			stream.close();
-			return !stream.fail();
+			std::error_code error;
+			if (!stream.fail())
+			{
+				std::filesystem::rename(temporary, metaPath, error);
+				if (!error)
+					return true;
+			}
+			OPAL_ERROR("AssetManager", "Failed to publish metadata {}: {}", metaPath.string(),
+					   error ? error.message() : "stream write failed");
+			std::filesystem::remove(temporary, error);
+			return false;
 		}
 	} // namespace
 
