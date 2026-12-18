@@ -95,6 +95,11 @@ namespace Opal
          */
         void Initialize(const std::vector<spdlog::sink_ptr>& sinks);
 
+        /** Observe existing and future loggers. Sinks must not log recursively. */
+        void AddObserver(const spdlog::sink_ptr& sink);
+        /** Wait for in-flight delivery before returning. Call outside observer callbacks. */
+        void RemoveObserver(const spdlog::sink_ptr& sink);
+
         /**
          * @brief Retrieves or creates a logger with the specified name.
          *

@@ -2,6 +2,7 @@
 #include "Opal/LogFlags.hpp"
 
 #include <thread>
+#include <spdlog/sinks/dist_sink.h>
 
 #include <spdlog/sinks/ansicolor_sink.h>
 #include <spdlog/sinks/basic_file_sink.h>
@@ -34,6 +35,23 @@ namespace Opal
         if (!resolver) throw std::invalid_argument("Log file resolver must not be null");
         m_FileResolver = std::move(resolver);
         return *this;
+    }
+
+    static auto& Observers()
+    {
+        static auto sink = std::make_shared<spdlog::sinks::dist_sink_mt>();
+        return sink;
+    }
+
+    void LogRegistry::AddObserver(const spdlog::sink_ptr& sink)
+    {
+        if (!sink) throw std::invalid_argument("Null log observer");
+        Observers()->add_sink(sink);
+    }
+
+    void LogRegistry::RemoveObserver(const spdlog::sink_ptr& sink)
+    {
+        Observers()->remove_sink(sink);
     }
 
     void LogRegistry::Initialize(const std::vector<spdlog::sink_ptr>& sinks)
@@ -123,6 +141,7 @@ namespace Opal
         }
 
         auto newLogger = std::make_shared<spdlog::logger>(name, begin(m_Sinks), end(m_Sinks));
+        newLogger->sinks().push_back(Observers());
 
         // Default settings for new loggers
         newLogger->set_level(spdlog::level::trace);

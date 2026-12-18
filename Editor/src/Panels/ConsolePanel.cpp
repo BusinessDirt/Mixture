@@ -1,36 +1,21 @@
 #include "Panels/ConsolePanel.hpp"
 
 #include <imgui.h>
-#include <chrono>
-#include <iomanip>
-#include <sstream>
 
 namespace Mixture
 {
-    std::vector<LogMessage> ConsolePanel::s_Logs;
-    std::mutex ConsolePanel::s_LogMutex;
-
     ConsolePanel::ConsolePanel()
         : IEditorPanel("Console", true)
     {}
 
-    // TODO: integrate with spdlog
     void ConsolePanel::AddLog(LogLevel level, const std::string& message)
     {
-        std::lock_guard<std::mutex> lock(s_LogMutex);
-
-        auto now = std::chrono::system_clock::now();
-        auto in_time_t = std::chrono::system_clock::to_time_t(now);
-        std::stringstream ss;
-        ss << std::put_time(std::localtime(&in_time_t), "%H:%M:%S");
-
-        s_Logs.push_back({ level, message, ss.str() });
+        s_Logs.Add(level, message);
     }
 
     void ConsolePanel::ClearLogs()
     {
-        std::lock_guard<std::mutex> lock(s_LogMutex);
-        s_Logs.clear();
+        s_Logs.Clear();
     }
 
     void ConsolePanel::OnDrawImGui()
@@ -43,10 +28,10 @@ namespace Mixture
         ImGui::Checkbox("Auto-Scroll", &m_AutoScroll);
         ImGui::SameLine(0.0f, 20.0f);
 
+        const auto logs = s_Logs.Snapshot();
         uint32_t infoCount = 0, warnCount = 0, errCount = 0;
         {
-            std::lock_guard<std::mutex> lock(s_LogMutex);
-            for (const auto& log : s_Logs)
+            for (const auto& log : logs)
             {
                 if (log.Level == LogLevel::Info) infoCount++;
                 else if (log.Level == LogLevel::Warning) warnCount++;
@@ -71,15 +56,9 @@ namespace Mixture
         // Log Window Scroll Region
         if (ImGui::BeginChild("LogScrollRegion", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar))
         {
-            std::lock_guard<std::mutex> lock(s_LogMutex);
-            for (const auto& log : s_Logs)
+            for (const auto& log : logs)
             {
-                if (log.Level == LogLevel::Info && !m_ShowInfo) continue;
-                if (log.Level == LogLevel::Warning && !m_ShowWarnings) continue;
-                if (log.Level == LogLevel::Error && !m_ShowErrors) continue;
-
-                if (m_FilterBuffer[0] != '\0' && log.Message.find(m_FilterBuffer) == std::string::npos)
-                    continue;
+                if (!log.Matches(m_ShowInfo, m_ShowWarnings, m_ShowErrors, m_FilterBuffer)) continue;
 
                 ImVec4 color{ 1.0f, 1.0f, 1.0f, 1.0f };
                 if (log.Level == LogLevel::Warning) color = ImVec4{ 1.0f, 0.8f, 0.2f, 1.0f };

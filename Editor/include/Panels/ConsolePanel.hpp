@@ -1,26 +1,10 @@
 #pragma once
 
 #include "Panels/IEditorPanel.hpp"
-#include <vector>
-#include <string>
-#include <mutex>
+#include "ConsoleLogs.hpp"
 
 namespace Mixture
 {
-    enum class LogLevel
-    {
-        Info,
-        Warning,
-        Error
-    };
-
-    struct LogMessage
-    {
-        LogLevel Level = LogLevel::Info;
-        std::string Message;
-        std::string Timestamp;
-    };
-
     /**
      * @brief Panel responsible for displaying real-time engine logs and diagnostics.
      */
@@ -28,7 +12,9 @@ namespace Mixture
     {
     public:
         ConsolePanel();
-        ~ConsolePanel() override = default;
+        ~ConsolePanel() override { OnDetach(); }
+        void OnAttach() override { s_Logs.Attach(); }
+        void OnDetach() override { s_Logs.Detach(); }
 
         void OnDrawImGui() override;
 
@@ -39,8 +25,7 @@ namespace Mixture
         void ClearLogs();
 
     private:
-        static std::vector<LogMessage> s_Logs;
-        static std::mutex s_LogMutex;
+        inline static ConsoleLogs s_Logs;
 
         bool m_ShowInfo = true;
         bool m_ShowWarnings = true;
