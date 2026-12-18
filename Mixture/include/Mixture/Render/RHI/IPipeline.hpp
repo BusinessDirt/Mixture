@@ -14,6 +14,9 @@
 #include "Mixture/Assets/Shaders/SlangShaderReflector.hpp"
 
 #include <vector>
+#include <algorithm>
+#include <array>
+#include <optional>
 #include <string>
 
 namespace Mixture::RHI
@@ -92,9 +95,12 @@ namespace Mixture::RHI
          */
         const char* DebugName = "Unnamed Pipeline";
 
+        /** Binding indexed by shader location. Empty packs all attributes in stream zero. */
+        Vector<uint32_t> VertexBindings;
+
         bool operator==(const PipelineDesc& other) const
         {
-            return VertexShader == other.VertexShader &&
+            return VertexBindings == other.VertexBindings && VertexShader == other.VertexShader &&
                    FragmentShader == other.FragmentShader &&
                    Rasterizer == other.Rasterizer &&
                    DepthStencil == other.DepthStencil &&
@@ -104,6 +110,39 @@ namespace Mixture::RHI
                    DepthAttachmentFormat == other.DepthAttachmentFormat;
         }
     };
+
+    /** Packed per-vertex streams. Metal reserves buffer slots 20 through 30 for these. */
+    struct VertexLayout
+    {
+        std::array<uint32_t, 11> Strides{};
+        Vector<ShaderReflectionData::VertexAttribute> Attributes;
+    };
+
+    /** Validate reflection and compute offsets independently for each stream. */
+    inline std::optional<VertexLayout> BuildVertexLayout(const PipelineDesc& desc, const ShaderReflectionData& reflection)
+    {
+        VertexLayout layout;
+        layout.Attributes = reflection.InputAttributes;
+        std::sort(layout.Attributes.begin(), layout.Attributes.end(),
+            [](const auto& a, const auto& b) { return a.Location < b.Location; });
+        uint32_t nextLocation = 0;
+        for (auto& attr : layout.Attributes)
+        {
+            if (attr.Location >= 31 || attr.Location < nextLocation || !attr.Size
+                || IsDepthFormat(attr.PixelFormat) || attr.Size != GetFormatStride(attr.PixelFormat))
+                return std::nullopt;
+            nextLocation = attr.Location + 1;
+            if (!desc.VertexBindings.empty() && attr.Location >= desc.VertexBindings.size()) return std::nullopt;
+            const auto binding = desc.VertexBindings.empty() ? 0u : desc.VertexBindings[attr.Location];
+            if (binding >= layout.Strides.size()) return std::nullopt;
+            auto& stride = layout.Strides[binding];
+            if (!desc.VertexBindings.empty() || !attr.Offset) attr.Offset = stride;
+            if (attr.Offset < stride || attr.Offset > 2048 - attr.Size) return std::nullopt;
+            stride = attr.Offset + attr.Size;
+        }
+        if (!desc.VertexBindings.empty() && desc.VertexBindings.size() != nextLocation) return std::nullopt;
+        return layout;
+    }
 
     /**
      * @brief Interface representing a graphics pipeline state object.

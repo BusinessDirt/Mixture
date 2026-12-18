@@ -211,7 +211,7 @@ namespace Mixture::Vulkan
     void CommandList::BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding)
     {
         // Safety check (or assert) that usage is correct
-        if (buffer->GetUsage() != RHI::BufferUsage::Vertex)
+        if (!buffer || binding >= 11 || buffer->GetUsage() != RHI::BufferUsage::Vertex)
         {
             OPAL_ERROR("Core/Vulkan", "Trying to bind non-vertex buffer as vertex buffer!");
             return;

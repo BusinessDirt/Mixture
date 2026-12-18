@@ -107,37 +107,27 @@ namespace Mixture::Vulkan
         Vector<vk::VertexInputBindingDescription> bindingDescriptions;
         Vector<vk::VertexInputAttributeDescription> attributeDescriptions;
 
-        const auto& vertexShaderReflection = *m_ReflectionData;
-        if (!vertexShaderReflection.InputAttributes.empty())
+        const auto layout = RHI::BuildVertexLayout(desc, *m_ReflectionData);
+        if (!layout) throw std::invalid_argument("Invalid Vulkan vertex stream layout");
+        const auto& limits = m_Device->GetPhysicalDevice().GetProperties().limits;
+        for (const auto& attr : layout->Attributes)
         {
-            uint32_t stride = 0;
-
-            // Sort attributes by location to ensure correct order
-            auto sortedAttributes = vertexShaderReflection.InputAttributes;
-            std::sort(sortedAttributes.begin(), sortedAttributes.end(),
-                [](const auto& a, const auto& b) { return a.Location < b.Location; });
-
-            for (const auto& attr : sortedAttributes)
-            {
-                vk::VertexInputAttributeDescription vkAttr;
-                vkAttr.binding = 0; // TODO: Assume 1 buffer for simplicity
-                vkAttr.location = attr.Location;
-                vkAttr.format = EnumMapper::MapFormat(attr.PixelFormat);
-                vkAttr.offset = stride; // Auto-calculate offset
-                attributeDescriptions.push_back(vkAttr);
-
-                stride += attr.Size;
-            }
-
-            vk::VertexInputBindingDescription bindingDesc;
-            bindingDesc.binding = 0;
-            bindingDesc.stride = stride;
-            bindingDesc.inputRate = vk::VertexInputRate::eVertex;
-            bindingDescriptions.push_back(bindingDesc);
-
-            vertexInputInfo.setVertexBindingDescriptions(bindingDescriptions);
-            vertexInputInfo.setVertexAttributeDescriptions(attributeDescriptions);
+            const auto binding = desc.VertexBindings.empty() ? 0u : desc.VertexBindings[attr.Location];
+            const auto format = EnumMapper::MapFormat(attr.PixelFormat);
+            if (attr.Location >= limits.maxVertexInputAttributes || attr.Offset > limits.maxVertexInputAttributeOffset
+                || binding >= limits.maxVertexInputBindings || layout->Strides[binding] > limits.maxVertexInputBindingStride
+                || !(m_Device->GetPhysicalDevice().GetHandle().getFormatProperties(format).bufferFeatures
+                    & vk::FormatFeatureFlagBits::eVertexBuffer))
+                throw std::invalid_argument("Unsupported Vulkan vertex attribute or binding");
+            attributeDescriptions.emplace_back(attr.Location, binding, format, attr.Offset);
         }
+        for (uint32_t binding = 0; binding < layout->Strides.size(); ++binding)
+        {
+            if (layout->Strides[binding])
+                bindingDescriptions.emplace_back(binding, layout->Strides[binding], vk::VertexInputRate::eVertex);
+        }
+        vertexInputInfo.setVertexBindingDescriptions(bindingDescriptions);
+        vertexInputInfo.setVertexAttributeDescriptions(attributeDescriptions);
 
         // Input Assembly
         vk::PipelineInputAssemblyStateCreateInfo inputAssembly;

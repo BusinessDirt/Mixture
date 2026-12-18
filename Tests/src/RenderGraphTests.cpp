@@ -698,6 +698,23 @@ namespace Mixture::Tests
         std::filesystem::remove_all(directory, error);
     }
 
+    TEST(RenderGraphTests, PacksVertexStreamsIndependently)
+    {
+        ShaderReflectionData reflection;
+        reflection.InputAttributes = { { "uv", 1, RHI::Format::R32G32_FLOAT, 8, 0 },
+            { "position", 0, RHI::Format::R32G32B32_FLOAT, 12, 0 } };
+        RHI::PipelineDesc desc;
+        EXPECT_EQ(RHI::BuildVertexLayout(desc, reflection).value().Strides[0], 20u);
+        desc.VertexBindings = { 0, 1 };
+        const auto layout = RHI::BuildVertexLayout(desc, reflection);
+        ASSERT_TRUE(layout);
+        EXPECT_EQ(layout->Strides[0], 12u);
+        EXPECT_EQ(layout->Strides[1], 8u);
+        EXPECT_EQ(layout->Attributes[1].Offset, 0u);
+        desc.VertexBindings = { 0, 11 };
+        EXPECT_FALSE(RHI::BuildVertexLayout(desc, reflection));
+    }
+
     TEST(RenderGraphTests, BlendingRequiresKnownNormalizedOrFloatingColor)
     {
         EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R8G8B8A8_UNORM));

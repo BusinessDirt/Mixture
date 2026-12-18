@@ -214,31 +214,24 @@ namespace Mixture::Metal
         auto* vertShader = static_cast<Shader*>(desc.VertexShader);
         pipeDesc->setVertexFunction(vertShader->GetFunction());
 
-        uint32_t currentOffset = 0;
-        const uint32_t vertexBufferIndex = 20;
-
-        auto sortedAttributes = m_ReflectionData.InputAttributes;
-        std::sort(sortedAttributes.begin(), sortedAttributes.end(),
-            [](const auto& a, const auto& b) { return a.Location < b.Location; });
-
-        for (const auto& attr : sortedAttributes)
+        const auto layout = RHI::BuildVertexLayout(desc, m_ReflectionData);
+        if (!layout)
         {
-            MTL::VertexFormat mtlFormat = GetMetalVertexFormat(attr.PixelFormat);
-
-            uint32_t offset = (attr.Offset > 0) ? attr.Offset : currentOffset;
-
-            vertexDesc->attributes()->object(attr.Location)->setFormat(mtlFormat);
-            vertexDesc->attributes()->object(attr.Location)->setOffset(offset);
-            vertexDesc->attributes()->object(attr.Location)->setBufferIndex(vertexBufferIndex);
-
-            currentOffset += attr.Size;
+            OPAL_ERROR("Core/Metal", "Invalid vertex stream layout for '{}'", desc.DebugName);
+            pipeDesc->release();
+            return;
         }
-
-        if (!sortedAttributes.empty())
+        for (const auto& attr : layout->Attributes)
         {
-            vertexDesc->layouts()->object(vertexBufferIndex)->setStride(currentOffset);
-            vertexDesc->layouts()->object(vertexBufferIndex)->setStepFunction(MTL::VertexStepFunctionPerVertex);
-            vertexDesc->layouts()->object(vertexBufferIndex)->setStepRate(1);
+            const auto binding = desc.VertexBindings.empty() ? 0u : desc.VertexBindings[attr.Location];
+            auto* attribute = vertexDesc->attributes()->object(attr.Location);
+            attribute->setFormat(GetMetalVertexFormat(attr.PixelFormat));
+            attribute->setOffset(attr.Offset);
+            attribute->setBufferIndex(20 + binding);
+            auto* stream = vertexDesc->layouts()->object(20 + binding);
+            stream->setStride(layout->Strides[binding]);
+            stream->setStepFunction(MTL::VertexStepFunctionPerVertex);
+            stream->setStepRate(1);
         }
 
         pipeDesc->setVertexDescriptor(vertexDesc.get());

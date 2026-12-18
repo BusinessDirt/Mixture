@@ -62,6 +62,7 @@ namespace Mixture {
             RHI::RasterizerState Rasterizer;
             RHI::DepthStencilState DepthStencil;
             RHI::BlendState Blend;
+            Vector<uint32_t> VertexBindings;
             RHI::PrimitiveTopology Topology = RHI::PrimitiveTopology::TriangleList;
             Vector<RHI::Format> ColorAttachmentFormats;
             RHI::Format DepthAttachmentFormat = RHI::Format::Undefined;
@@ -99,6 +100,7 @@ namespace Mixture {
                                         key.Blend.dstAlpha,
                                         key.Blend.alphaOp);
 
+                for (auto binding : key.VertexBindings) Util::HashCombine(seed, binding);
                 // Topology
                 Util::HashCombine(seed, key.Topology);
 

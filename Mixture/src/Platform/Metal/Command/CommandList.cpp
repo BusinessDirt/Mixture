@@ -115,6 +115,11 @@ namespace Mixture::Metal
     {
         if (m_Encoder && buffer)
         {
+            if (binding >= 11 || buffer->GetUsage() != RHI::BufferUsage::Vertex)
+            {
+                OPAL_ERROR("Core/Metal", "Invalid vertex buffer or slot {}", binding);
+                return;
+            }
             auto* mtlBuf = static_cast<Buffer*>(buffer);
             const uint32_t vertexSlot = 20 + binding;
             m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, vertexSlot);
