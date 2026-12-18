@@ -3,7 +3,7 @@
 /**
  * @file Mixture.hpp
  * @brief Main header file for the Mixture engine.
- * 
+ *
  * Includes core components like Application, Layer, and LayerStack.
  */
 

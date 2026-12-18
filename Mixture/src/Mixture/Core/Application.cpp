@@ -21,192 +21,201 @@
 
 namespace Mixture
 {
-    Application* Application::s_Instance = nullptr;
+	Application* Application::s_Instance = nullptr;
 
-    Application::Application(const ApplicationDescription& appDescription)
-        : m_AppDescription(appDescription)
-    {
-        if (s_Instance)
-        {
-            throw std::logic_error("Mixture::Application already exists");
-        }
+	Application::Application(const ApplicationDescription& appDescription)
+		: m_AppDescription(appDescription)
+	{
+		if (s_Instance)
+		{
+			throw std::logic_error("Mixture::Application already exists");
+		}
 
-        s_Instance = this;
-        try
-        {
-            TaskSystem::Init();
+		s_Instance = this;
+		try
+		{
+			TaskSystem::Init();
 
-            AssetManager::Get().Init();
-            AssetManager::Get().SetAssetRoot(IAssetFileResolver::DefaultRoot());
-            AssetManager::Get().SetGraphicsAPI(appDescription.API);
+			AssetManager::Get().Init();
+			AssetManager::Get().SetAssetRoot(IAssetFileResolver::DefaultRoot());
+			AssetManager::Get().SetGraphicsAPI(appDescription.API);
 
-            auto props = WindowProps();
-            props.Title = appDescription.Name;
-            props.Width = appDescription.Width;
-            props.Height = appDescription.Height;
+			auto props = WindowProps();
+			props.Title = appDescription.Name;
+			props.Width = appDescription.Width;
+			props.Height = appDescription.Height;
 
-            m_Window = CreateScope<Window>(props);
-            m_Window->SetEventCallback(OPAL_BIND_EVENT_FN(OnEvent));
+			m_Window = CreateScope<Window>(props);
+			m_Window->SetEventCallback(OPAL_BIND_EVENT_FN(OnEvent));
 
-            m_Context = RHI::IGraphicsContext::Create(appDescription, m_Window->GetNativeWindow());
-            if (!m_Context)
-            {
-                throw std::runtime_error("Failed to create graphics context");
-            }
+			m_Context = RHI::IGraphicsContext::Create(appDescription, m_Window->GetNativeWindow());
+			if (!m_Context)
+			{
+				throw std::runtime_error("Failed to create graphics context");
+			}
 
-            m_Stats.SetGraphicsAPI(m_Context->GetAPI() == RHI::GraphicsAPI::Metal ? "Metal" : "Vulkan");
-            if (appDescription.EnableImGui)
-            {
-                m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
-            }
+			m_Stats.SetGraphicsAPI(m_Context->GetAPI() == RHI::GraphicsAPI::Metal ? "Metal" : "Vulkan");
+			if (appDescription.EnableImGui)
+			{
+				m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
+			}
 
-            PipelineCache::Init(m_Context->GetDevice());
-            ShaderLibrary::Init(m_Context->GetDevice());
-            m_RenderGraph = CreateScope<RenderGraph>(m_Context->GetDevice());
-        }
-        catch (...)
-        {
-            ShutdownOwnedServices();
-            throw;
-        }
+			PipelineCache::Init(m_Context->GetDevice());
+			ShaderLibrary::Init(m_Context->GetDevice());
+			m_RenderGraph = CreateScope<RenderGraph>(m_Context->GetDevice());
+		}
+		catch (...)
+		{
+			ShutdownOwnedServices();
+			throw;
+		}
 
-        OPAL_INFO("Core", "Successfully initialized Mixture v{0}", GetVersionString());
-    }
+		OPAL_INFO("Core", "Successfully initialized Mixture v{0}", GetVersionString());
+	}
 
-    Application::~Application()
-    {
-        ShutdownOwnedServices();
-    }
+	Application::~Application()
+	{
+		ShutdownOwnedServices();
+	}
 
-    void Application::ShutdownOwnedServices() noexcept
-    {
-        if (m_Context)
-        {
-            // Shutdown also runs after partial startup. A lost device must
-            // not prevent layer cleanup or termination of the worker threads.
-            try { m_Context->GetDevice().WaitForIdle(); }
-            catch (const std::exception& error)
-            {
-                OPAL_ERROR("Core", "Device wait failed during shutdown: {}", error.what());
-            }
-        }
+	void Application::ShutdownOwnedServices() noexcept
+	{
+		if (m_Context)
+		{
+			// Shutdown also runs after partial startup. A lost device must
+			// not prevent layer cleanup or termination of the worker threads.
+			try
+			{
+				m_Context->GetDevice().WaitForIdle();
+			}
+			catch (const std::exception& error)
+			{
+				OPAL_ERROR("Core", "Device wait failed during shutdown: {}", error.what());
+			}
+		}
 
-        m_LayerStack.Shutdown();
-        m_RenderGraph.reset();
-        m_ImGuiContext.reset();
+		m_LayerStack.Shutdown();
+		m_RenderGraph.reset();
+		m_ImGuiContext.reset();
 
-        // Renderer services own device resources and must stop before the device.
-        ShaderLibrary::Shutdown();
-        PipelineCache::Shutdown();
-        m_Context.reset();
-        m_Window.reset();
+		// Renderer services own device resources and must stop before the device.
+		ShaderLibrary::Shutdown();
+		PipelineCache::Shutdown();
+		m_Context.reset();
+		m_Window.reset();
 
-        AssetManager::Get().Shutdown();
-        TaskSystem::Shutdown();
-        s_Instance = nullptr;
-    }
+		AssetManager::Get().Shutdown();
+		TaskSystem::Shutdown();
+		s_Instance = nullptr;
+	}
 
-    void Application::Close()
-    {
-        m_Running = false;
-    }
+	void Application::Close()
+	{
+		m_Running = false;
+	}
 
-    void Application::Run() const
-    {
-        Timer frameTimer{};
+	void Application::Run() const
+	{
+		Timer frameTimer{};
 
-        while (m_Running)
-        {
-            float timestep = frameTimer.Tick();
-            float frameTimeMs = timestep * 1000.0f;
-            float fps = timestep > 0.0f ? 1.0f / timestep : 0.0f;
-            m_Stats.UpdateFrameTiming(frameTimeMs, fps);
+		while (m_Running)
+		{
+			float timestep = frameTimer.Tick();
+			float frameTimeMs = timestep * 1000.0f;
+			float fps = timestep > 0.0f ? 1.0f / timestep : 0.0f;
+			m_Stats.UpdateFrameTiming(frameTimeMs, fps);
 
 #if !defined(OPAL_DIST)
-            const auto ramMB = Util::ResidentMemoryMB();
-            float vramMB = 0.0f;
-            if (m_Context)
-            {
-                if (auto* vkDevice = dynamic_cast<const Vulkan::Device*>(&m_Context->GetDevice()))
-                {
-                    if (VmaAllocator allocator = vkDevice->GetAllocator())
-                    {
-                        VmaTotalStatistics vmaStats{};
-                        vmaCalculateStatistics(allocator, &vmaStats);
-                        vramMB = static_cast<float>(vmaStats.total.statistics.allocationBytes) / (1024.0f * 1024.0f);
-                    }
-                }
-            }
-            m_Stats.SetMemoryUsage(vramMB, ramMB);
+			const auto ramMB = Util::ResidentMemoryMB();
+			float vramMB = 0.0f;
+			if (m_Context)
+			{
+				if (auto* vkDevice = dynamic_cast<const Vulkan::Device*>(&m_Context->GetDevice()))
+				{
+					if (VmaAllocator allocator = vkDevice->GetAllocator())
+					{
+						VmaTotalStatistics vmaStats{};
+						vmaCalculateStatistics(allocator, &vmaStats);
+						vramMB = static_cast<float>(vmaStats.total.statistics.allocationBytes) / (1024.0f * 1024.0f);
+					}
+				}
+			}
+			m_Stats.SetMemoryUsage(vramMB, ramMB);
 #endif // !defined(OPAL_DIST)
 
-            m_Window->OnUpdate();
-            AssetManager::Get().PublishPending();
-            AssetManager::Get().DispatchReloadCallbacks();
+			m_Window->OnUpdate();
+			AssetManager::Get().PublishPending();
+			AssetManager::Get().DispatchReloadCallbacks();
 
-            // CPU Logic
-            for (const auto& layer : m_LayerStack) layer->OnUpdate(timestep);
+			// CPU Logic
+			for (const auto& layer : m_LayerStack)
+				layer->OnUpdate(timestep);
 
-            m_RenderGraph->Clear();
+			m_RenderGraph->Clear();
 
-            if (RHI::ITexture* backbufferTex = m_Context->BeginFrame())
-            {
-                Timer renderTimer{};
-                m_RenderGraph->ImportResource("SwapchainBackbuffer", backbufferTex);
-                m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
+			if (RHI::ITexture* backbufferTex = m_Context->BeginFrame())
+			{
+				Timer renderTimer{};
+				m_RenderGraph->ImportResource("SwapchainBackbuffer", backbufferTex);
+				m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
-                if (m_ImGuiContext)
-                {
-                    m_ImGuiContext->BeginFrame();
-                    for (const auto& layer : m_LayerStack) layer->OnDrawImGui();
-                    m_ImGuiContext->EndFrame();
-                }
+				if (m_ImGuiContext)
+				{
+					m_ImGuiContext->BeginFrame();
+					for (const auto& layer : m_LayerStack)
+						layer->OnDrawImGui();
+					m_ImGuiContext->EndFrame();
+				}
 
-                for (const auto& layer : m_LayerStack) layer->OnPreRender(*m_RenderGraph);
-                for (const auto& layer : m_LayerStack) layer->OnRender(*m_RenderGraph);
+				for (const auto& layer : m_LayerStack)
+					layer->OnPreRender(*m_RenderGraph);
+				for (const auto& layer : m_LayerStack)
+					layer->OnRender(*m_RenderGraph);
 
-                Timer compileTimer{};
-                m_RenderGraph->Compile();
-                m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
+				Timer compileTimer{};
+				m_RenderGraph->Compile();
+				m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
-                if (auto commandList = m_Context->GetCommandBuffer())
-                {
-                    commandList->SetStats(m_Stats);
-                    commandList->Begin();
-                    m_RenderGraph->Execute(commandList.get(), m_Context.get());
-                    commandList->End();
-                }
+				if (auto commandList = m_Context->GetCommandBuffer())
+				{
+					commandList->SetStats(m_Stats);
+					commandList->Begin();
+					m_RenderGraph->Execute(commandList.get(), m_Context.get());
+					commandList->End();
+				}
 
-                m_Context->EndFrame();
-                m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
-            }
-        }
-    }
+				m_Context->EndFrame();
+				m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
+			}
+		}
+	}
 
-    void Application::OnEvent(Event& event)
-    {
-        EventDispatcher dispatcher(event);
-        dispatcher.Dispatch<WindowCloseEvent>(OPAL_BIND_EVENT_FN(OnWindowClose));
-        dispatcher.Dispatch<FramebufferResizeEvent>(OPAL_BIND_EVENT_FN(OnFramebufferResize));
+	void Application::OnEvent(Event& event)
+	{
+		EventDispatcher dispatcher(event);
+		dispatcher.Dispatch<WindowCloseEvent>(OPAL_BIND_EVENT_FN(OnWindowClose));
+		dispatcher.Dispatch<FramebufferResizeEvent>(OPAL_BIND_EVENT_FN(OnFramebufferResize));
 
-        m_LayerStack.Dispatch(event);
-    }
+		m_LayerStack.Dispatch(event);
+	}
 
-    bool Application::OnWindowClose(WindowCloseEvent& e)
-    {
-        m_Running = false;
-        return true;
-    }
+	bool Application::OnWindowClose(WindowCloseEvent& e)
+	{
+		m_Running = false;
+		return true;
+	}
 
-    bool Application::OnFramebufferResize(const FramebufferResizeEvent& e)
-    {
-        if (e.GetWidth() == 0 || e.GetHeight() == 0) {
-            // Minimized
-            return false;
-        }
+	bool Application::OnFramebufferResize(const FramebufferResizeEvent& e)
+	{
+		if (e.GetWidth() == 0 || e.GetHeight() == 0)
+		{
+			// Minimized
+			return false;
+		}
 
-        // Tell the backend to resize
-        if (m_Context) m_Context->OnResize(e.GetWidth(), e.GetHeight());
-        return false;
-    }
-}
+		// Tell the backend to resize
+		if (m_Context)
+			m_Context->OnResize(e.GetWidth(), e.GetHeight());
+		return false;
+	}
+} // namespace Mixture

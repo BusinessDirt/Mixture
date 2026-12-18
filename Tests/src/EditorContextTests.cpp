@@ -5,40 +5,42 @@
 
 namespace Mixture::Tests
 {
-    TEST(EditorContextTests, ConsoleBoundsFiltersAndDetaches)
-    {
-        auto logger = Opal::LogRegistry::Get().GetLogger("Tests/Console");
-        ConsoleLogs logs;
-        logs.Attach();
-        for (size_t i = 0; i < ConsoleLogs::Capacity; ++i) logs.Add(LogLevel::Info, "old");
-        std::thread worker([&] { logger->warn("worker warning"); });
-        worker.join();
-        logs.Detach();
-        logger->error("after detach");
-        const auto snapshot = logs.Snapshot();
-        ASSERT_EQ(snapshot.size(), ConsoleLogs::Capacity);
-        EXPECT_TRUE(snapshot.back().Matches(false, true, false, "worker"));
-        EXPECT_FALSE(snapshot.back().Matches(true, false, true, ""));
-        EXPECT_FALSE(snapshot.back().Matches(true, true, true, "missing"));
-    }
+	TEST(EditorContextTests, ConsoleBoundsFiltersAndDetaches)
+	{
+		auto logger = Opal::LogRegistry::Get().GetLogger("Tests/Console");
+		ConsoleLogs logs;
+		logs.Attach();
+		for (size_t i = 0; i < ConsoleLogs::Capacity; ++i)
+			logs.Add(LogLevel::Info, "old");
+		std::thread worker([&]
+						   { logger->warn("worker warning"); });
+		worker.join();
+		logs.Detach();
+		logger->error("after detach");
+		const auto snapshot = logs.Snapshot();
+		ASSERT_EQ(snapshot.size(), ConsoleLogs::Capacity);
+		EXPECT_TRUE(snapshot.back().Matches(false, true, false, "worker"));
+		EXPECT_FALSE(snapshot.back().Matches(true, false, true, ""));
+		EXPECT_FALSE(snapshot.back().Matches(true, true, true, "missing"));
+	}
 
-    TEST(EditorContextTests, SelectionIsScopedToTheLiveScene)
-    {
-        auto first = Scene::Create("First");
-        auto second = Scene::Create("Second");
-        EditorContext context(first);
-        auto original = first->CreateEntity();
-        auto replacement = second->CreateEntityWithUUID(original.GetUUID());
-        context.Select(original);
-        EXPECT_EQ(context.GetSelectedEntity(), original);
-        context.SetScene(second);
-        EXPECT_FALSE(context.GetSelectedEntity().IsValid());
-        context.Select(original);
-        EXPECT_FALSE(context.GetSelectedEntity().IsValid());
-        context.Select(replacement);
-        second->DestroyEntity(replacement);
-        EXPECT_FALSE(context.GetSelectedEntity().IsValid());
-        context.SetScene(nullptr);
-        EXPECT_FALSE(context.GetSelectedEntity().IsValid());
-    }
-}
+	TEST(EditorContextTests, SelectionIsScopedToTheLiveScene)
+	{
+		auto first = Scene::Create("First");
+		auto second = Scene::Create("Second");
+		EditorContext context(first);
+		auto original = first->CreateEntity();
+		auto replacement = second->CreateEntityWithUUID(original.GetUUID());
+		context.Select(original);
+		EXPECT_EQ(context.GetSelectedEntity(), original);
+		context.SetScene(second);
+		EXPECT_FALSE(context.GetSelectedEntity().IsValid());
+		context.Select(original);
+		EXPECT_FALSE(context.GetSelectedEntity().IsValid());
+		context.Select(replacement);
+		second->DestroyEntity(replacement);
+		EXPECT_FALSE(context.GetSelectedEntity().IsValid());
+		context.SetScene(nullptr);
+		EXPECT_FALSE(context.GetSelectedEntity().IsValid());
+	}
+} // namespace Mixture::Tests

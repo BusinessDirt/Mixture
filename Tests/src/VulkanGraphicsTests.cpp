@@ -15,56 +15,75 @@
 
 namespace Mixture::Tests
 {
-    TEST(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
-    {
-        const auto* directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
-        if (!directory) GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
-        ASSERT_TRUE(glfwInit());
-        struct Terminate { ~Terminate() { glfwTerminate(); } } terminate;
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-            glfwCreateWindow(64, 64, "Vulkan attachment test", nullptr, nullptr), glfwDestroyWindow);
-        ASSERT_TRUE(window);
-        ApplicationDescription app;
-        app.Width = app.Height = 64;
-        Vulkan::Context context(app, window.get());
-        auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
-        ShaderReflectionData reflection;
-        reflection.EntryPoints[RHI::ShaderStage::Vertex] = "main";
-        reflection.EntryPoints[RHI::ShaderStage::Fragment] = "main";
-        reflection.InputAttributes = { { "position", 0, RHI::Format::R32G32_FLOAT, 8, 0 },
-            { "color", 1, RHI::Format::R32G32B32A32_FLOAT, 16, 0 } };
-        auto shader = [&](const char* name, RHI::ShaderStage stage) {
-            FileStreamReader file(std::filesystem::path(directory) / name);
-            const auto bytes = file.GetFileSize();
-            if (!bytes || bytes % 4 || bytes > 65536) throw std::runtime_error("Invalid fixture shader size");
-            Vector<uint32_t> words(bytes / 4);
-            if (!file.ReadRaw(words.data(), bytes)) throw std::runtime_error("Truncated fixture shader");
-            return device.CreateShader(words.data(), bytes, stage, { 2, 1, stage }, reflection);
-        };
-        auto vertex = shader("vert.spv", RHI::ShaderStage::Vertex);
-        auto fragment = shader("frag.spv", RHI::ShaderStage::Fragment);
-        ASSERT_TRUE(vertex && fragment);
+	TEST(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
+	{
+		const auto* directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
+		if (!directory)
+			GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
+		ASSERT_TRUE(glfwInit());
 
-        VkBufferCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size = 64;
-        info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        auto policy = Vulkan::AllocationPolicy::Upload(true);
-        VmaAllocationInfo mapped{};
-        struct Readback
-        {
-            VmaAllocator Allocator;
-            VkBuffer Buffer{};
-            VmaAllocation Memory{};
-            ~Readback() { vmaDestroyBuffer(Allocator, Buffer, Memory); }
-        } readback{ device.GetAllocator() };
-        ASSERT_EQ(vmaCreateBuffer(readback.Allocator, &info, &policy, &readback.Buffer,
-            &readback.Memory, &mapped), VK_SUCCESS);
-        ASSERT_NE(mapped.pMappedData, nullptr);
-        CheckMaskedDraw(device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
-        {
+		struct Terminate
+		{
+			~Terminate()
+			{
+				glfwTerminate();
+			}
+		} terminate;
+
+		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+		std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
+			glfwCreateWindow(64, 64, "Vulkan attachment test", nullptr, nullptr), glfwDestroyWindow);
+		ASSERT_TRUE(window);
+		ApplicationDescription app;
+		app.Width = app.Height = 64;
+		Vulkan::Context context(app, window.get());
+		auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
+		ShaderReflectionData reflection;
+		reflection.EntryPoints[RHI::ShaderStage::Vertex] = "main";
+		reflection.EntryPoints[RHI::ShaderStage::Fragment] = "main";
+		reflection.InputAttributes = {{"position", 0, RHI::Format::R32G32_FLOAT, 8, 0},
+									  {"color", 1, RHI::Format::R32G32B32A32_FLOAT, 16, 0}};
+		auto shader = [&](const char* name, RHI::ShaderStage stage)
+		{
+			FileStreamReader file(std::filesystem::path(directory) / name);
+			const auto bytes = file.GetFileSize();
+			if (!bytes || bytes % 4 || bytes > 65536)
+				throw std::runtime_error("Invalid fixture shader size");
+			Vector<uint32_t> words(bytes / 4);
+			if (!file.ReadRaw(words.data(), bytes))
+				throw std::runtime_error("Truncated fixture shader");
+			return device.CreateShader(words.data(), bytes, stage, {2, 1, stage}, reflection);
+		};
+		auto vertex = shader("vert.spv", RHI::ShaderStage::Vertex);
+		auto fragment = shader("frag.spv", RHI::ShaderStage::Fragment);
+		ASSERT_TRUE(vertex && fragment);
+
+		VkBufferCreateInfo info{};
+		info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		info.size = 64;
+		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		auto policy = Vulkan::AllocationPolicy::Upload(true);
+		VmaAllocationInfo mapped{};
+
+		struct Readback
+		{
+			VmaAllocator Allocator;
+			VkBuffer Buffer{};
+			VmaAllocation Memory{};
+
+			~Readback()
+			{
+				vmaDestroyBuffer(Allocator, Buffer, Memory);
+			}
+		} readback{device.GetAllocator()};
+
+		ASSERT_EQ(vmaCreateBuffer(readback.Allocator, &info, &policy, &readback.Buffer,
+								  &readback.Memory, &mapped),
+				  VK_SUCCESS);
+		ASSERT_NE(mapped.pMappedData, nullptr);
+		CheckMaskedDraw(device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
+						{
             ASSERT_NE(context.BeginFrame(), nullptr);
             RenderStats stats;
             auto list = context.GetCommandBuffer();
@@ -89,7 +108,6 @@ namespace Mixture::Tests
             context.EndFrame();
             device.WaitForIdle();
             ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, sizeof(pixels)), VK_SUCCESS);
-            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels));
-        });
-    }
-}
+            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels)); });
+	}
+} // namespace Mixture::Tests

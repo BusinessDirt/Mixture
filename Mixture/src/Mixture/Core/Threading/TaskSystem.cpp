@@ -11,45 +11,47 @@
 
 namespace Mixture
 {
-    struct TaskQueue
-    {
-        std::queue<std::function<void()>> Queue;
-        std::mutex Mutex;
-        std::condition_variable Condition;
-        std::atomic<bool> Running = false;
-    };
+	struct TaskQueue
+	{
+		std::queue<std::function<void()>> Queue;
+		std::mutex Mutex;
+		std::condition_variable Condition;
+		std::atomic<bool> Running = false;
+	};
 
-    static TaskQueue s_TaskQueue;
-    static std::vector<std::thread> s_Threads;
-    static std::mutex s_LifecycleMutex;
-    static std::atomic<bool> s_Initialized = false;
+	static TaskQueue s_TaskQueue;
+	static std::vector<std::thread> s_Threads;
+	static std::mutex s_LifecycleMutex;
+	static std::atomic<bool> s_Initialized = false;
 
-    void TaskSystem::Init(uint32_t threadCount)
-    {
-        std::lock_guard<std::mutex> lifecycleLock(s_LifecycleMutex);
-        if (s_Initialized)
-        {
-            OPAL_LOG_DEBUG("Core/Threading", "TaskSystem::Init ignored; service is already running.");
-            return;
-        }
+	void TaskSystem::Init(uint32_t threadCount)
+	{
+		std::lock_guard<std::mutex> lifecycleLock(s_LifecycleMutex);
+		if (s_Initialized)
+		{
+			OPAL_LOG_DEBUG("Core/Threading", "TaskSystem::Init ignored; service is already running.");
+			return;
+		}
 
-        if (threadCount == 0)
-        {
-            threadCount = std::thread::hardware_concurrency();
-            if (threadCount > 1) threadCount--; // Leave one for main thread
-            else threadCount = 1;
-        }
+		if (threadCount == 0)
+		{
+			threadCount = std::thread::hardware_concurrency();
+			if (threadCount > 1)
+				threadCount--; // Leave one for main thread
+			else
+				threadCount = 1;
+		}
 
-        OPAL_INFO("Core/Threading", "Initializing TaskSystem with {} threads.", threadCount);
+		OPAL_INFO("Core/Threading", "Initializing TaskSystem with {} threads.", threadCount);
 
-        s_TaskQueue.Running = true;
+		s_TaskQueue.Running = true;
 
-        try
-        {
-            for (uint32_t i = 0; i < threadCount; ++i)
-            {
-                s_Threads.emplace_back([i]()
-                {
+		try
+		{
+			for (uint32_t i = 0; i < threadCount; ++i)
+			{
+				s_Threads.emplace_back([i]()
+									   {
                     std::string threadName = "Worker Thread " + std::to_string(i);
                     Opal::LogRegistry::SetThreadName(threadName);
 
@@ -84,60 +86,61 @@ namespace Mixture
                         {
                             OPAL_ERROR("Core/Threading", "Task threw unknown exception!");
                         }
-                    }
-                });
-            }
-        }
-        catch (...)
-        {
-            s_TaskQueue.Running = false;
-            s_TaskQueue.Condition.notify_all();
-            for (auto& thread : s_Threads)
-            {
-                if (thread.joinable()) thread.join();
-            }
-            s_Threads.clear();
-            throw;
-        }
+                    } });
+			}
+		}
+		catch (...)
+		{
+			s_TaskQueue.Running = false;
+			s_TaskQueue.Condition.notify_all();
+			for (auto& thread : s_Threads)
+			{
+				if (thread.joinable())
+					thread.join();
+			}
+			s_Threads.clear();
+			throw;
+		}
 
-        s_Initialized = true;
-    }
+		s_Initialized = true;
+	}
 
-    void TaskSystem::Shutdown()
-    {
-        std::lock_guard<std::mutex> lifecycleLock(s_LifecycleMutex);
-        if (!s_Initialized) return;
+	void TaskSystem::Shutdown()
+	{
+		std::lock_guard<std::mutex> lifecycleLock(s_LifecycleMutex);
+		if (!s_Initialized)
+			return;
 
-        {
-            std::lock_guard<std::mutex> queueLock(s_TaskQueue.Mutex);
-            s_Initialized = false;
-            s_TaskQueue.Running = false;
-        }
-        s_TaskQueue.Condition.notify_all();
+		{
+			std::lock_guard<std::mutex> queueLock(s_TaskQueue.Mutex);
+			s_Initialized = false;
+			s_TaskQueue.Running = false;
+		}
+		s_TaskQueue.Condition.notify_all();
 
-        for (auto& thread : s_Threads)
-        {
-            if (thread.joinable())
-                thread.join();
-        }
+		for (auto& thread : s_Threads)
+		{
+			if (thread.joinable())
+				thread.join();
+		}
 
-        s_Threads.clear();
-        OPAL_INFO("Core/Threading", "TaskSystem Shutdown.");
-    }
+		s_Threads.clear();
+		OPAL_INFO("Core/Threading", "TaskSystem Shutdown.");
+	}
 
-    bool TaskSystem::IsInitialized()
-    {
-        return s_Initialized.load();
-    }
+	bool TaskSystem::IsInitialized()
+	{
+		return s_Initialized.load();
+	}
 
-    void TaskSystem::Submit(std::function<void()> task)
-    {
-        {
-            std::lock_guard<std::mutex> lock(s_TaskQueue.Mutex);
-            if (!s_Initialized || !s_TaskQueue.Running)
-                throw std::runtime_error("Cannot submit a task while TaskSystem is stopped");
-            s_TaskQueue.Queue.push(std::move(task));
-        }
-        s_TaskQueue.Condition.notify_one();
-    }
-}
+	void TaskSystem::Submit(std::function<void()> task)
+	{
+		{
+			std::lock_guard<std::mutex> lock(s_TaskQueue.Mutex);
+			if (!s_Initialized || !s_TaskQueue.Running)
+				throw std::runtime_error("Cannot submit a task while TaskSystem is stopped");
+			s_TaskQueue.Queue.push(std::move(task));
+		}
+		s_TaskQueue.Condition.notify_one();
+	}
+} // namespace Mixture

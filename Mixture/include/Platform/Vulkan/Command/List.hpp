@@ -11,77 +11,93 @@
 
 namespace Mixture::Vulkan
 {
-    class Pipeline;
-    struct FrameCommandContext
-    {
-        vk::CommandBuffer graphicsCommandBuffer;
-        vk::CommandBuffer transferCommandBuffer;
-        vk::CommandBuffer computeCommandBuffer;
-        FrameQueueActivity* Activity = nullptr;
-    };
-    /**
-     * @brief Vulkan implementation of the CommandList.
-     *
-     * Records commands into a Vulkan Command Buffer.
-     */
-    class CommandList : public RHI::ICommandList
-    {
-    public:
-        /**
-         * @brief Constructs a Vulkan CommandList.
-         * 
-         * @param commandContext The context containing the Vulkan command buffers.
-         * @param swapchainImage The swapchain image for the current frame.
-         */
-        CommandList(const FrameCommandContext& commandContext, vk::Image swapchainImage)
-            : m_CommandContext(commandContext), m_SwapchainImage(swapchainImage) {}
-        ~CommandList() = default;
+	class Pipeline;
 
-        void Begin() override;
-        void End() override;
+	struct FrameCommandContext
+	{
+		vk::CommandBuffer graphicsCommandBuffer;
+		vk::CommandBuffer transferCommandBuffer;
+		vk::CommandBuffer computeCommandBuffer;
+		FrameQueueActivity* Activity = nullptr;
+	};
 
-        void BeginRendering(const RHI::RenderingInfo& info) override;
-        void EndRendering() override;
+	/**
+	 * @brief Vulkan implementation of the CommandList.
+	 *
+	 * Records commands into a Vulkan Command Buffer.
+	 */
+	class CommandList : public RHI::ICommandList
+	{
+	public:
+		/**
+		 * @brief Constructs a Vulkan CommandList.
+		 *
+		 * @param commandContext The context containing the Vulkan command buffers.
+		 * @param swapchainImage The swapchain image for the current frame.
+		 */
+		CommandList(const FrameCommandContext& commandContext, vk::Image swapchainImage)
+			: m_CommandContext(commandContext), m_SwapchainImage(swapchainImage) {}
 
-        void SetViewport(float x, float y, float width, float height, float minDepth = 0.0f, float maxDepth = 1.0f) override;
-        void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
+		~CommandList() = default;
 
-        void BindPipeline(RHI::IPipeline* pipeline) override;
-        void BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding = 0) override;
-        void BindIndexBuffer(RHI::IBuffer* buffer) override;
+		void Begin() override;
+		void End() override;
 
-        void PipelineBarrier(RHI::ITexture* texture, RHI::ResourceState oldState, RHI::ResourceState newState) override;
-        void PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState) override;
-        void PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size) override;
-        void SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set = 0) override;
-        void SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set = 0) override;
+		void BeginRendering(const RHI::RenderingInfo& info) override;
+		void EndRendering() override;
 
-        void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
-        void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
+		void SetViewport(float x, float y, float width, float height, float minDepth = 0.0f, float maxDepth = 1.0f) override;
+		void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
 
-        void MarkTransferWork() { if (m_CommandContext.Activity) m_CommandContext.Activity->Transfer = true; }
-        void MarkComputeWork() { if (m_CommandContext.Activity) m_CommandContext.Activity->Compute = true; }
-        vk::CommandBuffer GetGraphicsCommandBuffer() const { return m_CommandContext.graphicsCommandBuffer; }
+		void BindPipeline(RHI::IPipeline* pipeline) override;
+		void BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding = 0) override;
+		void BindIndexBuffer(RHI::IBuffer* buffer) override;
 
-    private:
-        void FlushDescriptors(); // The magic function
+		void PipelineBarrier(RHI::ITexture* texture, RHI::ResourceState oldState, RHI::ResourceState newState) override;
+		void PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState) override;
+		void PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size) override;
+		void SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set = 0) override;
+		void SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set = 0) override;
 
-    private:
-        // Staging area for bindings
-        struct BindingState
-        {
-            RHI::IBuffer* Buffer;
-            RHI::ITexture* Texture;
-            vk::DescriptorType Type;
-        };
+		void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
+		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
 
-        FrameCommandContext m_CommandContext;
-        vk::Image m_SwapchainImage;
-        vk::PipelineLayout m_CurrentPipelineLayout;
-        Pipeline* m_CurrentPipeline = nullptr;
+		void MarkTransferWork()
+		{
+			if (m_CommandContext.Activity)
+				m_CommandContext.Activity->Transfer = true;
+		}
 
-        std::map<std::pair<uint32_t, uint32_t>, BindingState> m_Bindings;
-        bool m_DescriptorsDirty = false;
-        bool m_IsPipelineBound = false;
-    };
-}
+		void MarkComputeWork()
+		{
+			if (m_CommandContext.Activity)
+				m_CommandContext.Activity->Compute = true;
+		}
+
+		vk::CommandBuffer GetGraphicsCommandBuffer() const
+		{
+			return m_CommandContext.graphicsCommandBuffer;
+		}
+
+	private:
+		void FlushDescriptors(); // The magic function
+
+	private:
+		// Staging area for bindings
+		struct BindingState
+		{
+			RHI::IBuffer* Buffer;
+			RHI::ITexture* Texture;
+			vk::DescriptorType Type;
+		};
+
+		FrameCommandContext m_CommandContext;
+		vk::Image m_SwapchainImage;
+		vk::PipelineLayout m_CurrentPipelineLayout;
+		Pipeline* m_CurrentPipeline = nullptr;
+
+		std::map<std::pair<uint32_t, uint32_t>, BindingState> m_Bindings;
+		bool m_DescriptorsDirty = false;
+		bool m_IsPipelineBound = false;
+	};
+} // namespace Mixture::Vulkan

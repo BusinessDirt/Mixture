@@ -11,38 +11,57 @@
 
 namespace Mixture::Metal
 {
-    class Device;
+	class Device;
 
-    /**
-     * @brief Manages CAMetalLayer setup and backbuffer textures.
-     */
-    class Swapchain
-    {
-    public:
-        Swapchain(Device& device, void* windowHandle, uint32_t width, uint32_t height);
-        ~Swapchain();
+	/**
+	 * @brief Manages CAMetalLayer setup and backbuffer textures.
+	 */
+	class Swapchain
+	{
+	public:
+		Swapchain(Device& device, void* windowHandle, uint32_t width, uint32_t height);
+		~Swapchain();
 
-        void Resize(uint32_t width, uint32_t height);
-        RHI::ITexture* AcquireNextTexture();
-        void SchedulePresentation(MTL::CommandBuffer& submission);
+		void Resize(uint32_t width, uint32_t height);
+		RHI::ITexture* AcquireNextTexture();
+		void SchedulePresentation(MTL::CommandBuffer& submission);
 
-        uint32_t GetWidth() const { return m_Width; }
-        uint32_t GetHeight() const { return m_Height; }
-        MTL::PixelFormat GetPixelFormat() const { return m_PixelFormat; }
-        CA::MetalLayer* GetLayer() const { return m_Layer; }
-        RHI::ITexture* GetCurrentTexture() const { return m_CurrentTexture.get(); }
+		uint32_t GetWidth() const
+		{
+			return m_Width;
+		}
 
-    private:
-        Device& m_Device;
-        void* m_WindowHandle = nullptr;
-        uint32_t m_Width = 0;
-        uint32_t m_Height = 0;
-        MTL::PixelFormat m_PixelFormat = MTL::PixelFormatBGRA8Unorm;
+		uint32_t GetHeight() const
+		{
+			return m_Height;
+		}
 
-        CA::MetalLayer* m_Layer = nullptr;
-        CA::MetalDrawable* m_CurrentDrawable = nullptr;
-        Scope<Texture> m_CurrentTexture;
-    };
-}
+		MTL::PixelFormat GetPixelFormat() const
+		{
+			return m_PixelFormat;
+		}
+
+		CA::MetalLayer* GetLayer() const
+		{
+			return m_Layer;
+		}
+
+		RHI::ITexture* GetCurrentTexture() const
+		{
+			return m_CurrentTexture.get();
+		}
+
+	private:
+		Device& m_Device;
+		void* m_WindowHandle = nullptr;
+		uint32_t m_Width = 0;
+		uint32_t m_Height = 0;
+		MTL::PixelFormat m_PixelFormat = MTL::PixelFormatBGRA8Unorm;
+
+		CA::MetalLayer* m_Layer = nullptr;
+		CA::MetalDrawable* m_CurrentDrawable = nullptr;
+		Scope<Texture> m_CurrentTexture;
+	};
+} // namespace Mixture::Metal
 
 #endif

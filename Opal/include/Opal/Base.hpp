@@ -8,24 +8,24 @@
 
 // DEBUG
 #ifdef OPAL_DEBUG
-    #if defined(OPAL_PLATFORM_WINDOWS)
-        #define OPAL_DEBUGBREAK() __debugbreak()
-    #elif defined(OPAL_PLATFORM_LINUX)
-        #include <signal.h>
-        #define OPAL_DEBUGBREAK() raise(SIGTRAP)
-    #elif defined(OPAL_PLATFORM_DARWIN)
-        #define OPAL_DEBUGBREAK() __builtin_debugtrap()
-    #else
-        #error "Platform doesn't support debugbreak yet!"
-    #endif
-    #define OPAL_ENABLE_ASSERTS
+#if defined(OPAL_PLATFORM_WINDOWS)
+#define OPAL_DEBUGBREAK() __debugbreak()
+#elif defined(OPAL_PLATFORM_LINUX)
+#include <signal.h>
+#define OPAL_DEBUGBREAK() raise(SIGTRAP)
+#elif defined(OPAL_PLATFORM_DARWIN)
+#define OPAL_DEBUGBREAK() __builtin_debugtrap()
 #else
-    /**
-     * @brief Triggers a breakpoint in the debugger.
-     *
-     * Defined as empty in release builds.
-     */
-    #define OPAL_DEBUGBREAK()
+#error "Platform doesn't support debugbreak yet!"
+#endif
+#define OPAL_ENABLE_ASSERTS
+#else
+/**
+ * @brief Triggers a breakpoint in the debugger.
+ *
+ * Defined as empty in release builds.
+ */
+#define OPAL_DEBUGBREAK()
 #endif
 
 #define OPAL_NODISCARD [[nodiscard]]
@@ -50,10 +50,11 @@
  *
  * @param name The name of the class.
  */
-#define OPAL_NON_COPIABLE(name) name(const name&) = delete; \
-    name& operator=(const name&) = delete; \
-    name(name&&) = delete; \
-    name& operator=(name&&) = delete
+#define OPAL_NON_COPIABLE(name)            \
+	name(const name&) = delete;            \
+	name& operator=(const name&) = delete; \
+	name(name&&) = delete;                 \
+	name& operator=(name&&) = delete
 
 #include "Opal/Assert.hpp"
 #include "Opal/Log.hpp"

@@ -9,43 +9,57 @@
 
 #include <sstream>
 
-namespace Mixture 
+namespace Mixture
 {
-    /**
-     * @brief Event triggered when the framebuffer is resized.
-     */
-    class FramebufferResizeEvent final : public Event
-    {
-    public:
-        FramebufferResizeEvent(const unsigned int width, const unsigned int height) : m_Width(width), m_Height(height) {}
+	/**
+	 * @brief Event triggered when the framebuffer is resized.
+	 */
+	class FramebufferResizeEvent final : public Event
+	{
+	public:
+		FramebufferResizeEvent(const unsigned int width, const unsigned int height) : m_Width(width), m_Height(height) {}
 
-        OPAL_NODISCARD unsigned int GetWidth() const { return m_Width; }
-        OPAL_NODISCARD unsigned int GetHeight() const { return m_Height; }
+		OPAL_NODISCARD unsigned int GetWidth() const
+		{
+			return m_Width;
+		}
 
-        OPAL_NODISCARD std::string ToString() const override
-        {
-            std::stringstream ss;
-            ss << "FramebufferResizeEvent: " << m_Width << ", " << m_Height;
-            return ss.str();
-        }
+		OPAL_NODISCARD unsigned int GetHeight() const
+		{
+			return m_Height;
+		}
 
-        EVENT_CLASS_TYPE(FramebufferResize)
-        EVENT_CLASS_CATEGORY(EventCategoryApplication)
+		OPAL_NODISCARD std::string ToString() const override
+		{
+			std::stringstream ss;
+			ss << "FramebufferResizeEvent: " << m_Width << ", " << m_Height;
+			return ss.str();
+		}
 
-    private:
-        unsigned int m_Width, m_Height;
-    };
+		EVENT_CLASS_TYPE(FramebufferResize)
+		EVENT_CLASS_CATEGORY(EventCategoryApplication)
 
-    /**
-     * @brief Event triggered when the window is resized.
-     */
+	private:
+		unsigned int m_Width, m_Height;
+	};
+
+	/**
+	 * @brief Event triggered when the window is resized.
+	 */
 	class WindowResizeEvent final : public Event
-    {
+	{
 	public:
 		WindowResizeEvent(const unsigned int width, const unsigned int height) : m_Width(width), m_Height(height) {}
 
-		OPAL_NODISCARD unsigned int GetWidth() const { return m_Width; }
-		OPAL_NODISCARD unsigned int GetHeight() const { return m_Height; }
+		OPAL_NODISCARD unsigned int GetWidth() const
+		{
+			return m_Width;
+		}
+
+		OPAL_NODISCARD unsigned int GetHeight() const
+		{
+			return m_Height;
+		}
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
@@ -61,10 +75,10 @@ namespace Mixture
 		unsigned int m_Width, m_Height;
 	};
 
-    /**
-     * @brief Event triggered when the window is closed.
-     */
-	class WindowCloseEvent final : public Event 
+	/**
+	 * @brief Event triggered when the window is closed.
+	 */
+	class WindowCloseEvent final : public Event
 	{
 	public:
 		WindowCloseEvent() = default;
@@ -73,10 +87,10 @@ namespace Mixture
 		EVENT_CLASS_CATEGORY(EventCategoryApplication)
 	};
 
-    /**
-     * @brief Event triggered every application tick.
-     */
-	class AppTickEvent final : public Event 
+	/**
+	 * @brief Event triggered every application tick.
+	 */
+	class AppTickEvent final : public Event
 	{
 	public:
 		AppTickEvent() = default;
@@ -85,10 +99,10 @@ namespace Mixture
 		EVENT_CLASS_CATEGORY(EventCategoryApplication)
 	};
 
-    /**
-     * @brief Event triggered every application update.
-     */
-	class AppUpdateEvent final : public Event 
+	/**
+	 * @brief Event triggered every application update.
+	 */
+	class AppUpdateEvent final : public Event
 	{
 		AppUpdateEvent() = default;
 
@@ -96,14 +110,14 @@ namespace Mixture
 		EVENT_CLASS_CATEGORY(EventCategoryApplication)
 	};
 
-    /**
-     * @brief Event triggered every application render.
-     */
-	class AppRenderEvent final : public Event 
+	/**
+	 * @brief Event triggered every application render.
+	 */
+	class AppRenderEvent final : public Event
 	{
 		AppRenderEvent() = default;
 
 		EVENT_CLASS_TYPE(AppRender)
 		EVENT_CLASS_CATEGORY(EventCategoryApplication)
 	};
-}
+} // namespace Mixture

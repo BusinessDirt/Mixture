@@ -7,19 +7,19 @@
 
 #include <cstdint>
 
-namespace Mixture 
+namespace Mixture
 {
 
 	using MouseCode = uint8_t;
 
-	namespace Mouse 
+	namespace Mouse
 	{
-        /**
-         * @brief Mouse button codes.
-         * 
-         * Based on GLFW mouse codes.
-         */
-		enum : MouseCode 
+		/**
+		 * @brief Mouse button codes.
+		 *
+		 * Based on GLFW mouse codes.
+		 */
+		enum : MouseCode
 		{
 			// From glfw3.h
 			Button0 = 0,
@@ -36,5 +36,5 @@ namespace Mixture
 			ButtonRight = Button1,
 			ButtonMiddle = Button2
 		};
-	}
-}
+	} // namespace Mouse
+} // namespace Mixture

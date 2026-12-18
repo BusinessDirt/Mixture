@@ -32,1094 +32,1183 @@
 
 namespace Mixture::Tests
 {
-    namespace
-    {
-        RGPassNode MakePass(const char* name)
-        {
-            RGPassNode pass;
-            pass.Name = name;
-            return pass;
-        }
+	namespace
+	{
+		RGPassNode MakePass(const char* name)
+		{
+			RGPassNode pass;
+			pass.Name = name;
+			return pass;
+		}
 
-        RGAttachmentInfo AttachmentWrite(RGResourceHandle handle)
-        {
-            RGAttachmentInfo write;
-            write.Handle = handle;
-            return write;
-        }
+		RGAttachmentInfo AttachmentWrite(RGResourceHandle handle)
+		{
+			RGAttachmentInfo write;
+			write.Handle = handle;
+			return write;
+		}
 
-        void ExpectOrder(const Vector<RGPassNode>& passes, std::initializer_list<const char*> expected)
-        {
-            ASSERT_EQ(passes.size(), expected.size());
+		void ExpectOrder(const Vector<RGPassNode>& passes, std::initializer_list<const char*> expected)
+		{
+			ASSERT_EQ(passes.size(), expected.size());
 
-            size_t index = 0;
-            for (const char* name : expected)
-            {
-                EXPECT_EQ(passes[index].Name, name);
-                ++index;
-            }
-        }
+			size_t index = 0;
+			for (const char* name : expected)
+			{
+				EXPECT_EQ(passes[index].Name, name);
+				++index;
+			}
+		}
 
-        class MockTexture final : public RHI::ITexture
-        {
-        public:
-            explicit MockTexture(const RHI::TextureDesc& desc)
-                : m_Desc(desc)
-            {}
+		class MockTexture final : public RHI::ITexture
+		{
+		public:
+			explicit MockTexture(const RHI::TextureDesc& desc)
+				: m_Desc(desc)
+			{
+			}
 
-            uint32_t GetWidth() const override { return m_Desc.Width; }
-            uint32_t GetHeight() const override { return m_Desc.Height; }
-            RHI::Format GetFormat() const override { return m_Desc.PixelFormat; }
-            std::string_view GetDebugName() const override { return m_Desc.DebugName; }
+			uint32_t GetWidth() const override
+			{
+				return m_Desc.Width;
+			}
 
-        private:
-            RHI::TextureDesc m_Desc;
-        };
+			uint32_t GetHeight() const override
+			{
+				return m_Desc.Height;
+			}
 
-        class MockBuffer final : public RHI::IBuffer
-        {
-        public:
-            explicit MockBuffer(const RHI::BufferDesc& desc)
-                : m_Desc(desc)
-            {}
+			RHI::Format GetFormat() const override
+			{
+				return m_Desc.PixelFormat;
+			}
 
-            uint64_t GetSize() const override { return m_Desc.Size; }
-            RHI::BufferUsage GetUsage() const override { return m_Desc.Usage; }
+			std::string_view GetDebugName() const override
+			{
+				return m_Desc.DebugName;
+			}
 
-        private:
-            RHI::BufferDesc m_Desc;
-        };
+		private:
+			RHI::TextureDesc m_Desc;
+		};
 
-        class MockShader final : public RHI::IShader
-        {
-        public:
-            explicit MockShader(RHI::ShaderIdentity identity)
-                : m_Identity(identity)
-            {}
+		class MockBuffer final : public RHI::IBuffer
+		{
+		public:
+			explicit MockBuffer(const RHI::BufferDesc& desc)
+				: m_Desc(desc)
+			{
+			}
 
-            RHI::ShaderIdentity GetIdentity() const override { return m_Identity; }
-            RHI::ShaderStage GetStage() const override { return m_Identity.Stage; }
+			uint64_t GetSize() const override
+			{
+				return m_Desc.Size;
+			}
 
-        private:
-            RHI::ShaderIdentity m_Identity;
-        };
+			RHI::BufferUsage GetUsage() const override
+			{
+				return m_Desc.Usage;
+			}
 
-        class MockPipeline final : public RHI::IPipeline
-        {
-        public:
-            MockPipeline(size_t& destructionCount, bool valid)
-                : m_DestructionCount(destructionCount), m_Valid(valid)
-            {}
+		private:
+			RHI::BufferDesc m_Desc;
+		};
 
-            ~MockPipeline() override { ++m_DestructionCount; }
-            bool IsValid() const override { return m_Valid; }
-            const ShaderReflectionData* GetShaderReflectionData() const override { return nullptr; }
+		class MockShader final : public RHI::IShader
+		{
+		public:
+			explicit MockShader(RHI::ShaderIdentity identity)
+				: m_Identity(identity)
+			{
+			}
 
-        private:
-            size_t& m_DestructionCount;
-            bool m_Valid;
-        };
+			RHI::ShaderIdentity GetIdentity() const override
+			{
+				return m_Identity;
+			}
 
-        class MockGraphicsDevice final : public RHI::IGraphicsDevice
-        {
-        public:
-            Ref<RHI::IShader> CreateShader(const void*, size_t, RHI::ShaderStage,
-                RHI::ShaderIdentity identity, const ShaderReflectionData&) override
-            {
-                return CreateRef<MockShader>(identity);
-            }
+			RHI::ShaderStage GetStage() const override
+			{
+				return m_Identity.Stage;
+			}
 
-            Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte>) override
-            {
-                ++BufferCreationCount;
-                if (BufferCreationCount == FailBufferCreationAt) return nullptr;
-                return CreateRef<MockBuffer>(desc);
-            }
+		private:
+			RHI::ShaderIdentity m_Identity;
+		};
 
-            Ref<RHI::ITexture> CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte>) override
-            {
-                ++TextureCreationCount;
-                return CreateRef<MockTexture>(desc);
-            }
+		class MockPipeline final : public RHI::IPipeline
+		{
+		public:
+			MockPipeline(size_t& destructionCount, bool valid)
+				: m_DestructionCount(destructionCount), m_Valid(valid)
+			{
+			}
 
-            Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc&) override
-            {
-                ++PipelineCreationCount;
-                return CreateRef<MockPipeline>(PipelineDestructionCount, NextPipelineValid);
-            }
+			~MockPipeline() override
+			{
+				++m_DestructionCount;
+			}
 
-            void WaitForIdle() override {}
+			bool IsValid() const override
+			{
+				return m_Valid;
+			}
 
-            size_t BufferCreationCount = 0;
-            size_t FailBufferCreationAt = SIZE_MAX;
-            size_t TextureCreationCount = 0;
-            size_t PipelineCreationCount = 0;
-            size_t PipelineDestructionCount = 0;
-            bool NextPipelineValid = true;
-        };
+			const ShaderReflectionData* GetShaderReflectionData() const override
+			{
+				return nullptr;
+			}
 
-        class HeadlessGraphicsContext : public RHI::IGraphicsContext
-        {
-        public:
-            RHI::GraphicsAPI GetAPI() const override { return RHI::GraphicsAPI::None; }
-            RHI::IGraphicsDevice& GetDevice() const override { return m_Device; }
-            void OnResize(uint32_t, uint32_t) override {}
-            RHI::ITexture* BeginFrame() override { return nullptr; }
-            void EndFrame() override {}
-            Scope<RHI::ICommandList> GetCommandBuffer() override { return nullptr; }
-            uint32_t GetSwapchainWidth() const override { return 0; }
-            uint32_t GetSwapchainHeight() const override { return 0; }
-            uint32_t GetCurrentFrameIndex() const override { return 0; }
-            std::optional<uint32_t> CompletedFrameSlot() const override { return 0; }
+		private:
+			size_t& m_DestructionCount;
+			bool m_Valid;
+		};
 
-        private:
-            mutable MockGraphicsDevice m_Device;
-        };
+		class MockGraphicsDevice final : public RHI::IGraphicsDevice
+		{
+		public:
+			Ref<RHI::IShader> CreateShader(const void*, size_t, RHI::ShaderStage,
+										   RHI::ShaderIdentity identity, const ShaderReflectionData&) override
+			{
+				return CreateRef<MockShader>(identity);
+			}
 
-        template<typename T>
-        concept HasImGuiLifecycle = requires(T& context, RHI::ICommandList* commandList)
-        {
-            context.BeginImGuiFrame();
-            context.EndImGuiFrame();
-            context.RenderImGui(commandList);
-        };
+			Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte>) override
+			{
+				++BufferCreationCount;
+				if (BufferCreationCount == FailBufferCreationAt)
+					return nullptr;
+				return CreateRef<MockBuffer>(desc);
+			}
 
-        class StatefulTestPass final : public RenderPass
-        {
-        public:
-            explicit StatefulTestPass(int& executions) : m_Executions(&executions) {}
+			Ref<RHI::ITexture> CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte>) override
+			{
+				++TextureCreationCount;
+				return CreateRef<MockTexture>(desc);
+			}
 
-            void Setup(RenderGraphBuilder& builder) override { builder.SetSideEffect(); }
-            void Execute(const RenderGraphRegistry&, RHI::ICommandList*) const override { ++*m_Executions; }
+			Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc&) override
+			{
+				++PipelineCreationCount;
+				return CreateRef<MockPipeline>(PipelineDestructionCount, NextPipelineValid);
+			}
 
-        private:
-            int* m_Executions;
-        };
+			void WaitForIdle() override {}
 
-        static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
-    }
+			size_t BufferCreationCount = 0;
+			size_t FailBufferCreationAt = SIZE_MAX;
+			size_t TextureCreationCount = 0;
+			size_t PipelineCreationCount = 0;
+			size_t PipelineDestructionCount = 0;
+			bool NextPipelineValid = true;
+		};
 
-    static_assert(ShouldRunBenchmark(false, true));
-    static_assert(ShouldRunBenchmark(true, false));
-    static_assert(!ShouldRunBenchmark(false, false));
+		class HeadlessGraphicsContext : public RHI::IGraphicsContext
+		{
+		public:
+			RHI::GraphicsAPI GetAPI() const override
+			{
+				return RHI::GraphicsAPI::None;
+			}
 
-    static_assert(std::is_same_v<decltype(std::declval<Material&>().GetUniformBuffer(
-        std::declval<RHI::IGraphicsDevice&>(), uint32_t{})), RHI::IBuffer*>);
+			RHI::IGraphicsDevice& GetDevice() const override
+			{
+				return m_Device;
+			}
 
-    static_assert(std::is_same_v<decltype(ShaderLibrary::GetShader(
-        std::declval<AssetHandle>(), RHI::ShaderStage::Vertex)), RHI::IShader*>);
+			void OnResize(uint32_t, uint32_t) override {}
 
-    TEST(VulkanShaderTests, RejectsMalformedBytecodeBeforeCreatingModule)
-    {
-        const uint32_t header[] = { 0x07230203u, 0x00010000u, 0, 1, 0 };
-        EXPECT_NO_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(header)));
-        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(nullptr, sizeof(header)), std::invalid_argument);
-        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, 3), std::invalid_argument);
-        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(uint32_t)), std::invalid_argument);
-        const uint32_t wrongMagic[] = { 0xDEADBEEFu, 0, 0, 0, 0 };
-        EXPECT_THROW(Vulkan::Shader::ValidateBytecode(wrongMagic, sizeof(wrongMagic)), std::invalid_argument);
-    }
+			RHI::ITexture* BeginFrame() override
+			{
+				return nullptr;
+			}
 
-    TEST(RenderGraphTests, PreservesIndependentPassOrder)
-    {
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("First"));
-        passes.push_back(MakePass("Second"));
-        passes.push_back(MakePass("Third"));
+			void EndFrame() override {}
 
-        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
-        ExpectOrder(passes, { "First", "Second", "Third" });
-    }
+			Scope<RHI::ICommandList> GetCommandBuffer() override
+			{
+				return nullptr;
+			}
 
-    TEST(RenderGraphTests, ReusesOnlyLayoutAndRefreshesImportsAndCallbacks)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        HeadlessGraphicsContext context;
-        RHI::TextureDesc desc;
-        MockTexture first(desc), second(desc);
-        desc.Width = 256;
-        MockTexture resized(desc);
-        int a = 0, b = 0;
-        auto record = [&](MockTexture& texture, int& executions, bool extra) {
-            graph.Clear();
-            graph.ImportResource("Scene", &texture);
-            graph.AddPass<StatefulTestPass>("Stateful", executions);
-            if (extra) graph.AddPass<StatefulTestPass>("Extra", executions);
-            graph.Compile();
-            EXPECT_EQ(graph.GetPlan().Resources.front().ExternalTexture, &texture);
-            graph.Execute(nullptr, &context);
-            return graph.ReusedPlan();
-        };
-        EXPECT_FALSE(record(first, a, false));
-        EXPECT_TRUE(record(second, b, false));
-        EXPECT_EQ(a, 1);
-        EXPECT_EQ(b, 1);
-        EXPECT_FALSE(record(resized, b, false));
-        EXPECT_FALSE(record(resized, b, true));
-        EXPECT_TRUE(record(resized, b, true));
-        EXPECT_EQ(b, 6);
-    }
+			uint32_t GetSwapchainWidth() const override
+			{
+				return 0;
+			}
 
-    TEST(RenderGraphTests, AttachmentLoadInvalidatesCachedCullingAndLifetimes)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        auto record = [&](RHI::LoadOp load) {
-            graph.Clear();
-            auto color = graph.CreateResource("Color", RHI::TextureDesc{});
-            auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
-            graph.AddPass<int>("First", [&](RenderGraphBuilder& builder, int&) {
-                builder.Write(color);
-            }, execute);
-            graph.AddPass<int>("Second", [&](RenderGraphBuilder& builder, int&) {
+			uint32_t GetSwapchainHeight() const override
+			{
+				return 0;
+			}
+
+			uint32_t GetCurrentFrameIndex() const override
+			{
+				return 0;
+			}
+
+			std::optional<uint32_t> CompletedFrameSlot() const override
+			{
+				return 0;
+			}
+
+		private:
+			mutable MockGraphicsDevice m_Device;
+		};
+
+		template <typename T>
+		concept HasImGuiLifecycle = requires(T& context, RHI::ICommandList* commandList) {
+			context.BeginImGuiFrame();
+			context.EndImGuiFrame();
+			context.RenderImGui(commandList);
+		};
+
+		class StatefulTestPass final : public RenderPass
+		{
+		public:
+			explicit StatefulTestPass(int& executions) : m_Executions(&executions) {}
+
+			void Setup(RenderGraphBuilder& builder) override
+			{
+				builder.SetSideEffect();
+			}
+
+			void Execute(const RenderGraphRegistry&, RHI::ICommandList*) const override
+			{
+				++*m_Executions;
+			}
+
+		private:
+			int* m_Executions;
+		};
+
+		static_assert(std::is_trivially_destructible_v<StatefulTestPass>);
+	} // namespace
+
+	static_assert(ShouldRunBenchmark(false, true));
+	static_assert(ShouldRunBenchmark(true, false));
+	static_assert(!ShouldRunBenchmark(false, false));
+
+	static_assert(std::is_same_v<decltype(std::declval<Material&>().GetUniformBuffer(
+									 std::declval<RHI::IGraphicsDevice&>(), uint32_t{})),
+								 RHI::IBuffer*>);
+
+	static_assert(std::is_same_v<decltype(ShaderLibrary::GetShader(
+									 std::declval<AssetHandle>(), RHI::ShaderStage::Vertex)),
+								 RHI::IShader*>);
+
+	TEST(VulkanShaderTests, RejectsMalformedBytecodeBeforeCreatingModule)
+	{
+		const uint32_t header[] = {0x07230203u, 0x00010000u, 0, 1, 0};
+		EXPECT_NO_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(header)));
+		EXPECT_THROW(Vulkan::Shader::ValidateBytecode(nullptr, sizeof(header)), std::invalid_argument);
+		EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, 3), std::invalid_argument);
+		EXPECT_THROW(Vulkan::Shader::ValidateBytecode(header, sizeof(uint32_t)), std::invalid_argument);
+		const uint32_t wrongMagic[] = {0xDEADBEEFu, 0, 0, 0, 0};
+		EXPECT_THROW(Vulkan::Shader::ValidateBytecode(wrongMagic, sizeof(wrongMagic)), std::invalid_argument);
+	}
+
+	TEST(RenderGraphTests, PreservesIndependentPassOrder)
+	{
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("First"));
+		passes.push_back(MakePass("Second"));
+		passes.push_back(MakePass("Third"));
+
+		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+		ExpectOrder(passes, {"First", "Second", "Third"});
+	}
+
+	TEST(RenderGraphTests, ReusesOnlyLayoutAndRefreshesImportsAndCallbacks)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		HeadlessGraphicsContext context;
+		RHI::TextureDesc desc;
+		MockTexture first(desc), second(desc);
+		desc.Width = 256;
+		MockTexture resized(desc);
+		int a = 0, b = 0;
+		auto record = [&](MockTexture& texture, int& executions, bool extra)
+		{
+			graph.Clear();
+			graph.ImportResource("Scene", &texture);
+			graph.AddPass<StatefulTestPass>("Stateful", executions);
+			if (extra)
+				graph.AddPass<StatefulTestPass>("Extra", executions);
+			graph.Compile();
+			EXPECT_EQ(graph.GetPlan().Resources.front().ExternalTexture, &texture);
+			graph.Execute(nullptr, &context);
+			return graph.ReusedPlan();
+		};
+		EXPECT_FALSE(record(first, a, false));
+		EXPECT_TRUE(record(second, b, false));
+		EXPECT_EQ(a, 1);
+		EXPECT_EQ(b, 1);
+		EXPECT_FALSE(record(resized, b, false));
+		EXPECT_FALSE(record(resized, b, true));
+		EXPECT_TRUE(record(resized, b, true));
+		EXPECT_EQ(b, 6);
+	}
+
+	TEST(RenderGraphTests, AttachmentLoadInvalidatesCachedCullingAndLifetimes)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		auto record = [&](RHI::LoadOp load)
+		{
+			graph.Clear();
+			auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+			auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+			graph.AddPass<int>("First", [&](RenderGraphBuilder& builder, int&)
+							   { builder.Write(color); }, execute);
+			graph.AddPass<int>("Second", [&](RenderGraphBuilder& builder, int&)
+							   {
                 RGAttachmentInfo info;
                 info.Handle = color;
                 info.LoadOp = load;
                 builder.Write(info);
-                builder.SetSideEffect();
-            }, execute);
-            graph.Compile();
-            return graph.GetPlan().Passes.size();
-        };
-        EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
-        EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
-        EXPECT_TRUE(graph.ReusedPlan());
-        EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
-        EXPECT_FALSE(graph.ReusedPlan());
-        EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
-        EXPECT_TRUE(graph.ReusedPlan());
-        EXPECT_EQ(graph.GetPlan().Resources.front().LastPassIndex, 1);
-        ASSERT_EQ(graph.GetPlan().Releases.size(), 2u);
-        EXPECT_EQ(graph.GetPlan().Releases.back().size(), 1u);
-    }
-
-    TEST(RenderGraphTests, ExecutesClassBasedPasses)
-    {
-        MockGraphicsDevice device;
-        HeadlessGraphicsContext context;
-        RenderGraph graph(device);
-        int executions = 0;
-
-        graph.AddPass<StatefulTestPass>("Stateful", executions);
-        graph.Compile();
-        graph.Execute(nullptr, &context);
-
-        EXPECT_EQ(executions, 1);
-    }
-
-    class LegacyGraphicsContext final : public HeadlessGraphicsContext
-    {
-    public:
-        std::optional<uint32_t> CompletedFrameSlot() const override
-        {
-            return RHI::IGraphicsContext::CompletedFrameSlot();
-        }
-    };
-    static_assert(!std::is_abstract_v<LegacyGraphicsContext>);
-
-    TEST(RenderGraphTests, LegacyContextCanOmitOptionalCompletedFrameSlot)
-    {
-        LegacyGraphicsContext context;
-        EXPECT_EQ(context.CompletedFrameSlot(), std::nullopt);
-    }
-
-    TEST(SceneRendererTests, ReportsMaterialBufferAllocationFailure)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        RHI::TextureDesc targetDesc;
-        MockTexture target(targetDesc);
-        auto output = graph.ImportResource("Output", &target);
-        RHI::BufferDesc vertexDesc;
-        vertexDesc.Size = 64;
-        vertexDesc.Usage = RHI::BufferUsage::Vertex;
-        auto vertices = device.CreateBuffer(vertexDesc, {});
-        SceneView view;
-        view.Draws.push_back({ glm::mat4(1.0f), MaterialData{} });
-        SceneRenderer renderer(device);
-        device.FailBufferCreationAt = device.BufferCreationCount + 3;
-        EXPECT_FALSE(renderer.AddPass(graph, output, view, vertices, 3, 0));
-        EXPECT_TRUE(graph.GetPlan().Passes.empty());
-    }
-
-    TEST(VulkanSubmissionTests, SkipsEveryIdleQueueCombination)
-    {
-        for (int mask = 0; mask < 4; ++mask)
-        {
-            Vulkan::FrameQueueActivity activity;
-            activity.Graphics = true;
-            activity.Transfer = (mask & 1) != 0;
-            activity.Compute = (mask & 2) != 0;
-
-            const auto plan = Vulkan::BuildFrameSubmissionPlan(activity);
-            EXPECT_EQ(plan.SubmitTransfer, activity.Transfer);
-            EXPECT_EQ(plan.SubmitCompute, activity.Compute);
-            EXPECT_EQ(plan.WaitForTransfer, activity.Transfer);
-            EXPECT_EQ(plan.WaitForCompute, activity.Compute);
-        }
-    }
-
-    TEST(VulkanDescriptorTests, BuilderOwnsCopiedDescriptorInformation)
-    {
-        static_assert(std::is_same_v<decltype(std::declval<Vulkan::DescriptorBuilder&>().BindBuffer(
-            0, std::declval<const vk::DescriptorBufferInfo&>())), Vulkan::DescriptorBuilder&>);
-        static_assert(std::is_same_v<decltype(std::declval<Vulkan::DescriptorBuilder&>().BindImage(
-            0, std::declval<const vk::DescriptorImageInfo&>())), Vulkan::DescriptorBuilder&>);
-        SUCCEED();
-    }
-
-    TEST(VulkanPipelineLayoutTests, MergesGraphicsAndComputeReflectionBySetAndBinding)
-    {
-        ShaderReflectionData vertex;
-        vertex.UniformBuffers.push_back({ "Globals", ShaderReflectionData::ResourceType::UniformBuffer, 0, 0, 64, 1 });
-        vertex.PushConstants.push_back({ "Draw", 0, 16, 0 });
-
-        ShaderReflectionData fragment;
-        fragment.UniformBuffers.push_back({ "Globals", ShaderReflectionData::ResourceType::UniformBuffer, 0, 0, 64, 1 });
-        fragment.Textures.push_back({ "Albedo", ShaderReflectionData::ResourceType::SampledImage, 1, 2, 0, 1 });
-
-        ShaderReflectionData compute;
-        compute.StorageImages.push_back({ "Output", ShaderReflectionData::ResourceType::StorageImage, 2, 1, 0, 1 });
-
-        const auto layout = Vulkan::BuildPipelineLayoutDescription({
-            { &vertex, RHI::ShaderStage::Vertex },
-            { &fragment, RHI::ShaderStage::Fragment },
-            { &compute, RHI::ShaderStage::Compute }
-        });
-
-        ASSERT_EQ(layout.Sets.size(), 3u);
-        ASSERT_EQ(layout.Sets[0].size(), 1u);
-        EXPECT_EQ(layout.Sets[0][0].stageFlags,
-            vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment);
-        EXPECT_EQ(layout.Sets[1][0].descriptorType, vk::DescriptorType::eCombinedImageSampler);
-        EXPECT_EQ(layout.Sets[2][0].descriptorType, vk::DescriptorType::eStorageImage);
-        ASSERT_EQ(layout.PushConstants.size(), 1u);
-        EXPECT_EQ(layout.PushConstants[0].size, 16u);
-    }
-
-    TEST(VulkanSynchronizationTests, MapsEveryResourceStateToConcreteSynchronization)
-    {
-        const auto renderTarget = Vulkan::MapResourceState(RHI::ResourceState::RenderTarget);
-        EXPECT_EQ(renderTarget.Layout, vk::ImageLayout::eColorAttachmentOptimal);
-        EXPECT_TRUE(static_cast<bool>(renderTarget.Access & vk::AccessFlagBits::eColorAttachmentWrite));
-
-        const auto copyDestination = Vulkan::MapResourceState(RHI::ResourceState::CopyDest);
-        EXPECT_EQ(copyDestination.Layout, vk::ImageLayout::eTransferDstOptimal);
-        EXPECT_EQ(copyDestination.Stages, vk::PipelineStageFlagBits::eTransfer);
-
-        const auto shaderResource = Vulkan::MapResourceState(RHI::ResourceState::ShaderResource);
-        EXPECT_EQ(shaderResource.Layout, vk::ImageLayout::eShaderReadOnlyOptimal);
-        EXPECT_TRUE(static_cast<bool>(shaderResource.Access & vk::AccessFlagBits::eShaderRead));
-    }
-
-    TEST(VulkanQueueTests, DeduplicatesDistinctQueueFamilyConfigurations)
-    {
-        Vulkan::QueueFamilyIndices indices;
-        indices.Graphics = 3;
-        indices.Present = 7;
-        indices.Transfer = 5;
-        indices.Compute = 3;
-        EXPECT_EQ(Vulkan::CollectQueueFamilyIndices(indices), (Vector<uint32_t>{ 3, 5, 7 }));
-    }
-
-    TEST(VulkanCapabilityTests, RejectsMissingRequiredCapabilities)
-    {
-        Vector<vk::ExtensionProperties> noExtensions;
-        EXPECT_FALSE(Vulkan::Instance::HasRequiredExtensions(noExtensions, { VK_KHR_SURFACE_EXTENSION_NAME }));
-        EXPECT_FALSE(Vulkan::PhysicalDevice::HasRequiredExtensions(noExtensions));
-        EXPECT_FALSE(Vulkan::PhysicalDevice::HasRequiredFeatures(true, false, true));
-        EXPECT_FALSE(Vulkan::PhysicalDevice::HasUsableSurface({}, {}));
-
-        vk::ExtensionProperties swapchainExtension;
-        std::strncpy(swapchainExtension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_MAX_EXTENSION_NAME_SIZE - 1);
-        EXPECT_TRUE(Vulkan::PhysicalDevice::HasRequiredExtensions({ swapchainExtension }));
-        EXPECT_TRUE(Vulkan::PhysicalDevice::HasRequiredFeatures(true, true, true));
-        EXPECT_TRUE(Vulkan::PhysicalDevice::HasUsableSurface(
-            { vk::SurfaceFormatKHR{} }, { vk::PresentModeKHR::eFifo }));
-    }
-
-    TEST(VulkanTexturePolicyTests, SupportsAllUsageAndAspectClasses)
-    {
-        const auto usage = Vulkan::MapTextureUsage(
-            RHI::TextureUsage::Sampled | RHI::TextureUsage::Storage |
-            RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::DepthStencilAttachment |
-            RHI::TextureUsage::TransferSource | RHI::TextureUsage::TransferDestination);
-        EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eSampled));
-        EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eStorage));
-        EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eColorAttachment));
-        EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eDepthStencilAttachment));
-        EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eTransferSrc));
-        EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eTransferDst));
-        EXPECT_EQ(Vulkan::GetImageAspect(RHI::Format::R8G8B8A8_UNORM), vk::ImageAspectFlagBits::eColor);
-        EXPECT_EQ(Vulkan::GetImageAspect(RHI::Format::D32_FLOAT), vk::ImageAspectFlagBits::eDepth);
-        EXPECT_EQ(Vulkan::GetImageAspect(RHI::Format::D24_UNORM_S8_UINT),
-            vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil);
-    }
-
-    TEST(RenderGraphTests, RejectsDuplicateResourceNames)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        RHI::TextureDesc textureDesc;
-        RHI::BufferDesc bufferDesc;
-
-        graph.CreateResource("SharedName", textureDesc);
-        EXPECT_THROW(graph.CreateResource("SharedName", bufferDesc), std::invalid_argument);
-        EXPECT_EQ(graph.GetResource("SharedName").ID, 0u);
-
-        MockTexture imported(textureDesc);
-        EXPECT_THROW(graph.ImportResource("SharedName", &imported), std::invalid_argument);
-        EXPECT_THROW(graph.CreateResource("SharedName", textureDesc), std::invalid_argument);
-    }
-
-    TEST(RenderGraphTests, IndexedLookupScalesAcrossRepresentativeGraphSizes)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        RHI::TextureDesc desc;
-
-        constexpr size_t ResourceCount = 10000;
-        for (size_t index = 0; index < ResourceCount; ++index)
-            graph.CreateResource("Resource-" + std::to_string(index), desc);
-
-        const auto start = std::chrono::steady_clock::now();
-        for (size_t index = 0; index < ResourceCount; ++index)
-            EXPECT_EQ(graph.GetResource("Resource-" + std::to_string(index)).ID, index);
-        const auto elapsed = std::chrono::steady_clock::now() - start;
-
-        EXPECT_LT(elapsed, std::chrono::seconds(2));
-    }
-
-    TEST(RenderGraphTests, PlanRecordsTransitionsAndOnlyReleasesTransientResources)
-    {
-        RGExecutionPlan plan;
-        auto& temp = plan.Resources.emplace_back();
-        temp.Type = RGResourceType::Texture;
-        temp.Handle = RGResourceHandle{ 0 };
-        auto& output = plan.Resources.emplace_back();
-        output.Type = RGResourceType::ImportedTexture;
-        output.Handle = RGResourceHandle{ 1 };
-        plan.Passes.push_back(MakePass("Write"));
-        plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{ 0 }));
-        plan.Passes.push_back(MakePass("Copy"));
-        plan.Passes.back().Reads.push_back(RGResourceHandle{ 0 });
-        plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{ 1 }));
-        plan.Compile();
-
-        ExpectOrder(plan.Passes, { "Write", "Copy" });
-        EXPECT_EQ(plan.Resources[0].FirstPassIndex, 0);
-        EXPECT_EQ(plan.Resources[0].LastPassIndex, 1);
-        ASSERT_EQ(plan.Passes[1].Barriers.size(), 2u);
-        EXPECT_EQ(plan.Passes[1].Barriers[0].Before, RHI::ResourceState::RenderTarget);
-        EXPECT_EQ(plan.Passes[1].Barriers[0].After, RHI::ResourceState::ShaderResource);
-        ASSERT_EQ(plan.Releases.size(), 2u);
-        EXPECT_TRUE(plan.Releases[0].empty());
-        ASSERT_EQ(plan.Releases[1].size(), 1u);
-        EXPECT_EQ(plan.Releases[1].front().ID, 0u);
-    }
-
-    TEST(RenderGraphTests, RejectsInvalidDependenciesAndCyclicAliases)
-    {
-        RGExecutionPlan plan;
-        plan.Passes.push_back(MakePass("BadRead"));
-        plan.Passes.back().Reads.push_back(RGResourceHandle{ 1 });
-        EXPECT_THROW(plan.Compile(), std::out_of_range);
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        graph.AddAlias("A", "B");
-        graph.AddAlias("B", "A");
-        EXPECT_THROW((void)graph.GetResource("A"), std::logic_error);
-    }
-
-    TEST(RenderGraphTests, PreservesReadAfterWriteDependency)
-    {
-        const RGResourceHandle resource{ 0 };
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("Writer"));
-        passes.back().Writes.push_back(AttachmentWrite(resource));
-        passes.push_back(MakePass("Reader"));
-        passes.back().Reads.push_back(resource);
-
-        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
-        ExpectOrder(passes, { "Writer", "Reader" });
-    }
-
-    TEST(RenderGraphTests, PreservesAllReadersBeforeALaterWriter)
-    {
-        const RGResourceHandle resource{ 0 };
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("First reader"));
-        passes.back().Reads.push_back(resource);
-        passes.push_back(MakePass("Second reader"));
-        passes.back().Reads.push_back(resource);
-        passes.push_back(MakePass("Writer"));
-        passes.back().BufferWrites.push_back(resource);
-
-        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
-        ExpectOrder(passes, { "First reader", "Second reader", "Writer" });
-    }
-
-    TEST(RenderGraphTests, PreservesWriteAfterWriteDependency)
-    {
-        const RGResourceHandle resource{ 0 };
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("First writer"));
-        passes.back().Writes.push_back(AttachmentWrite(resource));
-        passes.push_back(MakePass("Second writer"));
-        passes.back().Writes.push_back(AttachmentWrite(resource));
-
-        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
-        ExpectOrder(passes, { "First writer", "Second writer" });
-    }
-
-    TEST(RenderGraphTests, DeduplicatesRepeatedAndReadWriteAccesses)
-    {
-        const RGResourceHandle resource{ 0 };
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("Producer"));
-        passes.back().BufferWrites.push_back(resource);
-        passes.push_back(MakePass("Read modifier"));
-        passes.back().Reads.push_back(resource);
-        passes.back().Reads.push_back(resource);
-        passes.back().BufferWrites.push_back(resource);
-        passes.push_back(MakePass("Consumer"));
-        passes.back().Reads.push_back(resource);
-
-        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
-        ExpectOrder(passes, { "Producer", "Read modifier", "Consumer" });
-    }
-
-    TEST(RenderGraphTests, CullsPassesWhoseTransientOutputsAreUnused)
-    {
-        const RGResourceHandle liveTransient{ 0 };
-        const RGResourceHandle importedOutput{ 1 };
-        const RGResourceHandle deadTransient{ 2 };
-
-        Vector<RGResourceNode> resources(3);
-        resources[0].Handle = liveTransient;
-        resources[0].Type = RGResourceType::Texture;
-        resources[1].Handle = importedOutput;
-        resources[1].Type = RGResourceType::ImportedTexture;
-        resources[2].Handle = deadTransient;
-        resources[2].Type = RGResourceType::Texture;
-
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("Dead producer"));
-        passes.back().Writes.push_back(AttachmentWrite(deadTransient));
-        passes.push_back(MakePass("Live producer"));
-        passes.back().Writes.push_back(AttachmentWrite(liveTransient));
-        passes.push_back(MakePass("Output"));
-        passes.back().Reads.push_back(liveTransient);
-        passes.back().Writes.push_back(AttachmentWrite(importedOutput));
-
-        RenderGraphAlgorithms::CullPasses(passes, resources);
-
-        ExpectOrder(passes, { "Live producer", "Output" });
-    }
-
-    TEST(RenderGraphTests, RetainsExplicitSideEffectsAndPassesWithoutWrites)
-    {
-        const RGResourceHandle transient{ 0 };
-        Vector<RGResourceNode> resources(1);
-        resources[0].Handle = transient;
-        resources[0].Type = RGResourceType::Buffer;
-
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("Explicit side effect"));
-        passes.back().BufferWrites.push_back(transient);
-        passes.back().HasSideEffects = true;
-        passes.push_back(MakePass("Undeclared external work"));
-
-        RenderGraphAlgorithms::CullPasses(passes, resources);
-
-        ExpectOrder(passes, { "Explicit side effect", "Undeclared external work" });
-    }
-
-    TEST(RenderGraphTests, CalculatesLifetimesOnlyForLiveResourceUses)
-    {
-        const RGResourceHandle liveResource{ 0 };
-        const RGResourceHandle unusedResource{ 1 };
-        Vector<RGResourceNode> resources(2);
-        resources[0].Handle = liveResource;
-        resources[1].Handle = unusedResource;
-
-        Vector<RGPassNode> passes;
-        passes.push_back(MakePass("Producer"));
-        passes.back().BufferWrites.push_back(liveResource);
-        passes.push_back(MakePass("Consumer"));
-        passes.back().Reads.push_back(liveResource);
-
-        RenderGraphAlgorithms::CalculateResourceLifetimes(passes, resources);
-
-        EXPECT_EQ(resources[0].FirstPassIndex, 0);
-        EXPECT_EQ(resources[0].LastPassIndex, 1);
-        EXPECT_EQ(resources[1].FirstPassIndex, -1);
-        EXPECT_EQ(resources[1].LastPassIndex, -1);
-    }
-
-    TEST(RenderGraphTests, DumpsEscapedDeterministicDiagnosticsForMultipleGraphs)
-    {
-        MockGraphicsDevice device;
-        RenderGraph firstGraph(device);
-        RenderGraph secondGraph(device);
-
-        RHI::BufferDesc bufferDesc;
-        bufferDesc.Size = 64;
-        firstGraph.CreateResource("Buffer \"one\"\\path", bufferDesc);
-        firstGraph.AddPass<int>("Pass \"one\"\nline",
-            [](RenderGraphBuilder& builder, int&) { builder.SetSideEffect(); },
-            [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
-        secondGraph.CreateResource("Second", bufferDesc);
-
-        const auto directory = std::filesystem::temp_directory_path() /
-            ("mixture-render-graph-" + std::to_string(reinterpret_cast<uintptr_t>(&device)));
-        const auto firstPath = directory / "first.json";
-        const auto secondPath = directory / "second.json";
-
-        ASSERT_TRUE(firstGraph.DumpDiagnostics(firstPath));
-        ASSERT_TRUE(secondGraph.DumpDiagnostics(secondPath));
-
-        auto readFile = [](const std::filesystem::path& path)
-        {
-            std::ifstream input(path);
-            return std::string(std::istreambuf_iterator<char>(input), {});
-        };
-
-        const std::string firstDump = readFile(firstPath);
-        EXPECT_NE(firstDump.find("Buffer \\\"one\\\"\\\\path"), std::string::npos);
-        EXPECT_NE(firstDump.find("Pass \\\"one\\\"\\nline"), std::string::npos);
-        EXPECT_NE(readFile(secondPath).find("\"name\": \"Second\""), std::string::npos);
-
-        ASSERT_TRUE(firstGraph.DumpDiagnostics(firstPath));
-        EXPECT_EQ(readFile(firstPath), firstDump);
-
-        std::error_code error;
-        std::filesystem::remove_all(directory, error);
-    }
-
-    TEST(RenderGraphTests, DeclaresResolveAsIndependentWrite)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        RGPassNode pass;
-        RenderGraphBuilder builder(graph, pass);
-        RHI::TextureDesc desc;
-        desc.Usage = RHI::TextureUsage::ColorAttachment;
-        auto target = builder.CreateTexture("Resolved", desc);
-        desc.Samples = 4;
-        auto write = AttachmentWrite(builder.CreateTexture("MSAA", desc));
-        write.Resolve = write.Handle;
-        EXPECT_THROW(builder.Write(write), std::invalid_argument);
-        EXPECT_TRUE(pass.Writes.empty());
-        write.Resolve = target;
-        builder.Write(write);
-        ASSERT_EQ(pass.Writes.size(), 2u);
-        EXPECT_TRUE(pass.Writes[1].ResolveOnly);
-        EXPECT_EQ(pass.Writes[1].Handle, target);
-        EXPECT_THROW(builder.Write(target), std::invalid_argument);
-    }
-
-    TEST(RenderGraphTests, PacksVertexStreamsIndependently)
-    {
-        ShaderReflectionData reflection;
-        reflection.InputAttributes = { { "uv", 1, RHI::Format::R32G32_FLOAT, 8, 0 },
-            { "position", 0, RHI::Format::R32G32B32_FLOAT, 12, 0 } };
-        RHI::PipelineDesc desc;
-        EXPECT_EQ(RHI::BuildVertexLayout(desc, reflection).value().Strides[0], 20u);
-        desc.VertexBindings = { 0, 1 };
-        const auto layout = RHI::BuildVertexLayout(desc, reflection);
-        ASSERT_TRUE(layout);
-        EXPECT_EQ(layout->Strides[0], 12u);
-        EXPECT_EQ(layout->Strides[1], 8u);
-        EXPECT_EQ(layout->Attributes[1].Offset, 0u);
-        desc.VertexBindings = { 0, 11 };
-        EXPECT_FALSE(RHI::BuildVertexLayout(desc, reflection));
-    }
-
-    TEST(RenderGraphTests, BlendingRequiresKnownNormalizedOrFloatingColor)
-    {
-        EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R8G8B8A8_UNORM));
-        EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R16G16B16A16_FLOAT));
-        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::R32G32B32A32_INT));
-        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::R32_UINT));
-        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::D32_FLOAT));
-        EXPECT_FALSE(RHI::IsBlendable(RHI::Format::Undefined));
-    }
-
-    TEST(RenderGraphTests, NewVersionPreservesOldTextureForLaterReaders)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        auto producer = MakePass("Producer");
-        auto transform = MakePass("Transform");
-        auto consumer = MakePass("Consumer");
-        RenderGraphBuilder first(graph, producer), next(graph, transform), last(graph, consumer);
-        const auto old = first.CreateTexture("Old", {});
-        EXPECT_EQ(first.Write(old), old);
-        next.Read(old);
-        const auto fresh = next.WriteNewVersion(old, "Fresh");
-        EXPECT_NE(old, fresh);
-        last.Read(old);
-        last.Read(fresh);
-        EXPECT_EQ(consumer.Reads.at(0), old);
-        EXPECT_EQ(consumer.Reads.at(1), fresh);
-        EXPECT_EQ(transform.Writes.at(0).Handle, fresh);
-        EXPECT_THROW(next.WriteNewVersion(old, "Fresh"), std::invalid_argument);
-
-        Vector<RGPassNode> passes;
-        passes.push_back(std::move(producer));
-        passes.push_back(std::move(transform));
-        passes.push_back(std::move(consumer));
-        ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
-        ExpectOrder(passes, { "Producer", "Transform", "Consumer" });
-        Vector<RGResourceNode> resources(2);
-        resources[0].Handle = old;
-        resources[1].Handle = fresh;
-        RenderGraphAlgorithms::CalculateResourceLifetimes(passes, resources);
-        EXPECT_EQ(resources[0].FirstPassIndex, 0);
-        EXPECT_EQ(resources[0].LastPassIndex, 2);
-        EXPECT_EQ(resources[1].FirstPassIndex, 1);
-        EXPECT_EQ(resources[1].LastPassIndex, 2);
-    }
-
-    TEST(RenderGraphTests, RejectsInvalidHandlesAndHandleOverflow)
-    {
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        EXPECT_FALSE(RGResourceHandle::FromIndex(RGResourceHandle::InvalidID).IsValid());
-        EXPECT_TRUE(RGResourceHandle::FromIndex(RGResourceHandle::InvalidID - 1).IsValid());
-        EXPECT_THROW(graph.GetResourceNode({}), std::out_of_range);
-        EXPECT_THROW(graph.ImportResource("NullTexture", static_cast<RHI::ITexture*>(nullptr)), std::invalid_argument);
-
-        const auto buffer = graph.CreateResource("Buffer", RHI::BufferDesc{ 16, RHI::BufferUsage::Storage });
-        EXPECT_THROW(graph.GetTextureDesc(buffer), std::invalid_argument);
-
-        RGPassNode pass;
-        RenderGraphBuilder builder(graph, pass);
-        EXPECT_THROW(builder.Read(RGResourceHandle{}), std::out_of_range);
-        EXPECT_THROW(builder.Write(RGResourceHandle{}), std::out_of_range);
-    }
-
-    TEST(RenderGraphTests, PropagatesPassArenaExhaustion)
-    {
-        struct LargePassData
-        {
-            std::array<std::byte, 40 * 1024> Payload{};
-        };
-
-        MockGraphicsDevice device;
-        RenderGraph graph(device);
-        auto setup = [](RenderGraphBuilder&, LargePassData&) {};
-        auto execute = [](const RenderGraphRegistry&, const LargePassData&, RHI::ICommandList*) {};
-        graph.AddPass<LargePassData>("Fits", setup, execute);
-        EXPECT_THROW(graph.AddPass<LargePassData>("Exhausts", setup, execute), std::bad_alloc);
-    }
-
-    TEST(RenderGraphResourceCacheTests, WaitsForTheOwningSlotAndSeparatesTextureUsage)
-    {
-        MockGraphicsDevice device;
-        RenderGraphResourceCache cache(device);
-        auto resource = std::make_shared<int>(42);
-        std::weak_ptr<int> observed = resource;
-        cache.BeginFrame(0, { resource });
-        resource.reset();
-        RHI::TextureDesc desc;
-        auto sampled = cache.GetOrCreateTexture(desc);
-        EXPECT_THROW(cache.BeginFrame(std::nullopt), std::logic_error);
-        EXPECT_FALSE(cache.GetOrCreateTexture(desc));
-        cache.BeginFrame(1);
-        EXPECT_FALSE(observed.expired());
-        EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
-        cache.BeginFrame(0);
-        EXPECT_TRUE(observed.expired());
-        desc.Usage |= RHI::TextureUsage::ColorAttachment;
-        EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
-    }
-
-    TEST(RenderGraphResourceCacheTests, ReusesDescriptorsWithoutDependingOnLogicalNames)
-    {
-        MockGraphicsDevice device;
-        RenderGraphResourceCache cache(device);
-        RHI::TextureDesc firstDesc;
-        firstDesc.Width = 128;
-        firstDesc.Height = 128;
-        firstDesc.DebugName = "First logical name";
-
-        cache.BeginFrame(0);
-        auto first = cache.GetOrCreateTexture(firstDesc);
-
-        RHI::TextureDesc renamedDesc = firstDesc;
-        renamedDesc.DebugName = "Different logical name";
-        cache.BeginFrame(0);
-        auto reused = cache.GetOrCreateTexture(renamedDesc);
-
-        EXPECT_EQ(first.get(), reused.get());
-        EXPECT_EQ(device.TextureCreationCount, 1);
-    }
-
-    TEST(RenderGraphResourceCacheTests, KeepsConcurrentVirtualResourcesDistinct)
-    {
-        MockGraphicsDevice device;
-        RenderGraphResourceCache cache(device);
-        RHI::BufferDesc desc;
-        desc.Size = 1024;
-        desc.Usage = RHI::BufferUsage::Storage;
-
-        cache.BeginFrame(0);
-        auto first = cache.GetOrCreateBuffer(desc);
-        auto second = cache.GetOrCreateBuffer(desc);
-
-        EXPECT_NE(first.get(), second.get());
-        EXPECT_EQ(device.BufferCreationCount, 2);
-    }
-
-    TEST(RenderGraphResourceCacheTests, RetiresResourcesUnusedForACompletedFrameSlot)
-    {
-        MockGraphicsDevice device;
-        RenderGraphResourceCache cache(device);
-        RHI::TextureDesc desc;
-
-        cache.BeginFrame(0);
-        std::weak_ptr<RHI::ITexture> retired = cache.GetOrCreateTexture(desc);
-        ASSERT_FALSE(retired.expired());
-
-        cache.BeginFrame(0); // Mark the entry unused for this completed slot.
-        EXPECT_FALSE(retired.expired());
-        cache.BeginFrame(0); // The slot is synchronized again; retirement is safe.
-        EXPECT_TRUE(retired.expired());
-    }
-
-    TEST(RenderGraphRegistryTests, ReleasesTransientMappingsAtTheEndOfTheirLifetime)
-    {
-        RenderGraphRegistry registry;
-        RHI::TextureDesc textureDesc;
-        RHI::BufferDesc bufferDesc;
-        MockTexture texture(textureDesc);
-        MockBuffer buffer(bufferDesc);
-        const RGResourceHandle textureHandle{ 0 };
-        const RGResourceHandle bufferHandle{ 1 };
-
-        registry.RegisterTexture(textureHandle, &texture);
-        registry.RegisterBuffer(bufferHandle, &buffer);
-        ASSERT_EQ(registry.GetTexture(textureHandle), &texture);
-        ASSERT_EQ(registry.GetBuffer(bufferHandle), &buffer);
-
-        registry.UnregisterTexture(textureHandle);
-        registry.UnregisterBuffer(bufferHandle);
-        EXPECT_EQ(registry.GetTexture(textureHandle), nullptr);
-        EXPECT_EQ(registry.GetBuffer(bufferHandle), nullptr);
-    }
-
-    TEST(RenderServiceLifecycleTests, InitializationAndShutdownAreIdempotent)
-    {
-        MockGraphicsDevice device;
-        AssetManager::Get().Init();
-
-        PipelineCache::Init(device);
-        PipelineCache::Init(device);
-        ShaderLibrary::Init(device);
-        ShaderLibrary::Init(device);
-
-        EXPECT_TRUE(PipelineCache::IsInitialized());
-        EXPECT_TRUE(ShaderLibrary::IsInitialized());
-
-        ShaderLibrary::Shutdown();
-        ShaderLibrary::Shutdown();
-        PipelineCache::Shutdown();
-        PipelineCache::Shutdown();
-
-        EXPECT_FALSE(PipelineCache::IsInitialized());
-        EXPECT_FALSE(ShaderLibrary::IsInitialized());
-        AssetManager::Get().Shutdown();
-    }
-
-    TEST(VulkanResourceLifetimeTests, ResourceConstructorsRequireSharedDeviceOwnership)
-    {
-        using namespace Vulkan;
-
-        static_assert(std::is_base_of_v<std::enable_shared_from_this<Device>, Device>);
-        static_assert(std::is_constructible_v<Device, Ref<Instance>, Ref<PhysicalDevice>>);
-        static_assert(!std::is_constructible_v<Device, Instance&, PhysicalDevice&>);
-
-        static_assert(std::is_constructible_v<Buffer, Ref<Device>, const RHI::BufferDesc&, std::span<const std::byte>>);
-        static_assert(!std::is_constructible_v<Buffer, const RHI::BufferDesc&, std::span<const std::byte>>);
-
-        static_assert(std::is_constructible_v<Texture, Ref<Device>, const RHI::TextureDesc&, std::span<const std::byte>>);
-        static_assert(!std::is_constructible_v<Texture, const RHI::TextureDesc&, std::span<const std::byte>>);
-
-        static_assert(std::is_constructible_v<Shader, Ref<Device>, const void*, size_t,
-            RHI::ShaderStage, RHI::ShaderIdentity, const ShaderReflectionData&>);
-        static_assert(!std::is_constructible_v<Shader, const void*, size_t, RHI::ShaderStage,
-            RHI::ShaderIdentity, const ShaderReflectionData&>);
-
-        static_assert(std::is_constructible_v<Pipeline, Ref<Device>, const RHI::PipelineDesc&>);
-        static_assert(!std::is_constructible_v<Pipeline, const RHI::PipelineDesc&>);
-
-        SUCCEED();
-    }
-
-    TEST(VulkanAllocationPolicyTests, OrdinaryResourcesRemainEligibleForSuballocation)
-    {
-        const VmaAllocationCreateInfo allocation = Vulkan::AllocationPolicy::DeviceLocal();
-
-        EXPECT_EQ(allocation.usage, VMA_MEMORY_USAGE_AUTO);
-        EXPECT_EQ(allocation.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
-    }
-
-    TEST(VulkanAllocationPolicyTests, IntegratedUniformsAllowMappedOrStagedMemory)
-    {
-        const auto integrated = Vulkan::AllocationPolicy::UniformUpload(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
-        EXPECT_NE(integrated.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
-        EXPECT_NE(integrated.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT, 0u);
-        const auto discrete = Vulkan::AllocationPolicy::UniformUpload(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
-        EXPECT_EQ(discrete.flags, Vulkan::AllocationPolicy::DeviceLocal().flags);
-    }
-
-    TEST(VulkanAllocationPolicyTests, UploadBuffersRemainSuballocatable)
-    {
-        const VmaAllocationCreateInfo transient = Vulkan::AllocationPolicy::Upload();
-        const VmaAllocationCreateInfo mapped = Vulkan::AllocationPolicy::Upload(true);
-
-        EXPECT_NE(transient.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, 0u);
-        EXPECT_EQ(transient.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
-        EXPECT_EQ(transient.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
-
-        EXPECT_NE(mapped.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, 0u);
-        EXPECT_NE(mapped.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
-        EXPECT_EQ(mapped.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
-    }
-
-    TEST(VulkanUploadTests, UploadAPIIsAsynchronousAndInstrumented)
-    {
-        using SubmitResult = decltype(Vulkan::SingleTimeCommand::Submit(
-            std::declval<const std::function<void(vk::CommandBuffer)>&>()));
-        static_assert(std::is_same_v<SubmitResult, Vulkan::SingleTimeCommand::Completion>);
-        static_assert(std::is_same_v<Vulkan::SingleTimeCommand::Completion, std::shared_future<void>>);
-
-        Vulkan::SingleTimeCommand::Statistics statistics;
-        EXPECT_EQ(statistics.UploadCount, 0u);
-        EXPECT_EQ(statistics.BatchCount, 0u);
-        EXPECT_EQ(statistics.CommandBufferCount, 0u);
-        EXPECT_EQ(statistics.FenceCount, 0u);
-    }
-
-    TEST(VulkanUploadTests, RejectsMismatchedAndOverflowingUploadSizes)
-    {
-        RHI::BufferDesc buffer;
-        buffer.Size = 8;
-        std::array<std::byte, 4> shortBuffer{};
-        EXPECT_FALSE(RHI::IsBufferUploadValid(buffer, shortBuffer));
-        EXPECT_TRUE(RHI::IsBufferUploadValid(buffer, {}));
-
-        RHI::TextureDesc texture;
-        texture.Width = 2;
-        texture.Height = 2;
-        texture.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
-        std::array<std::byte, 15> shortTexture{};
-        EXPECT_FALSE(RHI::IsTextureUploadValid(texture, shortTexture));
-        EXPECT_EQ(RHI::GetTextureUploadSize(texture), 16u);
-
-        texture.Width = std::numeric_limits<uint32_t>::max();
-        texture.Height = std::numeric_limits<uint32_t>::max();
-        EXPECT_FALSE(RHI::GetTextureUploadSize(texture).has_value());
-    }
-
-    TEST(GraphicsContextContractTests, SupportsAContextWithoutImGui)
-    {
-        static_assert(!HasImGuiLifecycle<RHI::IGraphicsContext>);
-        static_assert(std::is_default_constructible_v<HeadlessGraphicsContext>);
-
-        HeadlessGraphicsContext context;
-        EXPECT_EQ(context.GetAPI(), RHI::GraphicsAPI::None);
-        EXPECT_EQ(context.BeginFrame(), nullptr);
-        EXPECT_EQ(context.GetCommandBuffer(), nullptr);
-    }
-
-    TEST(PipelineCacheTests, ShaderReloadReleasesAndRecreatesDependentPipelines)
-    {
-        MockGraphicsDevice device;
-        PipelineCache::Init(device);
-        ShaderLibrary::Init(device);
-
-        const UUID shaderAssetID(0xC0FFEE);
-        MockShader firstVersion({ static_cast<uint64_t>(shaderAssetID), 1, RHI::ShaderStage::Vertex });
-        RHI::PipelineDesc desc;
-        desc.VertexShader = &firstVersion;
-
-        RHI::IPipeline* firstPipeline = PipelineCache::GetPipeline(desc);
-        ASSERT_NE(firstPipeline, nullptr);
-        EXPECT_EQ(device.PipelineCreationCount, 1u);
-        EXPECT_EQ(device.PipelineDestructionCount, 0u);
-
-        MockShader equivalentFirstVersion(
-            { static_cast<uint64_t>(shaderAssetID), 1, RHI::ShaderStage::Vertex });
-        desc.VertexShader = &equivalentFirstVersion;
-        EXPECT_EQ(PipelineCache::GetPipeline(desc), firstPipeline);
-        EXPECT_EQ(device.PipelineCreationCount, 1u);
-
-        ShaderLibrary::Reload(AssetHandle{ shaderAssetID, 0 });
-        EXPECT_EQ(device.PipelineDestructionCount, 1u);
-
-        MockShader secondVersion({ static_cast<uint64_t>(shaderAssetID), 2, RHI::ShaderStage::Vertex });
-        desc.VertexShader = &secondVersion;
-        ASSERT_NE(PipelineCache::GetPipeline(desc), nullptr);
-        EXPECT_EQ(device.PipelineCreationCount, 2u);
-
-        ShaderLibrary::Shutdown();
-        PipelineCache::Shutdown();
-        EXPECT_EQ(device.PipelineDestructionCount, 2u);
-    }
-
-    TEST(PipelineCacheTests, ReplacementIsTransactionalAndLeavesOtherShadersAlone)
-    {
-        MockGraphicsDevice device;
-        PipelineCache::Init(device);
-        MockShader oldStage({ 42, 1, RHI::ShaderStage::Vertex });
-        MockShader newStage({ 42, 2, RHI::ShaderStage::Vertex });
-        MockShader unrelated({ 77, 1, RHI::ShaderStage::Vertex });
-        RHI::PipelineDesc desc, other;
-        desc.VertexShader = &oldStage;
-        other.VertexShader = &unrelated;
-        auto initial = PipelineCache::AcquirePipeline(desc);
-        auto untouched = PipelineCache::AcquirePipeline(other);
-        auto resolve = [&](RHI::ShaderIdentity identity) {
-            EXPECT_EQ(identity.StableID, 42u);
-            return &newStage;
-        };
-        device.NextPipelineValid = false;
-        EXPECT_FALSE(PipelineCache::PrepareReplacement(42, resolve));
-        EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
-        device.NextPipelineValid = true;
-        auto commit = PipelineCache::PrepareReplacement(42, resolve);
-        ASSERT_TRUE(commit);
-        EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
-        commit();
-        desc.VertexShader = &newStage;
-        EXPECT_NE(PipelineCache::AcquirePipeline(desc), initial);
-        EXPECT_EQ(PipelineCache::AcquirePipeline(other), untouched);
-        EXPECT_EQ(device.PipelineCreationCount, 4u);
-        EXPECT_TRUE(initial->IsValid());
-        PipelineCache::Shutdown();
-    }
-
-    TEST(PipelineCacheTests, DoesNotCacheInvalidPipelines)
-    {
-        MockGraphicsDevice device;
-        device.NextPipelineValid = false;
-        PipelineCache::Init(device);
-
-        MockShader shader({ 42, 1, RHI::ShaderStage::Vertex });
-        RHI::PipelineDesc desc;
-        desc.VertexShader = &shader;
-        EXPECT_EQ(PipelineCache::GetPipeline(desc), nullptr);
-        EXPECT_EQ(device.PipelineCreationCount, 1u);
-        EXPECT_EQ(device.PipelineDestructionCount, 1u);
-
-        device.NextPipelineValid = true;
-        EXPECT_NE(PipelineCache::GetPipeline(desc), nullptr);
-        EXPECT_EQ(device.PipelineCreationCount, 2u);
-        PipelineCache::Shutdown();
-    }
-
-}
+                builder.SetSideEffect(); }, execute);
+			graph.Compile();
+			return graph.GetPlan().Passes.size();
+		};
+		EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
+		EXPECT_EQ(record(RHI::LoadOp::Clear), 1u);
+		EXPECT_TRUE(graph.ReusedPlan());
+		EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
+		EXPECT_FALSE(graph.ReusedPlan());
+		EXPECT_EQ(record(RHI::LoadOp::Load), 2u);
+		EXPECT_TRUE(graph.ReusedPlan());
+		EXPECT_EQ(graph.GetPlan().Resources.front().LastPassIndex, 1);
+		ASSERT_EQ(graph.GetPlan().Releases.size(), 2u);
+		EXPECT_EQ(graph.GetPlan().Releases.back().size(), 1u);
+	}
+
+	TEST(RenderGraphTests, ExecutesClassBasedPasses)
+	{
+		MockGraphicsDevice device;
+		HeadlessGraphicsContext context;
+		RenderGraph graph(device);
+		int executions = 0;
+
+		graph.AddPass<StatefulTestPass>("Stateful", executions);
+		graph.Compile();
+		graph.Execute(nullptr, &context);
+
+		EXPECT_EQ(executions, 1);
+	}
+
+	class LegacyGraphicsContext final : public HeadlessGraphicsContext
+	{
+	public:
+		std::optional<uint32_t> CompletedFrameSlot() const override
+		{
+			return RHI::IGraphicsContext::CompletedFrameSlot();
+		}
+	};
+
+	static_assert(!std::is_abstract_v<LegacyGraphicsContext>);
+
+	TEST(RenderGraphTests, LegacyContextCanOmitOptionalCompletedFrameSlot)
+	{
+		LegacyGraphicsContext context;
+		EXPECT_EQ(context.CompletedFrameSlot(), std::nullopt);
+	}
+
+	TEST(SceneRendererTests, ReportsMaterialBufferAllocationFailure)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		RHI::TextureDesc targetDesc;
+		MockTexture target(targetDesc);
+		auto output = graph.ImportResource("Output", &target);
+		RHI::BufferDesc vertexDesc;
+		vertexDesc.Size = 64;
+		vertexDesc.Usage = RHI::BufferUsage::Vertex;
+		auto vertices = device.CreateBuffer(vertexDesc, {});
+		SceneView view;
+		view.Draws.push_back({glm::mat4(1.0f), MaterialData{}});
+		SceneRenderer renderer(device);
+		device.FailBufferCreationAt = device.BufferCreationCount + 3;
+		EXPECT_FALSE(renderer.AddPass(graph, output, view, vertices, 3, 0));
+		EXPECT_TRUE(graph.GetPlan().Passes.empty());
+	}
+
+	TEST(VulkanSubmissionTests, SkipsEveryIdleQueueCombination)
+	{
+		for (int mask = 0; mask < 4; ++mask)
+		{
+			Vulkan::FrameQueueActivity activity;
+			activity.Graphics = true;
+			activity.Transfer = (mask & 1) != 0;
+			activity.Compute = (mask & 2) != 0;
+
+			const auto plan = Vulkan::BuildFrameSubmissionPlan(activity);
+			EXPECT_EQ(plan.SubmitTransfer, activity.Transfer);
+			EXPECT_EQ(plan.SubmitCompute, activity.Compute);
+			EXPECT_EQ(plan.WaitForTransfer, activity.Transfer);
+			EXPECT_EQ(plan.WaitForCompute, activity.Compute);
+		}
+	}
+
+	TEST(VulkanDescriptorTests, BuilderOwnsCopiedDescriptorInformation)
+	{
+		static_assert(std::is_same_v<decltype(std::declval<Vulkan::DescriptorBuilder&>().BindBuffer(
+										 0, std::declval<const vk::DescriptorBufferInfo&>())),
+									 Vulkan::DescriptorBuilder&>);
+		static_assert(std::is_same_v<decltype(std::declval<Vulkan::DescriptorBuilder&>().BindImage(
+										 0, std::declval<const vk::DescriptorImageInfo&>())),
+									 Vulkan::DescriptorBuilder&>);
+		SUCCEED();
+	}
+
+	TEST(VulkanPipelineLayoutTests, MergesGraphicsAndComputeReflectionBySetAndBinding)
+	{
+		ShaderReflectionData vertex;
+		vertex.UniformBuffers.push_back({"Globals", ShaderReflectionData::ResourceType::UniformBuffer, 0, 0, 64, 1});
+		vertex.PushConstants.push_back({"Draw", 0, 16, 0});
+
+		ShaderReflectionData fragment;
+		fragment.UniformBuffers.push_back({"Globals", ShaderReflectionData::ResourceType::UniformBuffer, 0, 0, 64, 1});
+		fragment.Textures.push_back({"Albedo", ShaderReflectionData::ResourceType::SampledImage, 1, 2, 0, 1});
+
+		ShaderReflectionData compute;
+		compute.StorageImages.push_back({"Output", ShaderReflectionData::ResourceType::StorageImage, 2, 1, 0, 1});
+
+		const auto layout = Vulkan::BuildPipelineLayoutDescription({{&vertex, RHI::ShaderStage::Vertex},
+																	{&fragment, RHI::ShaderStage::Fragment},
+																	{&compute, RHI::ShaderStage::Compute}});
+
+		ASSERT_EQ(layout.Sets.size(), 3u);
+		ASSERT_EQ(layout.Sets[0].size(), 1u);
+		EXPECT_EQ(layout.Sets[0][0].stageFlags,
+				  vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment);
+		EXPECT_EQ(layout.Sets[1][0].descriptorType, vk::DescriptorType::eCombinedImageSampler);
+		EXPECT_EQ(layout.Sets[2][0].descriptorType, vk::DescriptorType::eStorageImage);
+		ASSERT_EQ(layout.PushConstants.size(), 1u);
+		EXPECT_EQ(layout.PushConstants[0].size, 16u);
+	}
+
+	TEST(VulkanSynchronizationTests, MapsEveryResourceStateToConcreteSynchronization)
+	{
+		const auto renderTarget = Vulkan::MapResourceState(RHI::ResourceState::RenderTarget);
+		EXPECT_EQ(renderTarget.Layout, vk::ImageLayout::eColorAttachmentOptimal);
+		EXPECT_TRUE(static_cast<bool>(renderTarget.Access & vk::AccessFlagBits::eColorAttachmentWrite));
+
+		const auto copyDestination = Vulkan::MapResourceState(RHI::ResourceState::CopyDest);
+		EXPECT_EQ(copyDestination.Layout, vk::ImageLayout::eTransferDstOptimal);
+		EXPECT_EQ(copyDestination.Stages, vk::PipelineStageFlagBits::eTransfer);
+
+		const auto shaderResource = Vulkan::MapResourceState(RHI::ResourceState::ShaderResource);
+		EXPECT_EQ(shaderResource.Layout, vk::ImageLayout::eShaderReadOnlyOptimal);
+		EXPECT_TRUE(static_cast<bool>(shaderResource.Access & vk::AccessFlagBits::eShaderRead));
+	}
+
+	TEST(VulkanQueueTests, DeduplicatesDistinctQueueFamilyConfigurations)
+	{
+		Vulkan::QueueFamilyIndices indices;
+		indices.Graphics = 3;
+		indices.Present = 7;
+		indices.Transfer = 5;
+		indices.Compute = 3;
+		EXPECT_EQ(Vulkan::CollectQueueFamilyIndices(indices), (Vector<uint32_t>{3, 5, 7}));
+	}
+
+	TEST(VulkanCapabilityTests, RejectsMissingRequiredCapabilities)
+	{
+		Vector<vk::ExtensionProperties> noExtensions;
+		EXPECT_FALSE(Vulkan::Instance::HasRequiredExtensions(noExtensions, {VK_KHR_SURFACE_EXTENSION_NAME}));
+		EXPECT_FALSE(Vulkan::PhysicalDevice::HasRequiredExtensions(noExtensions));
+		EXPECT_FALSE(Vulkan::PhysicalDevice::HasRequiredFeatures(true, false, true));
+		EXPECT_FALSE(Vulkan::PhysicalDevice::HasUsableSurface({}, {}));
+
+		vk::ExtensionProperties swapchainExtension;
+		std::strncpy(swapchainExtension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_MAX_EXTENSION_NAME_SIZE - 1);
+		EXPECT_TRUE(Vulkan::PhysicalDevice::HasRequiredExtensions({swapchainExtension}));
+		EXPECT_TRUE(Vulkan::PhysicalDevice::HasRequiredFeatures(true, true, true));
+		EXPECT_TRUE(Vulkan::PhysicalDevice::HasUsableSurface(
+			{vk::SurfaceFormatKHR{}}, {vk::PresentModeKHR::eFifo}));
+	}
+
+	TEST(VulkanTexturePolicyTests, SupportsAllUsageAndAspectClasses)
+	{
+		const auto usage = Vulkan::MapTextureUsage(
+			RHI::TextureUsage::Sampled | RHI::TextureUsage::Storage |
+			RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::DepthStencilAttachment |
+			RHI::TextureUsage::TransferSource | RHI::TextureUsage::TransferDestination);
+		EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eSampled));
+		EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eStorage));
+		EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eColorAttachment));
+		EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eDepthStencilAttachment));
+		EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eTransferSrc));
+		EXPECT_TRUE(static_cast<bool>(usage & vk::ImageUsageFlagBits::eTransferDst));
+		EXPECT_EQ(Vulkan::GetImageAspect(RHI::Format::R8G8B8A8_UNORM), vk::ImageAspectFlagBits::eColor);
+		EXPECT_EQ(Vulkan::GetImageAspect(RHI::Format::D32_FLOAT), vk::ImageAspectFlagBits::eDepth);
+		EXPECT_EQ(Vulkan::GetImageAspect(RHI::Format::D24_UNORM_S8_UINT),
+				  vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil);
+	}
+
+	TEST(RenderGraphTests, RejectsDuplicateResourceNames)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		RHI::TextureDesc textureDesc;
+		RHI::BufferDesc bufferDesc;
+
+		graph.CreateResource("SharedName", textureDesc);
+		EXPECT_THROW(graph.CreateResource("SharedName", bufferDesc), std::invalid_argument);
+		EXPECT_EQ(graph.GetResource("SharedName").ID, 0u);
+
+		MockTexture imported(textureDesc);
+		EXPECT_THROW(graph.ImportResource("SharedName", &imported), std::invalid_argument);
+		EXPECT_THROW(graph.CreateResource("SharedName", textureDesc), std::invalid_argument);
+	}
+
+	TEST(RenderGraphTests, IndexedLookupScalesAcrossRepresentativeGraphSizes)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		RHI::TextureDesc desc;
+
+		constexpr size_t ResourceCount = 10000;
+		for (size_t index = 0; index < ResourceCount; ++index)
+			graph.CreateResource("Resource-" + std::to_string(index), desc);
+
+		const auto start = std::chrono::steady_clock::now();
+		for (size_t index = 0; index < ResourceCount; ++index)
+			EXPECT_EQ(graph.GetResource("Resource-" + std::to_string(index)).ID, index);
+		const auto elapsed = std::chrono::steady_clock::now() - start;
+
+		EXPECT_LT(elapsed, std::chrono::seconds(2));
+	}
+
+	TEST(RenderGraphTests, PlanRecordsTransitionsAndOnlyReleasesTransientResources)
+	{
+		RGExecutionPlan plan;
+		auto& temp = plan.Resources.emplace_back();
+		temp.Type = RGResourceType::Texture;
+		temp.Handle = RGResourceHandle{0};
+		auto& output = plan.Resources.emplace_back();
+		output.Type = RGResourceType::ImportedTexture;
+		output.Handle = RGResourceHandle{1};
+		plan.Passes.push_back(MakePass("Write"));
+		plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{0}));
+		plan.Passes.push_back(MakePass("Copy"));
+		plan.Passes.back().Reads.push_back(RGResourceHandle{0});
+		plan.Passes.back().Writes.push_back(AttachmentWrite(RGResourceHandle{1}));
+		plan.Compile();
+
+		ExpectOrder(plan.Passes, {"Write", "Copy"});
+		EXPECT_EQ(plan.Resources[0].FirstPassIndex, 0);
+		EXPECT_EQ(plan.Resources[0].LastPassIndex, 1);
+		ASSERT_EQ(plan.Passes[1].Barriers.size(), 2u);
+		EXPECT_EQ(plan.Passes[1].Barriers[0].Before, RHI::ResourceState::RenderTarget);
+		EXPECT_EQ(plan.Passes[1].Barriers[0].After, RHI::ResourceState::ShaderResource);
+		ASSERT_EQ(plan.Releases.size(), 2u);
+		EXPECT_TRUE(plan.Releases[0].empty());
+		ASSERT_EQ(plan.Releases[1].size(), 1u);
+		EXPECT_EQ(plan.Releases[1].front().ID, 0u);
+	}
+
+	TEST(RenderGraphTests, RejectsInvalidDependenciesAndCyclicAliases)
+	{
+		RGExecutionPlan plan;
+		plan.Passes.push_back(MakePass("BadRead"));
+		plan.Passes.back().Reads.push_back(RGResourceHandle{1});
+		EXPECT_THROW(plan.Compile(), std::out_of_range);
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		graph.AddAlias("A", "B");
+		graph.AddAlias("B", "A");
+		EXPECT_THROW((void)graph.GetResource("A"), std::logic_error);
+	}
+
+	TEST(RenderGraphTests, PreservesReadAfterWriteDependency)
+	{
+		const RGResourceHandle resource{0};
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("Writer"));
+		passes.back().Writes.push_back(AttachmentWrite(resource));
+		passes.push_back(MakePass("Reader"));
+		passes.back().Reads.push_back(resource);
+
+		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+		ExpectOrder(passes, {"Writer", "Reader"});
+	}
+
+	TEST(RenderGraphTests, PreservesAllReadersBeforeALaterWriter)
+	{
+		const RGResourceHandle resource{0};
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("First reader"));
+		passes.back().Reads.push_back(resource);
+		passes.push_back(MakePass("Second reader"));
+		passes.back().Reads.push_back(resource);
+		passes.push_back(MakePass("Writer"));
+		passes.back().BufferWrites.push_back(resource);
+
+		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+		ExpectOrder(passes, {"First reader", "Second reader", "Writer"});
+	}
+
+	TEST(RenderGraphTests, PreservesWriteAfterWriteDependency)
+	{
+		const RGResourceHandle resource{0};
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("First writer"));
+		passes.back().Writes.push_back(AttachmentWrite(resource));
+		passes.push_back(MakePass("Second writer"));
+		passes.back().Writes.push_back(AttachmentWrite(resource));
+
+		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+		ExpectOrder(passes, {"First writer", "Second writer"});
+	}
+
+	TEST(RenderGraphTests, DeduplicatesRepeatedAndReadWriteAccesses)
+	{
+		const RGResourceHandle resource{0};
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("Producer"));
+		passes.back().BufferWrites.push_back(resource);
+		passes.push_back(MakePass("Read modifier"));
+		passes.back().Reads.push_back(resource);
+		passes.back().Reads.push_back(resource);
+		passes.back().BufferWrites.push_back(resource);
+		passes.push_back(MakePass("Consumer"));
+		passes.back().Reads.push_back(resource);
+
+		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+		ExpectOrder(passes, {"Producer", "Read modifier", "Consumer"});
+	}
+
+	TEST(RenderGraphTests, CullsPassesWhoseTransientOutputsAreUnused)
+	{
+		const RGResourceHandle liveTransient{0};
+		const RGResourceHandle importedOutput{1};
+		const RGResourceHandle deadTransient{2};
+
+		Vector<RGResourceNode> resources(3);
+		resources[0].Handle = liveTransient;
+		resources[0].Type = RGResourceType::Texture;
+		resources[1].Handle = importedOutput;
+		resources[1].Type = RGResourceType::ImportedTexture;
+		resources[2].Handle = deadTransient;
+		resources[2].Type = RGResourceType::Texture;
+
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("Dead producer"));
+		passes.back().Writes.push_back(AttachmentWrite(deadTransient));
+		passes.push_back(MakePass("Live producer"));
+		passes.back().Writes.push_back(AttachmentWrite(liveTransient));
+		passes.push_back(MakePass("Output"));
+		passes.back().Reads.push_back(liveTransient);
+		passes.back().Writes.push_back(AttachmentWrite(importedOutput));
+
+		RenderGraphAlgorithms::CullPasses(passes, resources);
+
+		ExpectOrder(passes, {"Live producer", "Output"});
+	}
+
+	TEST(RenderGraphTests, RetainsExplicitSideEffectsAndPassesWithoutWrites)
+	{
+		const RGResourceHandle transient{0};
+		Vector<RGResourceNode> resources(1);
+		resources[0].Handle = transient;
+		resources[0].Type = RGResourceType::Buffer;
+
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("Explicit side effect"));
+		passes.back().BufferWrites.push_back(transient);
+		passes.back().HasSideEffects = true;
+		passes.push_back(MakePass("Undeclared external work"));
+
+		RenderGraphAlgorithms::CullPasses(passes, resources);
+
+		ExpectOrder(passes, {"Explicit side effect", "Undeclared external work"});
+	}
+
+	TEST(RenderGraphTests, CalculatesLifetimesOnlyForLiveResourceUses)
+	{
+		const RGResourceHandle liveResource{0};
+		const RGResourceHandle unusedResource{1};
+		Vector<RGResourceNode> resources(2);
+		resources[0].Handle = liveResource;
+		resources[1].Handle = unusedResource;
+
+		Vector<RGPassNode> passes;
+		passes.push_back(MakePass("Producer"));
+		passes.back().BufferWrites.push_back(liveResource);
+		passes.push_back(MakePass("Consumer"));
+		passes.back().Reads.push_back(liveResource);
+
+		RenderGraphAlgorithms::CalculateResourceLifetimes(passes, resources);
+
+		EXPECT_EQ(resources[0].FirstPassIndex, 0);
+		EXPECT_EQ(resources[0].LastPassIndex, 1);
+		EXPECT_EQ(resources[1].FirstPassIndex, -1);
+		EXPECT_EQ(resources[1].LastPassIndex, -1);
+	}
+
+	TEST(RenderGraphTests, DumpsEscapedDeterministicDiagnosticsForMultipleGraphs)
+	{
+		MockGraphicsDevice device;
+		RenderGraph firstGraph(device);
+		RenderGraph secondGraph(device);
+
+		RHI::BufferDesc bufferDesc;
+		bufferDesc.Size = 64;
+		firstGraph.CreateResource("Buffer \"one\"\\path", bufferDesc);
+		firstGraph.AddPass<int>("Pass \"one\"\nline", [](RenderGraphBuilder& builder, int&)
+								{ builder.SetSideEffect(); }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+		secondGraph.CreateResource("Second", bufferDesc);
+
+		const auto directory = std::filesystem::temp_directory_path() /
+							   ("mixture-render-graph-" + std::to_string(reinterpret_cast<uintptr_t>(&device)));
+		const auto firstPath = directory / "first.json";
+		const auto secondPath = directory / "second.json";
+
+		ASSERT_TRUE(firstGraph.DumpDiagnostics(firstPath));
+		ASSERT_TRUE(secondGraph.DumpDiagnostics(secondPath));
+
+		auto readFile = [](const std::filesystem::path& path)
+		{
+			std::ifstream input(path);
+			return std::string(std::istreambuf_iterator<char>(input), {});
+		};
+
+		const std::string firstDump = readFile(firstPath);
+		EXPECT_NE(firstDump.find("Buffer \\\"one\\\"\\\\path"), std::string::npos);
+		EXPECT_NE(firstDump.find("Pass \\\"one\\\"\\nline"), std::string::npos);
+		EXPECT_NE(readFile(secondPath).find("\"name\": \"Second\""), std::string::npos);
+
+		ASSERT_TRUE(firstGraph.DumpDiagnostics(firstPath));
+		EXPECT_EQ(readFile(firstPath), firstDump);
+
+		std::error_code error;
+		std::filesystem::remove_all(directory, error);
+	}
+
+	TEST(RenderGraphTests, DeclaresResolveAsIndependentWrite)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		RGPassNode pass;
+		RenderGraphBuilder builder(graph, pass);
+		RHI::TextureDesc desc;
+		desc.Usage = RHI::TextureUsage::ColorAttachment;
+		auto target = builder.CreateTexture("Resolved", desc);
+		desc.Samples = 4;
+		auto write = AttachmentWrite(builder.CreateTexture("MSAA", desc));
+		write.Resolve = write.Handle;
+		EXPECT_THROW(builder.Write(write), std::invalid_argument);
+		EXPECT_TRUE(pass.Writes.empty());
+		write.Resolve = target;
+		builder.Write(write);
+		ASSERT_EQ(pass.Writes.size(), 2u);
+		EXPECT_TRUE(pass.Writes[1].ResolveOnly);
+		EXPECT_EQ(pass.Writes[1].Handle, target);
+		EXPECT_THROW(builder.Write(target), std::invalid_argument);
+	}
+
+	TEST(RenderGraphTests, PacksVertexStreamsIndependently)
+	{
+		ShaderReflectionData reflection;
+		reflection.InputAttributes = {{"uv", 1, RHI::Format::R32G32_FLOAT, 8, 0},
+									  {"position", 0, RHI::Format::R32G32B32_FLOAT, 12, 0}};
+		RHI::PipelineDesc desc;
+		EXPECT_EQ(RHI::BuildVertexLayout(desc, reflection).value().Strides[0], 20u);
+		desc.VertexBindings = {0, 1};
+		const auto layout = RHI::BuildVertexLayout(desc, reflection);
+		ASSERT_TRUE(layout);
+		EXPECT_EQ(layout->Strides[0], 12u);
+		EXPECT_EQ(layout->Strides[1], 8u);
+		EXPECT_EQ(layout->Attributes[1].Offset, 0u);
+		desc.VertexBindings = {0, 11};
+		EXPECT_FALSE(RHI::BuildVertexLayout(desc, reflection));
+	}
+
+	TEST(RenderGraphTests, BlendingRequiresKnownNormalizedOrFloatingColor)
+	{
+		EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R8G8B8A8_UNORM));
+		EXPECT_TRUE(RHI::IsBlendable(RHI::Format::R16G16B16A16_FLOAT));
+		EXPECT_FALSE(RHI::IsBlendable(RHI::Format::R32G32B32A32_INT));
+		EXPECT_FALSE(RHI::IsBlendable(RHI::Format::R32_UINT));
+		EXPECT_FALSE(RHI::IsBlendable(RHI::Format::D32_FLOAT));
+		EXPECT_FALSE(RHI::IsBlendable(RHI::Format::Undefined));
+	}
+
+	TEST(RenderGraphTests, NewVersionPreservesOldTextureForLaterReaders)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		auto producer = MakePass("Producer");
+		auto transform = MakePass("Transform");
+		auto consumer = MakePass("Consumer");
+		RenderGraphBuilder first(graph, producer), next(graph, transform), last(graph, consumer);
+		const auto old = first.CreateTexture("Old", {});
+		EXPECT_EQ(first.Write(old), old);
+		next.Read(old);
+		const auto fresh = next.WriteNewVersion(old, "Fresh");
+		EXPECT_NE(old, fresh);
+		last.Read(old);
+		last.Read(fresh);
+		EXPECT_EQ(consumer.Reads.at(0), old);
+		EXPECT_EQ(consumer.Reads.at(1), fresh);
+		EXPECT_EQ(transform.Writes.at(0).Handle, fresh);
+		EXPECT_THROW(next.WriteNewVersion(old, "Fresh"), std::invalid_argument);
+
+		Vector<RGPassNode> passes;
+		passes.push_back(std::move(producer));
+		passes.push_back(std::move(transform));
+		passes.push_back(std::move(consumer));
+		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
+		ExpectOrder(passes, {"Producer", "Transform", "Consumer"});
+		Vector<RGResourceNode> resources(2);
+		resources[0].Handle = old;
+		resources[1].Handle = fresh;
+		RenderGraphAlgorithms::CalculateResourceLifetimes(passes, resources);
+		EXPECT_EQ(resources[0].FirstPassIndex, 0);
+		EXPECT_EQ(resources[0].LastPassIndex, 2);
+		EXPECT_EQ(resources[1].FirstPassIndex, 1);
+		EXPECT_EQ(resources[1].LastPassIndex, 2);
+	}
+
+	TEST(RenderGraphTests, RejectsInvalidHandlesAndHandleOverflow)
+	{
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		EXPECT_FALSE(RGResourceHandle::FromIndex(RGResourceHandle::InvalidID).IsValid());
+		EXPECT_TRUE(RGResourceHandle::FromIndex(RGResourceHandle::InvalidID - 1).IsValid());
+		EXPECT_THROW(graph.GetResourceNode({}), std::out_of_range);
+		EXPECT_THROW(graph.ImportResource("NullTexture", static_cast<RHI::ITexture*>(nullptr)), std::invalid_argument);
+
+		const auto buffer = graph.CreateResource("Buffer", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+		EXPECT_THROW(graph.GetTextureDesc(buffer), std::invalid_argument);
+
+		RGPassNode pass;
+		RenderGraphBuilder builder(graph, pass);
+		EXPECT_THROW(builder.Read(RGResourceHandle{}), std::out_of_range);
+		EXPECT_THROW(builder.Write(RGResourceHandle{}), std::out_of_range);
+	}
+
+	TEST(RenderGraphTests, PropagatesPassArenaExhaustion)
+	{
+		struct LargePassData
+		{
+			std::array<std::byte, 40 * 1024> Payload{};
+		};
+
+		MockGraphicsDevice device;
+		RenderGraph graph(device);
+		auto setup = [](RenderGraphBuilder&, LargePassData&) {};
+		auto execute = [](const RenderGraphRegistry&, const LargePassData&, RHI::ICommandList*) {};
+		graph.AddPass<LargePassData>("Fits", setup, execute);
+		EXPECT_THROW(graph.AddPass<LargePassData>("Exhausts", setup, execute), std::bad_alloc);
+	}
+
+	TEST(RenderGraphResourceCacheTests, WaitsForTheOwningSlotAndSeparatesTextureUsage)
+	{
+		MockGraphicsDevice device;
+		RenderGraphResourceCache cache(device);
+		auto resource = std::make_shared<int>(42);
+		std::weak_ptr<int> observed = resource;
+		cache.BeginFrame(0, {resource});
+		resource.reset();
+		RHI::TextureDesc desc;
+		auto sampled = cache.GetOrCreateTexture(desc);
+		EXPECT_THROW(cache.BeginFrame(std::nullopt), std::logic_error);
+		EXPECT_FALSE(cache.GetOrCreateTexture(desc));
+		cache.BeginFrame(1);
+		EXPECT_FALSE(observed.expired());
+		EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
+		cache.BeginFrame(0);
+		EXPECT_TRUE(observed.expired());
+		desc.Usage |= RHI::TextureUsage::ColorAttachment;
+		EXPECT_NE(cache.GetOrCreateTexture(desc), sampled);
+	}
+
+	TEST(RenderGraphResourceCacheTests, ReusesDescriptorsWithoutDependingOnLogicalNames)
+	{
+		MockGraphicsDevice device;
+		RenderGraphResourceCache cache(device);
+		RHI::TextureDesc firstDesc;
+		firstDesc.Width = 128;
+		firstDesc.Height = 128;
+		firstDesc.DebugName = "First logical name";
+
+		cache.BeginFrame(0);
+		auto first = cache.GetOrCreateTexture(firstDesc);
+
+		RHI::TextureDesc renamedDesc = firstDesc;
+		renamedDesc.DebugName = "Different logical name";
+		cache.BeginFrame(0);
+		auto reused = cache.GetOrCreateTexture(renamedDesc);
+
+		EXPECT_EQ(first.get(), reused.get());
+		EXPECT_EQ(device.TextureCreationCount, 1);
+	}
+
+	TEST(RenderGraphResourceCacheTests, KeepsConcurrentVirtualResourcesDistinct)
+	{
+		MockGraphicsDevice device;
+		RenderGraphResourceCache cache(device);
+		RHI::BufferDesc desc;
+		desc.Size = 1024;
+		desc.Usage = RHI::BufferUsage::Storage;
+
+		cache.BeginFrame(0);
+		auto first = cache.GetOrCreateBuffer(desc);
+		auto second = cache.GetOrCreateBuffer(desc);
+
+		EXPECT_NE(first.get(), second.get());
+		EXPECT_EQ(device.BufferCreationCount, 2);
+	}
+
+	TEST(RenderGraphResourceCacheTests, RetiresResourcesUnusedForACompletedFrameSlot)
+	{
+		MockGraphicsDevice device;
+		RenderGraphResourceCache cache(device);
+		RHI::TextureDesc desc;
+
+		cache.BeginFrame(0);
+		std::weak_ptr<RHI::ITexture> retired = cache.GetOrCreateTexture(desc);
+		ASSERT_FALSE(retired.expired());
+
+		cache.BeginFrame(0); // Mark the entry unused for this completed slot.
+		EXPECT_FALSE(retired.expired());
+		cache.BeginFrame(0); // The slot is synchronized again; retirement is safe.
+		EXPECT_TRUE(retired.expired());
+	}
+
+	TEST(RenderGraphRegistryTests, ReleasesTransientMappingsAtTheEndOfTheirLifetime)
+	{
+		RenderGraphRegistry registry;
+		RHI::TextureDesc textureDesc;
+		RHI::BufferDesc bufferDesc;
+		MockTexture texture(textureDesc);
+		MockBuffer buffer(bufferDesc);
+		const RGResourceHandle textureHandle{0};
+		const RGResourceHandle bufferHandle{1};
+
+		registry.RegisterTexture(textureHandle, &texture);
+		registry.RegisterBuffer(bufferHandle, &buffer);
+		ASSERT_EQ(registry.GetTexture(textureHandle), &texture);
+		ASSERT_EQ(registry.GetBuffer(bufferHandle), &buffer);
+
+		registry.UnregisterTexture(textureHandle);
+		registry.UnregisterBuffer(bufferHandle);
+		EXPECT_EQ(registry.GetTexture(textureHandle), nullptr);
+		EXPECT_EQ(registry.GetBuffer(bufferHandle), nullptr);
+	}
+
+	TEST(RenderServiceLifecycleTests, InitializationAndShutdownAreIdempotent)
+	{
+		MockGraphicsDevice device;
+		AssetManager::Get().Init();
+
+		PipelineCache::Init(device);
+		PipelineCache::Init(device);
+		ShaderLibrary::Init(device);
+		ShaderLibrary::Init(device);
+
+		EXPECT_TRUE(PipelineCache::IsInitialized());
+		EXPECT_TRUE(ShaderLibrary::IsInitialized());
+
+		ShaderLibrary::Shutdown();
+		ShaderLibrary::Shutdown();
+		PipelineCache::Shutdown();
+		PipelineCache::Shutdown();
+
+		EXPECT_FALSE(PipelineCache::IsInitialized());
+		EXPECT_FALSE(ShaderLibrary::IsInitialized());
+		AssetManager::Get().Shutdown();
+	}
+
+	TEST(VulkanResourceLifetimeTests, ResourceConstructorsRequireSharedDeviceOwnership)
+	{
+		using namespace Vulkan;
+
+		static_assert(std::is_base_of_v<std::enable_shared_from_this<Device>, Device>);
+		static_assert(std::is_constructible_v<Device, Ref<Instance>, Ref<PhysicalDevice>>);
+		static_assert(!std::is_constructible_v<Device, Instance&, PhysicalDevice&>);
+
+		static_assert(std::is_constructible_v<Buffer, Ref<Device>, const RHI::BufferDesc&, std::span<const std::byte>>);
+		static_assert(!std::is_constructible_v<Buffer, const RHI::BufferDesc&, std::span<const std::byte>>);
+
+		static_assert(std::is_constructible_v<Texture, Ref<Device>, const RHI::TextureDesc&, std::span<const std::byte>>);
+		static_assert(!std::is_constructible_v<Texture, const RHI::TextureDesc&, std::span<const std::byte>>);
+
+		static_assert(std::is_constructible_v<Shader, Ref<Device>, const void*, size_t,
+											  RHI::ShaderStage, RHI::ShaderIdentity, const ShaderReflectionData&>);
+		static_assert(!std::is_constructible_v<Shader, const void*, size_t, RHI::ShaderStage,
+											   RHI::ShaderIdentity, const ShaderReflectionData&>);
+
+		static_assert(std::is_constructible_v<Pipeline, Ref<Device>, const RHI::PipelineDesc&>);
+		static_assert(!std::is_constructible_v<Pipeline, const RHI::PipelineDesc&>);
+
+		SUCCEED();
+	}
+
+	TEST(VulkanAllocationPolicyTests, OrdinaryResourcesRemainEligibleForSuballocation)
+	{
+		const VmaAllocationCreateInfo allocation = Vulkan::AllocationPolicy::DeviceLocal();
+
+		EXPECT_EQ(allocation.usage, VMA_MEMORY_USAGE_AUTO);
+		EXPECT_EQ(allocation.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
+	}
+
+	TEST(VulkanAllocationPolicyTests, IntegratedUniformsAllowMappedOrStagedMemory)
+	{
+		const auto integrated = Vulkan::AllocationPolicy::UniformUpload(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+		EXPECT_NE(integrated.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
+		EXPECT_NE(integrated.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT, 0u);
+		const auto discrete = Vulkan::AllocationPolicy::UniformUpload(VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
+		EXPECT_EQ(discrete.flags, Vulkan::AllocationPolicy::DeviceLocal().flags);
+	}
+
+	TEST(VulkanAllocationPolicyTests, UploadBuffersRemainSuballocatable)
+	{
+		const VmaAllocationCreateInfo transient = Vulkan::AllocationPolicy::Upload();
+		const VmaAllocationCreateInfo mapped = Vulkan::AllocationPolicy::Upload(true);
+
+		EXPECT_NE(transient.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, 0u);
+		EXPECT_EQ(transient.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
+		EXPECT_EQ(transient.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
+
+		EXPECT_NE(mapped.flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, 0u);
+		EXPECT_NE(mapped.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT, 0u);
+		EXPECT_EQ(mapped.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, 0u);
+	}
+
+	TEST(VulkanUploadTests, UploadAPIIsAsynchronousAndInstrumented)
+	{
+		using SubmitResult = decltype(Vulkan::SingleTimeCommand::Submit(
+			std::declval<const std::function<void(vk::CommandBuffer)>&>()));
+		static_assert(std::is_same_v<SubmitResult, Vulkan::SingleTimeCommand::Completion>);
+		static_assert(std::is_same_v<Vulkan::SingleTimeCommand::Completion, std::shared_future<void>>);
+
+		Vulkan::SingleTimeCommand::Statistics statistics;
+		EXPECT_EQ(statistics.UploadCount, 0u);
+		EXPECT_EQ(statistics.BatchCount, 0u);
+		EXPECT_EQ(statistics.CommandBufferCount, 0u);
+		EXPECT_EQ(statistics.FenceCount, 0u);
+	}
+
+	TEST(VulkanUploadTests, RejectsMismatchedAndOverflowingUploadSizes)
+	{
+		RHI::BufferDesc buffer;
+		buffer.Size = 8;
+		std::array<std::byte, 4> shortBuffer{};
+		EXPECT_FALSE(RHI::IsBufferUploadValid(buffer, shortBuffer));
+		EXPECT_TRUE(RHI::IsBufferUploadValid(buffer, {}));
+
+		RHI::TextureDesc texture;
+		texture.Width = 2;
+		texture.Height = 2;
+		texture.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+		std::array<std::byte, 15> shortTexture{};
+		EXPECT_FALSE(RHI::IsTextureUploadValid(texture, shortTexture));
+		EXPECT_EQ(RHI::GetTextureUploadSize(texture), 16u);
+
+		texture.Width = std::numeric_limits<uint32_t>::max();
+		texture.Height = std::numeric_limits<uint32_t>::max();
+		EXPECT_FALSE(RHI::GetTextureUploadSize(texture).has_value());
+	}
+
+	TEST(GraphicsContextContractTests, SupportsAContextWithoutImGui)
+	{
+		static_assert(!HasImGuiLifecycle<RHI::IGraphicsContext>);
+		static_assert(std::is_default_constructible_v<HeadlessGraphicsContext>);
+
+		HeadlessGraphicsContext context;
+		EXPECT_EQ(context.GetAPI(), RHI::GraphicsAPI::None);
+		EXPECT_EQ(context.BeginFrame(), nullptr);
+		EXPECT_EQ(context.GetCommandBuffer(), nullptr);
+	}
+
+	TEST(PipelineCacheTests, ShaderReloadReleasesAndRecreatesDependentPipelines)
+	{
+		MockGraphicsDevice device;
+		PipelineCache::Init(device);
+		ShaderLibrary::Init(device);
+
+		const UUID shaderAssetID(0xC0FFEE);
+		MockShader firstVersion({static_cast<uint64_t>(shaderAssetID), 1, RHI::ShaderStage::Vertex});
+		RHI::PipelineDesc desc;
+		desc.VertexShader = &firstVersion;
+
+		RHI::IPipeline* firstPipeline = PipelineCache::GetPipeline(desc);
+		ASSERT_NE(firstPipeline, nullptr);
+		EXPECT_EQ(device.PipelineCreationCount, 1u);
+		EXPECT_EQ(device.PipelineDestructionCount, 0u);
+
+		MockShader equivalentFirstVersion(
+			{static_cast<uint64_t>(shaderAssetID), 1, RHI::ShaderStage::Vertex});
+		desc.VertexShader = &equivalentFirstVersion;
+		EXPECT_EQ(PipelineCache::GetPipeline(desc), firstPipeline);
+		EXPECT_EQ(device.PipelineCreationCount, 1u);
+
+		ShaderLibrary::Reload(AssetHandle{shaderAssetID, 0});
+		EXPECT_EQ(device.PipelineDestructionCount, 1u);
+
+		MockShader secondVersion({static_cast<uint64_t>(shaderAssetID), 2, RHI::ShaderStage::Vertex});
+		desc.VertexShader = &secondVersion;
+		ASSERT_NE(PipelineCache::GetPipeline(desc), nullptr);
+		EXPECT_EQ(device.PipelineCreationCount, 2u);
+
+		ShaderLibrary::Shutdown();
+		PipelineCache::Shutdown();
+		EXPECT_EQ(device.PipelineDestructionCount, 2u);
+	}
+
+	TEST(PipelineCacheTests, ReplacementIsTransactionalAndLeavesOtherShadersAlone)
+	{
+		MockGraphicsDevice device;
+		PipelineCache::Init(device);
+		MockShader oldStage({42, 1, RHI::ShaderStage::Vertex});
+		MockShader newStage({42, 2, RHI::ShaderStage::Vertex});
+		MockShader unrelated({77, 1, RHI::ShaderStage::Vertex});
+		RHI::PipelineDesc desc, other;
+		desc.VertexShader = &oldStage;
+		other.VertexShader = &unrelated;
+		auto initial = PipelineCache::AcquirePipeline(desc);
+		auto untouched = PipelineCache::AcquirePipeline(other);
+		auto resolve = [&](RHI::ShaderIdentity identity)
+		{
+			EXPECT_EQ(identity.StableID, 42u);
+			return &newStage;
+		};
+		device.NextPipelineValid = false;
+		EXPECT_FALSE(PipelineCache::PrepareReplacement(42, resolve));
+		EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
+		device.NextPipelineValid = true;
+		auto commit = PipelineCache::PrepareReplacement(42, resolve);
+		ASSERT_TRUE(commit);
+		EXPECT_EQ(PipelineCache::AcquirePipeline(desc), initial);
+		commit();
+		desc.VertexShader = &newStage;
+		EXPECT_NE(PipelineCache::AcquirePipeline(desc), initial);
+		EXPECT_EQ(PipelineCache::AcquirePipeline(other), untouched);
+		EXPECT_EQ(device.PipelineCreationCount, 4u);
+		EXPECT_TRUE(initial->IsValid());
+		PipelineCache::Shutdown();
+	}
+
+	TEST(PipelineCacheTests, DoesNotCacheInvalidPipelines)
+	{
+		MockGraphicsDevice device;
+		device.NextPipelineValid = false;
+		PipelineCache::Init(device);
+
+		MockShader shader({42, 1, RHI::ShaderStage::Vertex});
+		RHI::PipelineDesc desc;
+		desc.VertexShader = &shader;
+		EXPECT_EQ(PipelineCache::GetPipeline(desc), nullptr);
+		EXPECT_EQ(device.PipelineCreationCount, 1u);
+		EXPECT_EQ(device.PipelineDestructionCount, 1u);
+
+		device.NextPipelineValid = true;
+		EXPECT_NE(PipelineCache::GetPipeline(desc), nullptr);
+		EXPECT_EQ(device.PipelineCreationCount, 2u);
+		PipelineCache::Shutdown();
+	}
+
+} // namespace Mixture::Tests

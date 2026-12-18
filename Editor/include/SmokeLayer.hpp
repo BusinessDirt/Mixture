@@ -11,18 +11,18 @@
 
 namespace Mixture
 {
-    /** Exercises real texture publication and resizing on disposable smoke-test assets. */
-    class SmokeLayer final : public Layer
-    {
-    public:
-        explicit SmokeLayer(const Ref<IEditorPanel>& viewport)
-            : Layer("Resource smoke test"), m_Viewport(viewport) {}
+	/** Exercises real texture publication and resizing on disposable smoke-test assets. */
+	class SmokeLayer final : public Layer
+	{
+	public:
+		explicit SmokeLayer(const Ref<IEditorPanel>& viewport)
+			: Layer("Resource smoke test"), m_Viewport(viewport) {}
 
-        void OnAttach() override
-        {
-            auto& manager = AssetManager::Get();
-            manager.SetUploader(AssetType::Texture, [this](const Ref<IAsset>& candidate)
-                -> AssetManager::CommitUpload {
+		void OnAttach() override
+		{
+			auto& manager = AssetManager::Get();
+			manager.SetUploader(AssetType::Texture, [this](const Ref<IAsset>& candidate) -> AssetManager::CommitUpload
+								{
                 auto pixels = std::dynamic_pointer_cast<TextureAsset>(candidate);
                 if (!pixels || pixels->GetDataSize() != 4) return {};
                 RHI::TextureDesc desc;
@@ -46,77 +46,81 @@ namespace Mixture
                         if (!m_Preview) OPAL_ERROR("Client", "Missing smoke texture preview");
                     }
                     OPAL_INFO("Client", "Smoke texture {}", red ? "red" : "green");
-                };
-            });
-            manager.GetAsset(AssetType::Texture, "Smoke.tga");
-        }
+                }; });
+			manager.GetAsset(AssetType::Texture, "Smoke.tga");
+		}
 
-        void OnUpdate(float dt) override
-        {
-            m_Seconds += dt;
-            if (auto panel = m_Viewport.lock())
-            {
-                if (!m_SawFallback && m_Seconds > 1.4f) panel->SetOpen(false);
-                if (m_SawFallback && !m_SawReopen && m_Seconds > 2.0f) panel->SetOpen(true);
-            }
-            if (m_Resize < 6 && m_Seconds >= 0.4f * (m_Resize + 1))
-            {
-                auto& window = Application::Get().GetWindow();
-                if (m_Resize % 2) window.SetSize(1280, 720);
-                else window.SetSize(960, 540);
-                ++m_Resize;
-            }
-        }
+		void OnUpdate(float dt) override
+		{
+			m_Seconds += dt;
+			if (auto panel = m_Viewport.lock())
+			{
+				if (!m_SawFallback && m_Seconds > 1.4f)
+					panel->SetOpen(false);
+				if (m_SawFallback && !m_SawReopen && m_Seconds > 2.0f)
+					panel->SetOpen(true);
+			}
+			if (m_Resize < 6 && m_Seconds >= 0.4f * (m_Resize + 1))
+			{
+				auto& window = Application::Get().GetWindow();
+				if (m_Resize % 2)
+					window.SetSize(1280, 720);
+				else
+					window.SetSize(960, 540);
+				++m_Resize;
+			}
+		}
 
-        void OnRender(RenderGraph& graph) override
-        {
-            auto panel = m_Viewport.lock();
-            if (!panel) return;
-            auto target = graph.GetResource("Backbuffer");
-            if (!panel->IsOpen() && target == graph.GetResource("SwapchainBackbuffer"))
-                m_SawFallback = true;
-            if (m_SawFallback && !m_SawReopen && panel->IsOpen() && target.IsValid()
-                && target == graph.GetResource("ViewportTarget"))
-            {
-                m_SawReopen = true;
-                OPAL_INFO("Client", "Smoke viewport reopened");
-            }
-        }
+		void OnRender(RenderGraph& graph) override
+		{
+			auto panel = m_Viewport.lock();
+			if (!panel)
+				return;
+			auto target = graph.GetResource("Backbuffer");
+			if (!panel->IsOpen() && target == graph.GetResource("SwapchainBackbuffer"))
+				m_SawFallback = true;
+			if (m_SawFallback && !m_SawReopen && panel->IsOpen() && target.IsValid() && target == graph.GetResource("ViewportTarget"))
+			{
+				m_SawReopen = true;
+				OPAL_INFO("Client", "Smoke viewport reopened");
+			}
+		}
 
-        void OnEvent(Event& event) override
-        {
-            if (event.GetEventType() == EventType::FramebufferResize && ++m_ResizeEvents == 6)
-                OPAL_INFO("Client", "Smoke resize complete");
-        }
+		void OnEvent(Event& event) override
+		{
+			if (event.GetEventType() == EventType::FramebufferResize && ++m_ResizeEvents == 6)
+				OPAL_INFO("Client", "Smoke resize complete");
+		}
 
-        void OnDrawImGui() override
-        {
-            if (m_Preview)
-                ImGui::GetForegroundDrawList()->AddImage(m_Preview, { 8, 8 }, { 40, 40 });
-        }
+		void OnDrawImGui() override
+		{
+			if (m_Preview)
+				ImGui::GetForegroundDrawList()->AddImage(m_Preview, {8, 8}, {40, 40});
+		}
 
-        void OnDetach() override
-        {
-            AssetManager::Get().SetUploader(AssetType::Texture, {});
-            ReleasePreview();
-            m_Texture.reset();
-        }
+		void OnDetach() override
+		{
+			AssetManager::Get().SetUploader(AssetType::Texture, {});
+			ReleasePreview();
+			m_Texture.reset();
+		}
 
-    private:
-        void ReleasePreview()
-        {
-            if (!m_Preview) return;
-            auto& app = Application::Get();
-            app.GetContext().GetDevice().WaitForIdle();
-            app.GetImGuiContext()->RemoveTextureID(m_Preview);
-            m_Preview = nullptr;
-        }
+	private:
+		void ReleasePreview()
+		{
+			if (!m_Preview)
+				return;
+			auto& app = Application::Get();
+			app.GetContext().GetDevice().WaitForIdle();
+			app.GetImGuiContext()->RemoveTextureID(m_Preview);
+			m_Preview = nullptr;
+		}
 
-        std::weak_ptr<IEditorPanel> m_Viewport;
-        bool m_SawFallback = false, m_SawReopen = false;
-        float m_Seconds = 0.0f;
-        int m_Resize = 0, m_ResizeEvents = 0;
-        Ref<RHI::ITexture> m_Texture;
-        void* m_Preview = nullptr;
-    };
-}
+		std::weak_ptr<IEditorPanel> m_Viewport;
+		bool m_SawFallback = false, m_SawReopen = false;
+		float m_Seconds = 0.0f;
+		int m_Resize = 0, m_ResizeEvents = 0;
+		Ref<RHI::ITexture> m_Texture;
+		void* m_Preview = nullptr;
+	};
+} // namespace Mixture

@@ -13,27 +13,37 @@
 
 namespace Mixture::Metal
 {
-    class Device;
+	class Device;
 
-    /**
-     * @brief Metal implementation of a GPU buffer.
-     */
-    class Buffer : public RHI::IBuffer
-    {
-    public:
-        Buffer(Ref<Device> device, const RHI::BufferDesc& desc, std::span<const std::byte> initialData = {});
-        ~Buffer();
+	/**
+	 * @brief Metal implementation of a GPU buffer.
+	 */
+	class Buffer : public RHI::IBuffer
+	{
+	public:
+		Buffer(Ref<Device> device, const RHI::BufferDesc& desc, std::span<const std::byte> initialData = {});
+		~Buffer();
 
-        uint64_t GetSize() const override { return m_Desc.Size; }
-        RHI::BufferUsage GetUsage() const override { return m_Desc.Usage; }
+		uint64_t GetSize() const override
+		{
+			return m_Desc.Size;
+		}
 
-        MTL::Buffer* GetHandle() const { return m_Buffer; }
+		RHI::BufferUsage GetUsage() const override
+		{
+			return m_Desc.Usage;
+		}
 
-    private:
-        Ref<Device> m_Device;
-        RHI::BufferDesc m_Desc;
-        MTL::Buffer* m_Buffer = nullptr;
-    };
-}
+		MTL::Buffer* GetHandle() const
+		{
+			return m_Buffer;
+		}
+
+	private:
+		Ref<Device> m_Device;
+		RHI::BufferDesc m_Desc;
+		MTL::Buffer* m_Buffer = nullptr;
+	};
+} // namespace Mixture::Metal
 
 #endif

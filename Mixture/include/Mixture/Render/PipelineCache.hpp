@@ -11,115 +11,122 @@
 #include "Mixture/Util/Util.hpp"
 #include <unordered_map>
 
-namespace Mixture {
+namespace Mixture
+{
 
-    /**
-     * @brief Caches created pipelines to avoid redundant state creation.
-     */
-    class PipelineCache
-    {
-    public:
-        /**
-         * @brief Initializes the pipeline cache.
-         * 
-         * @param device The graphics device used for creating pipelines.
-         */
-        static void Init(RHI::IGraphicsDevice& device);
+	/**
+	 * @brief Caches created pipelines to avoid redundant state creation.
+	 */
+	class PipelineCache
+	{
+	public:
+		/**
+		 * @brief Initializes the pipeline cache.
+		 *
+		 * @param device The graphics device used for creating pipelines.
+		 */
+		static void Init(RHI::IGraphicsDevice& device);
 
-        /**
-         * @brief Shuts down the pipeline cache and clears all cached pipelines.
-         */
-        static void Shutdown();
+		/**
+		 * @brief Shuts down the pipeline cache and clears all cached pipelines.
+		 */
+		static void Shutdown();
 
-        /** @brief Returns whether the cache is bound to a graphics device. */
-        static bool IsInitialized();
+		/** @brief Returns whether the cache is bound to a graphics device. */
+		static bool IsInitialized();
 
-        /**
-         * @brief Retrieves a pipeline from the cache, or creates it if it doesn't exist.
-         * 
-         * @param desc The description of the pipeline to get/create.
-         * @return RHI::IPipeline* Pointer to the pipeline.
-         */
-        static Ref<RHI::IPipeline> AcquirePipeline(const RHI::PipelineDesc& desc);
-        static RHI::IPipeline* GetPipeline(const RHI::PipelineDesc& desc) { return AcquirePipeline(desc).get(); }
+		/**
+		 * @brief Retrieves a pipeline from the cache, or creates it if it doesn't exist.
+		 *
+		 * @param desc The description of the pipeline to get/create.
+		 * @return RHI::IPipeline* Pointer to the pipeline.
+		 */
+		static Ref<RHI::IPipeline> AcquirePipeline(const RHI::PipelineDesc& desc);
 
-        /** @brief Stage all dependent pipelines. An empty function means validation failed. */
-        static std::function<void()> PrepareReplacement(uint64_t stableShaderID,
-            const std::function<RHI::IShader*(RHI::ShaderIdentity)>& resolve);
+		static RHI::IPipeline* GetPipeline(const RHI::PipelineDesc& desc)
+		{
+			return AcquirePipeline(desc).get();
+		}
 
-        static void InvalidateShader(uint64_t stableShaderID);
+		/** @brief Stage all dependent pipelines. An empty function means validation failed. */
+		static std::function<void()> PrepareReplacement(uint64_t stableShaderID,
+														const std::function<RHI::IShader*(RHI::ShaderIdentity)>& resolve);
 
-        /**
-         * @brief Clears the internal cache.
-         */
-        static void Clear();
+		static void InvalidateShader(uint64_t stableShaderID);
 
-    private:
-        struct PipelineKey
-        {
-            RHI::ShaderIdentity VertexShader;
-            RHI::ShaderIdentity FragmentShader;
-            RHI::RasterizerState Rasterizer;
-            RHI::DepthStencilState DepthStencil;
-            RHI::BlendState Blend;
-            Vector<uint32_t> VertexBindings;
-            uint32_t Samples = 1;
-            RHI::PrimitiveTopology Topology = RHI::PrimitiveTopology::TriangleList;
-            Vector<RHI::Format> ColorAttachmentFormats;
-            RHI::Format DepthAttachmentFormat = RHI::Format::Undefined;
+		/**
+		 * @brief Clears the internal cache.
+		 */
+		static void Clear();
 
-            bool operator==(const PipelineKey&) const = default;
-        };
+	private:
+		struct PipelineKey
+		{
+			RHI::ShaderIdentity VertexShader;
+			RHI::ShaderIdentity FragmentShader;
+			RHI::RasterizerState Rasterizer;
+			RHI::DepthStencilState DepthStencil;
+			RHI::BlendState Blend;
+			Vector<uint32_t> VertexBindings;
+			uint32_t Samples = 1;
+			RHI::PrimitiveTopology Topology = RHI::PrimitiveTopology::TriangleList;
+			Vector<RHI::Format> ColorAttachmentFormats;
+			RHI::Format DepthAttachmentFormat = RHI::Format::Undefined;
 
-        struct PipelineKeyHash
-        {
-            std::size_t operator()(const PipelineKey& key) const
-            {
-                std::size_t seed = 0;
+			bool operator==(const PipelineKey&) const = default;
+		};
 
-                Util::HashCombine(seed,
-                    key.VertexShader.StableID, key.VertexShader.Version, key.VertexShader.Stage,
-                    key.FragmentShader.StableID, key.FragmentShader.Version, key.FragmentShader.Stage);
+		struct PipelineKeyHash
+		{
+			std::size_t operator()(const PipelineKey& key) const
+			{
+				std::size_t seed = 0;
 
-                // Rasterizer
-                Util::HashCombine(seed, key.Rasterizer.polygonMode,
-                                        key.Rasterizer.cullMode,
-                                        key.Rasterizer.frontFace,
-                                        key.Rasterizer.lineWidth);
+				Util::HashCombine(seed,
+								  key.VertexShader.StableID, key.VertexShader.Version, key.VertexShader.Stage,
+								  key.FragmentShader.StableID, key.FragmentShader.Version, key.FragmentShader.Stage);
 
-                // DepthStencil
-                Util::HashCombine(seed, key.DepthStencil.depthTest,
-                                        key.DepthStencil.depthWrite,
-                                        key.DepthStencil.depthCompareOp,
-                                        key.DepthStencil.stencilTest, key.DepthStencil.stencilCompareOp,
-                                        key.DepthStencil.replaceOnPass, key.DepthStencil.stencilReference,
-                                        key.DepthStencil.stencilReadMask, key.DepthStencil.stencilWriteMask);
+				// Rasterizer
+				Util::HashCombine(seed, key.Rasterizer.polygonMode,
+								  key.Rasterizer.cullMode,
+								  key.Rasterizer.frontFace,
+								  key.Rasterizer.lineWidth);
 
-                // Blend
-                Util::HashCombine(seed, key.Blend.enabled,
-                                        key.Blend.srcColor,
-                                        key.Blend.dstColor,
-                                        key.Blend.colorOp,
-                                        key.Blend.srcAlpha,
-                                        key.Blend.dstAlpha,
-                                        key.Blend.alphaOp);
+				// DepthStencil
+				Util::HashCombine(seed, key.DepthStencil.depthTest,
+								  key.DepthStencil.depthWrite,
+								  key.DepthStencil.depthCompareOp,
+								  key.DepthStencil.stencilTest, key.DepthStencil.stencilCompareOp,
+								  key.DepthStencil.replaceOnPass, key.DepthStencil.stencilReference,
+								  key.DepthStencil.stencilReadMask, key.DepthStencil.stencilWriteMask);
 
-                for (auto binding : key.VertexBindings) Util::HashCombine(seed, binding);
-                // Topology
-                Util::HashCombine(seed, key.Topology, key.Samples);
+				// Blend
+				Util::HashCombine(seed, key.Blend.enabled,
+								  key.Blend.srcColor,
+								  key.Blend.dstColor,
+								  key.Blend.colorOp,
+								  key.Blend.srcAlpha,
+								  key.Blend.dstAlpha,
+								  key.Blend.alphaOp);
 
-                // Formats
-                for (auto format : key.ColorAttachmentFormats) Util::HashCombine(seed, format);
-                Util::HashCombine(seed, key.DepthAttachmentFormat);
+				for (auto binding : key.VertexBindings)
+					Util::HashCombine(seed, binding);
+				// Topology
+				Util::HashCombine(seed, key.Topology, key.Samples);
 
-                return seed;
-            }
-        };
+				// Formats
+				for (auto format : key.ColorAttachmentFormats)
+					Util::HashCombine(seed, format);
+				Util::HashCombine(seed, key.DepthAttachmentFormat);
 
-        static PipelineKey MakeKey(const RHI::PipelineDesc& desc);
+				return seed;
+			}
+		};
 
-        static RHI::IGraphicsDevice* s_Device;
-        static std::mutex s_Mutex;
-        static std::unordered_map<PipelineKey, Ref<RHI::IPipeline>, PipelineKeyHash> s_Cache;
-    };
-}
+		static PipelineKey MakeKey(const RHI::PipelineDesc& desc);
+
+		static RHI::IGraphicsDevice* s_Device;
+		static std::mutex s_Mutex;
+		static std::unordered_map<PipelineKey, Ref<RHI::IPipeline>, PipelineKeyHash> s_Cache;
+	};
+} // namespace Mixture

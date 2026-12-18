@@ -17,36 +17,34 @@
 
 namespace Mixture::Vulkan
 {
-    /**
-     * @brief Structure holding indices of queue families.
-     */
-    struct QueueFamilyIndices
-    {
-        std::optional<uint32_t> Graphics;
-        std::optional<uint32_t> Present;
-        std::optional<uint32_t> Transfer;
-        std::optional<uint32_t> Compute;
+	/**
+	 * @brief Structure holding indices of queue families.
+	 */
+	struct QueueFamilyIndices
+	{
+		std::optional<uint32_t> Graphics;
+		std::optional<uint32_t> Present;
+		std::optional<uint32_t> Transfer;
+		std::optional<uint32_t> Compute;
 
-        /**
-         * @brief Checks if all required queue families are present.
-         *
-         * @return true If complete.
-         */
-        bool IsComplete()
-        {
-            return Graphics.has_value()
-                && Present.has_value()
-                && Transfer.has_value()
-                && Compute.has_value();
-        }
-    };
+		/**
+		 * @brief Checks if all required queue families are present.
+		 *
+		 * @return true If complete.
+		 */
+		bool IsComplete()
+		{
+			return Graphics.has_value() && Present.has_value() && Transfer.has_value() && Compute.has_value();
+		}
+	};
 
-    inline Vector<uint32_t> CollectQueueFamilyIndices(const QueueFamilyIndices& indices)
-    {
-        Vector<uint32_t> result;
-        for (const auto& index : std::array{ indices.Graphics, indices.Present, indices.Transfer, indices.Compute })
-            if (index && std::find(result.begin(), result.end(), *index) == result.end()) result.push_back(*index);
-        std::sort(result.begin(), result.end());
-        return result;
-    }
-}
+	inline Vector<uint32_t> CollectQueueFamilyIndices(const QueueFamilyIndices& indices)
+	{
+		Vector<uint32_t> result;
+		for (const auto& index : std::array{indices.Graphics, indices.Present, indices.Transfer, indices.Compute})
+			if (index && std::find(result.begin(), result.end(), *index) == result.end())
+				result.push_back(*index);
+		std::sort(result.begin(), result.end());
+		return result;
+	}
+} // namespace Mixture::Vulkan
