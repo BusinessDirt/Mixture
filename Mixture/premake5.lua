@@ -1,7 +1,6 @@
 project "Mixture"
     kind "StaticLib"
-    language "C++"
-    cppdialect "C++20"
+    common_language_spec()
     staticruntime "off"
 
     pchsource "src/mxpch.cpp"

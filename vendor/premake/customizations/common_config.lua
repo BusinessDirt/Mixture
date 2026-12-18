@@ -1,7 +1,12 @@
 -- Sets Language and version
 function common_language_spec()
     language "C++"
-    cppdialect "C++20"
+    -- VS 2022 lacks the final stdcpp23 MSBuild setting.
+    if _ACTION == "vs2022" then
+        cppdialect "C++latest"
+    else
+        cppdialect "C++23"
+    end
 end
 
 function common_target()
