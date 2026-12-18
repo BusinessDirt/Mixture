@@ -44,6 +44,7 @@ namespace Mixture::RHI
          * Depth clear value.
          */
         float DepthClearValue = 1.0f;
+        uint8_t StencilClearValue = 0;
     };
 
     /**

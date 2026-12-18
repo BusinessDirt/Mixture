@@ -61,6 +61,14 @@ namespace Mixture::Metal
             da->setLoadAction(EnumMapper::MapLoadOp(info.DepthAttachment->LoadOp));
             da->setStoreAction(EnumMapper::MapStoreOp(info.DepthAttachment->StoreOp));
             da->setClearDepth(info.DepthAttachment->DepthClearValue);
+            if (RHI::HasStencil(tex->GetFormat()))
+            {
+                auto* stencil = passDesc->stencilAttachment();
+                stencil->setTexture(tex->GetHandle());
+                stencil->setLoadAction(EnumMapper::MapLoadOp(info.DepthAttachment->LoadOp));
+                stencil->setStoreAction(EnumMapper::MapStoreOp(info.DepthAttachment->StoreOp));
+                stencil->setClearStencil(info.DepthAttachment->StencilClearValue);
+            }
         }
 
         m_Encoder = m_CommandBuffer->renderCommandEncoder(passDesc);
@@ -106,6 +114,7 @@ namespace Mixture::Metal
             m_Encoder->setFrontFacingWinding(m_BoundPipeline->GetWinding());
             if (m_BoundPipeline->GetDepthStencilState())
             {
+                m_Encoder->setStencilReferenceValue(m_BoundPipeline->GetStencilReference());
                 m_Encoder->setDepthStencilState(m_BoundPipeline->GetDepthStencilState());
             }
         }

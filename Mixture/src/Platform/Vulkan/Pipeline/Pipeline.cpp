@@ -162,7 +162,16 @@ namespace Mixture::Vulkan
         depthStencil.depthTestEnable = desc.DepthStencil.depthTest;
         depthStencil.depthWriteEnable = desc.DepthStencil.depthWrite;
         depthStencil.depthCompareOp = EnumMapper::MapCompareOp(desc.DepthStencil.depthCompareOp);
-        depthStencil.stencilTestEnable = VK_FALSE; // TODO: Add stencil support if needed
+        const auto& state = desc.DepthStencil;
+        if (state.stencilTest && !RHI::HasStencil(desc.DepthAttachmentFormat))
+            throw std::invalid_argument("Stencil testing requires a combined depth/stencil attachment");
+        depthStencil.stencilTestEnable = state.stencilTest;
+        depthStencil.front.compareOp = EnumMapper::MapCompareOp(state.stencilCompareOp);
+        depthStencil.front.passOp = state.replaceOnPass ? vk::StencilOp::eReplace : vk::StencilOp::eKeep;
+        depthStencil.front.reference = state.stencilReference;
+        depthStencil.front.compareMask = state.stencilReadMask;
+        depthStencil.front.writeMask = state.stencilWriteMask;
+        depthStencil.back = depthStencil.front;
 
         // Create one blend attachment per render target
         Vector<vk::PipelineColorBlendAttachmentState> blendAttachments;
@@ -231,6 +240,9 @@ namespace Mixture::Vulkan
         renderingInfo.setColorAttachmentFormats(colorFormats);
         if (desc.DepthAttachmentFormat != RHI::Format::Undefined)
             renderingInfo.depthAttachmentFormat = EnumMapper::MapFormat(desc.DepthAttachmentFormat);
+
+        if (RHI::HasStencil(desc.DepthAttachmentFormat))
+            renderingInfo.stencilAttachmentFormat = renderingInfo.depthAttachmentFormat;
 
         vk::GraphicsPipelineCreateInfo pipelineInfo;
         pipelineInfo.stageCount = static_cast<uint32_t>(shaderStages.size());

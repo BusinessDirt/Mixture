@@ -369,11 +369,22 @@ namespace Mixture::RHI
          */
         CompareOp depthCompareOp = CompareOp::Less;
 
+        /** Symmetric stencil mask. Failed tests preserve the existing value. */
+        bool stencilTest = false;
+        CompareOp stencilCompareOp = CompareOp::Always;
+        bool replaceOnPass = false;
+        uint8_t stencilReference = 0;
+        uint8_t stencilReadMask = 0xff;
+        uint8_t stencilWriteMask = 0xff;
+
         bool operator==(const DepthStencilState& other) const
         {
             return depthTest == other.depthTest &&
                    depthWrite == other.depthWrite &&
-                   depthCompareOp == other.depthCompareOp;
+                   depthCompareOp == other.depthCompareOp &&
+                   stencilTest == other.stencilTest && stencilCompareOp == other.stencilCompareOp &&
+                   replaceOnPass == other.replaceOnPass && stencilReference == other.stencilReference &&
+                   stencilReadMask == other.stencilReadMask && stencilWriteMask == other.stencilWriteMask;
         }
     };
 

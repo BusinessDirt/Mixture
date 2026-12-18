@@ -89,7 +89,10 @@ namespace Mixture {
                 // DepthStencil
                 Util::HashCombine(seed, key.DepthStencil.depthTest,
                                         key.DepthStencil.depthWrite,
-                                        key.DepthStencil.depthCompareOp);
+                                        key.DepthStencil.depthCompareOp,
+                                        key.DepthStencil.stencilTest, key.DepthStencil.stencilCompareOp,
+                                        key.DepthStencil.replaceOnPass, key.DepthStencil.stencilReference,
+                                        key.DepthStencil.stencilReadMask, key.DepthStencil.stencilWriteMask);
 
                 // Blend
                 Util::HashCombine(seed, key.Blend.enabled,

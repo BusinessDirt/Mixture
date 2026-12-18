@@ -140,8 +140,7 @@ namespace Mixture::Vulkan
             vkDepthAttachment.storeOp = EnumMapper::MapStoreOp(attachment.StoreOp);
 
             // Depth Clear Value (Depth, Stencil)
-            // Note: You might want to add a StencilClearValue to your struct later
-            vkDepthAttachment.clearValue.depthStencil = vk::ClearDepthStencilValue(attachment.DepthClearValue, 0);
+            vkDepthAttachment.clearValue.depthStencil = vk::ClearDepthStencilValue(attachment.DepthClearValue, attachment.StencilClearValue);
         }
 
         vk::RenderingInfo vkInfo;
@@ -166,9 +165,8 @@ namespace Mixture::Vulkan
         {
             vkInfo.pDepthAttachment = &vkDepthAttachment;
 
-            // If the format has stencil, we usually link stencil attachment to the same info
-            // (Assuming Depth/Stencil are interleaved in the same image view)
-            // vkInfo.pStencilAttachment = &vkDepthAttachment;
+            if (RHI::HasStencil(info.DepthAttachment->Image->GetFormat()))
+                vkInfo.pStencilAttachment = &vkDepthAttachment;
         }
 
         m_CommandContext.graphicsCommandBuffer.beginRendering(vkInfo);

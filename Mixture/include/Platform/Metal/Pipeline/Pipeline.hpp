@@ -31,6 +31,7 @@ namespace Mixture::Metal
         const ShaderReflectionData* GetShaderReflectionData() const override { return &m_ReflectionData; }
 
         MTL::RenderPipelineState* GetPipelineState() const { return m_PipelineState; }
+        uint32_t GetStencilReference() const { return m_StencilReference; }
         MTL::DepthStencilState* GetDepthStencilState() const { return m_DepthStencilState; }
         MTL::PrimitiveType GetPrimitiveType() const { return m_PrimitiveType; }
         MTL::CullMode GetCullMode() const { return m_CullMode; }
@@ -63,6 +64,7 @@ namespace Mixture::Metal
 
         Ref<Device> m_Device;
         MTL::RenderPipelineState* m_PipelineState = nullptr;
+        uint32_t m_StencilReference = 0;
         MTL::DepthStencilState* m_DepthStencilState = nullptr;
         MTL::PrimitiveType m_PrimitiveType;
         MTL::CullMode m_CullMode = MTL::CullModeNone;

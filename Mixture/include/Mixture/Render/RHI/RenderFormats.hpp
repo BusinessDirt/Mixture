@@ -196,6 +196,11 @@ namespace Mixture::RHI
         }
     }
 
+    inline bool HasStencil(Format format)
+    {
+        return format == Format::D24_UNORM_S8_UINT || format == Format::D32_FLOAT_S8_UINT;
+    }
+
     /** Format eligibility only. The backend must also check native support. */
     inline bool IsBlendable(Format format)
     {

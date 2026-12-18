@@ -106,7 +106,8 @@ namespace Mixture::Metal
             OPAL_ERROR("Core/Metal", "Pipeline '{}' has invalid shader stages or device", desc.DebugName);
             return nullptr;
         }
-        if (desc.ColorAttachmentFormats.size() > 8
+        if ((desc.DepthStencil.stencilTest && !RHI::HasStencil(desc.DepthAttachmentFormat))
+            || desc.ColorAttachmentFormats.size() > 8
             || std::any_of(desc.ColorAttachmentFormats.begin(), desc.ColorAttachmentFormats.end(),
                 [this, &desc](auto format) {
                     return !SupportsFormat(format) || RHI::IsDepthFormat(format)

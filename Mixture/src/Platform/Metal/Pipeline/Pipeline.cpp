@@ -267,7 +267,21 @@ namespace Mixture::Metal
             pipeDesc->setDepthAttachmentPixelFormat(EnumMapper::MapFormat(desc.DepthAttachmentFormat));
 
             MTL::DepthStencilDescriptor* dsDesc = MTL::DepthStencilDescriptor::alloc()->init();
-            dsDesc->setDepthCompareFunction(EnumMapper::MapCompareOp(desc.DepthStencil.depthCompareOp));
+            const auto& state = desc.DepthStencil;
+            if (RHI::HasStencil(desc.DepthAttachmentFormat))
+                pipeDesc->setStencilAttachmentPixelFormat(EnumMapper::MapFormat(desc.DepthAttachmentFormat));
+            if (state.stencilTest)
+            {
+                auto stencil = NS::TransferPtr(MTL::StencilDescriptor::alloc()->init());
+                stencil->setStencilCompareFunction(EnumMapper::MapCompareOp(state.stencilCompareOp));
+                stencil->setDepthStencilPassOperation(state.replaceOnPass ? MTL::StencilOperationReplace : MTL::StencilOperationKeep);
+                stencil->setReadMask(state.stencilReadMask);
+                stencil->setWriteMask(state.stencilWriteMask);
+                dsDesc->setFrontFaceStencil(stencil.get());
+                dsDesc->setBackFaceStencil(stencil.get());
+                m_StencilReference = state.stencilReference;
+            }
+            dsDesc->setDepthCompareFunction(state.depthTest ? EnumMapper::MapCompareOp(state.depthCompareOp) : MTL::CompareFunctionAlways);
             dsDesc->setDepthWriteEnabled(desc.DepthStencil.depthWrite);
             m_DepthStencilState = m_Device->GetHandle()->newDepthStencilState(dsDesc);
             dsDesc->release();
