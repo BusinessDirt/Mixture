@@ -59,6 +59,10 @@ namespace Mixture
         RHI::StoreOp StoreOp = RHI::StoreOp::Store;
         float ClearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
         float DepthClearValue = 1.0f;
+        uint8_t StencilClearValue = 0;
+        RGResourceHandle Resolve;
+        // Builder inserts a separate write for dependency, barrier and lifetime tracking.
+        bool ResolveOnly = false;
     };
 
     enum class RGResourceType : uint8_t

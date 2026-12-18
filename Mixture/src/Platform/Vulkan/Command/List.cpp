@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include <stdexcept>
 #include "Platform/Vulkan/Command/List.hpp"
 #include "Mixture/Render/RenderStats.hpp"
 
@@ -89,6 +90,8 @@ namespace Mixture::Vulkan
 
     void CommandList::BeginRendering(const RHI::RenderingInfo& info)
     {
+        if (!RHI::ValidAttachments(info))
+            throw std::invalid_argument("Invalid depth, sample count or color resolve attachment");
         if (info.ColorAttachments.empty())
         {
             OPAL_WARN("Core/Vulkan", "BeginRendering called with NO Color Attachments!");
@@ -107,6 +110,12 @@ namespace Mixture::Vulkan
 
             vk::RenderingAttachmentInfo vkInfo;
             vkInfo.imageView = vulkanTexture->GetImageView();
+            if (attachment.Resolve)
+            {
+                vkInfo.resolveMode = vk::ResolveModeFlagBits::eAverage;
+                vkInfo.resolveImageView = static_cast<Texture*>(attachment.Resolve)->GetImageView();
+                vkInfo.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+            }
             vkInfo.imageLayout = vk::ImageLayout::eColorAttachmentOptimal; // Or infer from texture usage
 
             // Operations

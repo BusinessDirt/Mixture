@@ -80,10 +80,20 @@ namespace Mixture::Metal
         return format != RHI::Format::D24_UNORM_S8_UINT || m_Device->isDepth24Stencil8PixelFormatSupported();
     }
 
+    uint32_t Device::AttachmentSamples(RHI::Format format) const
+    {
+        if (!SupportsFormat(format)) return 0;
+        uint32_t mask = 1;
+        for (uint32_t count : { 2u, 4u, 8u, 16u })
+            if (m_Device->supportsTextureSampleCount(count)) mask |= count;
+        return mask;
+    }
+
     Ref<RHI::ITexture> Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData)
     {
         OPAL_LOG_DEBUG("Core/Metal", "Creating texture '{}' ({}x{}).", desc.DebugName, desc.Width, desc.Height);
-        if (!SupportsFormat(desc.PixelFormat) || !RHI::IsTextureUploadValid(desc, initialData))
+        if (!SupportsFormat(desc.PixelFormat) || !RHI::IsTextureUploadValid(desc, initialData)
+            || (desc.Samples > 1 && !(AttachmentSamples(desc.PixelFormat) & desc.Samples)))
         {
             OPAL_ERROR("Core/Metal", "Rejected texture '{}' with invalid dimensions, format, or initial-data length", desc.DebugName);
             return nullptr;
@@ -94,6 +104,11 @@ namespace Mixture::Metal
 
     Ref<RHI::IPipeline> Device::CreatePipeline(const RHI::PipelineDesc& desc)
     {
+        if (!desc.Samples || ChooseSamples(desc.Samples, desc.ColorAttachmentFormats, desc.DepthAttachmentFormat) != desc.Samples)
+        {
+            OPAL_ERROR("Core/Render", "Unsupported sample count {} for pipeline '{}'", desc.Samples, desc.DebugName);
+            return nullptr;
+        }
         OPAL_LOG_DEBUG("Core/Metal", "Creating render pipeline '{}'.", desc.DebugName);
         auto validShader = [this](RHI::IShader* shader, RHI::ShaderStage stage) {
             auto* metal = dynamic_cast<Shader*>(shader);

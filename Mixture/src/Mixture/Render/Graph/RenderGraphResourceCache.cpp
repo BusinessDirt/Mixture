@@ -53,7 +53,7 @@ namespace Mixture
     {
         if (!m_FrameActive) return nullptr;
 
-        TextureKey key{ desc.Width, desc.Height, desc.PixelFormat, desc.InitialState, desc.Usage };
+        TextureKey key{ desc.Width, desc.Height, desc.PixelFormat, desc.InitialState, desc.Usage, desc.Samples };
         auto& entries = m_TextureCache[key];
         for (auto& entry : entries)
         {

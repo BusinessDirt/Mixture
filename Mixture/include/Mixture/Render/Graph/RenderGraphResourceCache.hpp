@@ -62,12 +62,13 @@ namespace Mixture
             RHI::Format PixelFormat;
             RHI::ResourceState InitialState;
             RHI::TextureUsage Usage;
+            uint32_t Samples;
             bool operator==(const TextureKey&) const = default;
         };
         struct TextureKeyHash {
             std::size_t operator()(const TextureKey& key) const {
                 size_t seed = 0;
-                Util::HashCombine(seed, key.Width, key.Height, key.PixelFormat, key.InitialState, key.Usage);
+                Util::HashCombine(seed, key.Width, key.Height, key.PixelFormat, key.InitialState, key.Usage, key.Samples);
                 return seed;
             }
         };

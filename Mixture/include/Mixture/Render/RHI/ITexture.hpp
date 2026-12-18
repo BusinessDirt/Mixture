@@ -61,7 +61,7 @@ namespace Mixture::RHI
          * @brief Debug name for the texture.
          */
         std::string_view DebugName = "Unnamed Texture";
-        // MipLevels, IsRenderTarget, etc. can be added later
+        uint32_t Samples = 1;
 
         bool operator==(const TextureDesc& other) const
         {
@@ -69,7 +69,7 @@ namespace Mixture::RHI
                    Height == other.Height &&
                    PixelFormat == other.PixelFormat &&
                    InitialState == other.InitialState &&
-                   Usage == other.Usage;
+                   Usage == other.Usage && Samples == other.Samples;
         }
     };
 
@@ -101,6 +101,7 @@ namespace Mixture::RHI
          * @return The Format enum value.
          */
         virtual Format GetFormat() const = 0;
+        virtual uint32_t GetSampleCount() const { return 1; }
 
         /**
          * @brief Retrieves the debug name of the texture.

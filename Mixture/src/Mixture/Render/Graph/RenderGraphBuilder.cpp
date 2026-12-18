@@ -58,8 +58,26 @@ namespace Mixture
         if (!info.Handle.IsValid())
             throw std::out_of_range("RenderGraphBuilder::Write received an invalid attachment handle");
 
+        const auto& desc = m_Graph.GetTextureDesc(info.Handle);
+        if (info.ResolveOnly || (m_Samples && m_Samples != desc.Samples))
+            throw std::invalid_argument("Invalid attachment or inconsistent sample counts");
+        if (info.Resolve.IsValid())
+        {
+            const auto& target = m_Graph.GetTextureDesc(info.Resolve);
+            if (desc.Samples <= 1 || target.Samples != 1 || !RHI::IsBlendable(desc.PixelFormat)
+                || desc.PixelFormat != target.PixelFormat || desc.Width != target.Width || desc.Height != target.Height)
+                throw std::invalid_argument("Resolve requires a matching single-sample color texture");
+        }
+        m_Samples = desc.Samples;
         m_PassNode.Writes.push_back(info);
-        const RHI::TextureDesc& desc = m_Graph.GetTextureDesc(info.Handle);
+        if (info.Resolve.IsValid())
+        {
+            RGAttachmentInfo resolve;
+            resolve.Handle = info.Resolve;
+            resolve.ResolveOnly = true;
+            m_PassNode.Writes.push_back(resolve);
+            m_Graph.AddTextureUsage(info.Resolve, RHI::TextureUsage::ColorAttachment);
+        }
 
         if (RHI::IsDepthFormat(desc.PixelFormat))
         {
@@ -116,6 +134,7 @@ namespace Mixture
             return nullptr;
         }
 
+        desc.Samples = m_Samples ? m_Samples : 1;
         desc.ColorAttachmentFormats = m_CurrentColorFormats;
         desc.DepthAttachmentFormat = m_CurrentDepthFormat;
 

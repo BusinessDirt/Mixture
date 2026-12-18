@@ -159,6 +159,107 @@ namespace Mixture::Tests
         EXPECT_FALSE(device->CreateShader(Source.data(), Source.size(), stage, {}, {}));
     }
 
+    TEST(MetalGraphicsTestsAdvanced, SeparateStreamsStencilAndResolve)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto device = CreateRef<Metal::Device>();
+        if (!device->GetHandle()) GTEST_SKIP() << "Metal unavailable";
+        constexpr std::string_view code = R"(
+            #include <metal_stdlib>
+            using namespace metal;
+            struct In { float2 p [[attribute(0)]]; float4 c [[attribute(1)]]; };
+            struct Out { float4 p [[position]]; float4 c; };
+            vertex Out streams(In v [[stage_in]]) { return {float4(v.p, 0, 1), v.c}; }
+            fragment float4 paint(Out v [[stage_in]]) { return v.c; }
+        )";
+        ShaderReflectionData reflection;
+        reflection.EntryPoints[RHI::ShaderStage::Vertex] = "streams";
+        reflection.EntryPoints[RHI::ShaderStage::Fragment] = "paint";
+        reflection.InputAttributes = { { "position", 0, RHI::Format::R32G32_FLOAT, 8, 0 },
+            { "color", 1, RHI::Format::R32G32B32A32_FLOAT, 16, 0 } };
+        auto shader = [&](RHI::ShaderStage stage) {
+            return device->CreateShader(code.data(), code.size(), stage, { 2, 1, stage }, reflection);
+        };
+        auto vertex = shader(RHI::ShaderStage::Vertex);
+        auto fragment = shader(RHI::ShaderStage::Fragment);
+        ASSERT_TRUE(vertex && fragment);
+        constexpr float positions[] = { -1, -1, 3, -1, -1, 3 };
+        constexpr float colors[] = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 };
+        constexpr float black[] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+        auto stream = [&](const auto& data) {
+            return device->CreateBuffer({ sizeof(data), RHI::BufferUsage::Vertex }, std::as_bytes(std::span(data)));
+        };
+        auto xy = stream(positions), green = stream(colors), mask = stream(black);
+        ASSERT_TRUE(xy && green && mask);
+        RHI::TextureDesc color;
+        color.Width = color.Height = 4;
+        color.Usage = RHI::TextureUsage::ColorAttachment;
+        auto target = device->CreateTexture(color, {});
+        ASSERT_TRUE(target);
+        RHI::PipelineDesc desc;
+        desc.VertexShader = vertex.get();
+        desc.FragmentShader = fragment.get();
+        desc.VertexBindings = { 0, 1 };
+        desc.Rasterizer.cullMode = RHI::CullMode::None;
+        desc.ColorAttachmentFormats = { color.PixelFormat };
+        desc.DepthStencil.depthTest = desc.DepthStencil.depthWrite = false;
+        desc.DepthStencil.stencilTest = true;
+        desc.DepthStencil.stencilReference = 1;
+        desc.DepthAttachmentFormat = RHI::Format::D32_FLOAT;
+        EXPECT_FALSE(device->CreatePipeline(desc));
+        desc.DepthAttachmentFormat = RHI::Format::D32_FLOAT_S8_UINT;
+        const auto count = device->ChooseSamples(4, desc.ColorAttachmentFormats, desc.DepthAttachmentFormat);
+        ASSERT_GT(count, 1u);
+        for (auto samples : { 1u, count })
+        {
+            desc.Samples = color.Samples = samples;
+            auto output = samples == 1 ? target : device->CreateTexture(color, {});
+            auto depth = color;
+            depth.PixelFormat = desc.DepthAttachmentFormat;
+            depth.Usage = RHI::TextureUsage::DepthStencilAttachment;
+            auto stencil = device->CreateTexture(depth, {});
+            ASSERT_TRUE(output && stencil);
+            desc.DepthStencil.replaceOnPass = true;
+            desc.DepthStencil.stencilCompareOp = RHI::CompareOp::Always;
+            auto write = device->CreatePipeline(desc);
+            desc.DepthStencil.replaceOnPass = false;
+            desc.DepthStencil.stencilCompareOp = RHI::CompareOp::Equal;
+            auto test = device->CreatePipeline(desc);
+            ASSERT_TRUE(write && test);
+            RHI::RenderingInfo pass;
+            auto& attachment = pass.ColorAttachments.emplace_back();
+            attachment.Image = output.get();
+            if (samples > 1) attachment.Resolve = target.get();
+            RHI::RenderingAttachment ds;
+            ds.Image = stencil.get();
+            pass.DepthAttachment = &ds;
+            RenderStats stats;
+            Metal::CommandList commands(device->GetCommandQueue());
+            commands.SetStats(stats);
+            commands.Begin();
+            commands.BeginRendering(pass);
+            commands.BindPipeline(write.get());
+            commands.BindVertexBuffer(xy.get(), 0);
+            commands.BindVertexBuffer(mask.get(), 1);
+            commands.SetScissor(0, 0, 2, 4);
+            commands.Draw(3, 1, 0, 0);
+            commands.BindPipeline(test.get());
+            commands.BindVertexBuffer(green.get(), 1);
+            commands.SetScissor(0, 0, 4, 4);
+            commands.Draw(3, 1, 0, 0);
+            commands.EndRendering();
+            commands.End();
+            commands.GetCommandBuffer()->waitUntilCompleted();
+            ASSERT_EQ(commands.GetCommandBuffer()->status(), MTL::CommandBufferStatusCompleted);
+            using Pixel = std::array<uint8_t, 4>;
+            std::array<Pixel, 16> pixels{};
+            auto* texture = static_cast<Metal::Texture*>(target.get())->GetHandle();
+            texture->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0);
+            for (size_t i = 0; i < pixels.size(); ++i)
+                EXPECT_EQ(pixels[i], (i % 4 < 2 ? Pixel{ 0, 255, 0, 255 } : Pixel{ 0, 0, 0, 255 }));
+        }
+    }
+
     TEST_P(MetalGraphicsTests, SampleWithDepthTest)
     {
         RHI::TextureDesc color;

@@ -45,6 +45,9 @@ namespace Mixture::RHI
          */
         float DepthClearValue = 1.0f;
         uint8_t StencilClearValue = 0;
+
+        /** Borrowed single-sample color target, already transitioned to color attachment state. */
+        ITexture* Resolve = nullptr;
     };
 
     /**
@@ -82,6 +85,29 @@ namespace Mixture::RHI
          */
         uint32_t RenderAreaHeight = 0;
     };
+
+    /** Reject mismatched attachments before starting a native encoder. */
+    inline bool ValidAttachments(const RenderingInfo& info)
+    {
+        const auto* depth = info.DepthAttachment ? info.DepthAttachment->Image : nullptr;
+        if (info.DepthAttachment && (!depth || info.DepthAttachment->Resolve || !IsDepthFormat(depth->GetFormat())))
+            return false;
+        uint32_t samples = depth ? depth->GetSampleCount() : 0;
+        for (const auto& attachment : info.ColorAttachments)
+        {
+            auto* image = attachment.Image;
+            if (!image || IsDepthFormat(image->GetFormat()) || (samples && samples != image->GetSampleCount()))
+                return false;
+            samples = image->GetSampleCount();
+            if (auto* target = attachment.Resolve)
+            {
+                if (samples <= 1 || target->GetSampleCount() != 1 || image->GetFormat() != target->GetFormat()
+                    || !IsBlendable(image->GetFormat()) || image->GetWidth() != target->GetWidth()
+                    || image->GetHeight() != target->GetHeight()) return false;
+            }
+        }
+        return true;
+    }
 
     /**
      * Interface for a command list.

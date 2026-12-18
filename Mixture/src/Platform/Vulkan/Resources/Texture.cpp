@@ -15,6 +15,7 @@ namespace Mixture::Vulkan
           m_Usage(spec.Usage), m_DebugName(spec.DebugName), m_OwnsImage(true)
     {
         if (!m_Device) throw std::invalid_argument("Texture requires an owning device");
+        m_Samples = spec.Samples;
         if (!data.empty()) m_Usage |= RHI::TextureUsage::TransferDestination;
         Invalidate();
 
@@ -156,7 +157,7 @@ namespace Mixture::Vulkan
         imageInfo.extent.depth = 1;
         imageInfo.mipLevels = 1;
         imageInfo.arrayLayers = 1;
-        imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imageInfo.samples = static_cast<VkSampleCountFlagBits>(m_Samples);
         imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         imageInfo.usage = static_cast<VkImageUsageFlags>(MapTextureUsage(m_Usage));
 

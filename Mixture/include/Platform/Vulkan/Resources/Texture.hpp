@@ -50,6 +50,7 @@ namespace Mixture::Vulkan
         // ITexture Interface
         uint32_t GetWidth() const override { return m_Width; }
         uint32_t GetHeight() const override { return m_Height; }
+        uint32_t GetSampleCount() const override { return m_Samples; }
         RHI::Format GetFormat() const override { return m_Format; }
         std::string_view GetDebugName() const override { return m_DebugName; }
 
@@ -86,6 +87,7 @@ namespace Mixture::Vulkan
         Ref<Device> m_Device;
         uint32_t m_Width = 0;
         uint32_t m_Height = 0;
+        uint32_t m_Samples = 1;
         RHI::Format m_Format;
         RHI::TextureUsage m_Usage = RHI::TextureUsage::None;
         std::string_view m_DebugName;

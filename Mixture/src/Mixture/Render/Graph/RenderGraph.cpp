@@ -456,6 +456,7 @@ namespace Mixture
             append(node.TextureDesc.PixelFormat);
             append(node.TextureDesc.InitialState);
             append(node.TextureDesc.Usage);
+            append(node.TextureDesc.Samples);
             append(node.BufferDesc.Size);
             append(node.BufferDesc.Usage);
         }
@@ -473,6 +474,8 @@ namespace Mixture
             for (const auto& write : pass.Writes)
             {
                 append(write.Handle.ID);
+                append(write.Resolve.ID);
+                append(write.ResolveOnly);
                 append(write.LoadOp);
                 append(write.StoreOp);
             }
@@ -604,6 +607,7 @@ namespace Mixture
 
                 for (const auto& write : pass.Writes)
                 {
+                    if (write.ResolveOnly) continue;
                     // Look up the actual RHI Texture from the handle
                     auto texture = m_Registry.GetTexture(write.Handle);
 
@@ -616,6 +620,8 @@ namespace Mixture
                     // Copy Clear Color
                     memcpy(attachment.ClearColor, write.ClearColor, sizeof(float) * 4);
                     attachment.DepthClearValue = write.DepthClearValue;
+                    attachment.StencilClearValue = write.StencilClearValue;
+                    if (write.Resolve.IsValid()) attachment.Resolve = m_Registry.GetTexture(write.Resolve);
 
                     // Sort into Color vs Depth
                     if (IsDepthFormat(texture->GetFormat()))
@@ -680,6 +686,7 @@ namespace Mixture
         node.TextureDesc.Width = resource->GetWidth();
         node.TextureDesc.Height = resource->GetHeight();
         node.TextureDesc.PixelFormat = resource->GetFormat();
+        node.TextureDesc.Samples = resource->GetSampleCount();
         node.TextureDesc.InitialState = RHI::ResourceState::Undefined; // We don't track external state yet
 
         node.ExternalTexture = resource;

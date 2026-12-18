@@ -698,6 +698,28 @@ namespace Mixture::Tests
         std::filesystem::remove_all(directory, error);
     }
 
+    TEST(RenderGraphTests, DeclaresResolveAsIndependentWrite)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        RGPassNode pass;
+        RenderGraphBuilder builder(graph, pass);
+        RHI::TextureDesc desc;
+        desc.Usage = RHI::TextureUsage::ColorAttachment;
+        auto target = builder.CreateTexture("Resolved", desc);
+        desc.Samples = 4;
+        auto write = AttachmentWrite(builder.CreateTexture("MSAA", desc));
+        write.Resolve = write.Handle;
+        EXPECT_THROW(builder.Write(write), std::invalid_argument);
+        EXPECT_TRUE(pass.Writes.empty());
+        write.Resolve = target;
+        builder.Write(write);
+        ASSERT_EQ(pass.Writes.size(), 2u);
+        EXPECT_TRUE(pass.Writes[1].ResolveOnly);
+        EXPECT_EQ(pass.Writes[1].Handle, target);
+        EXPECT_THROW(builder.Write(target), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, PacksVertexStreamsIndependently)
     {
         ShaderReflectionData reflection;

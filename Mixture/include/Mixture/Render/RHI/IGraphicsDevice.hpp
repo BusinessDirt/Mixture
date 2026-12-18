@@ -1,5 +1,7 @@
 #pragma once
 
+#include <bit>
+
 /**
  * @file IGraphicsDevice.hpp
  * @brief Interface for the graphics device, acting as a factory for resources.
@@ -45,6 +47,9 @@ namespace Mixture::RHI
 
     inline bool IsTextureUploadValid(const TextureDesc& desc, std::span<const std::byte> data)
     {
+        if (desc.Samples != 1 && (!data.empty() || !std::has_single_bit(desc.Samples) || desc.Samples > 64
+            || (desc.Usage != TextureUsage::ColorAttachment && desc.Usage != TextureUsage::DepthStencilAttachment)))
+            return false;
         const auto requiredSize = GetTextureUploadSize(desc);
         return requiredSize && (data.empty() || data.size() == *requiredSize);
     }
@@ -59,6 +64,20 @@ namespace Mixture::RHI
          * Virtual destructor.
          */
         virtual ~IGraphicsDevice() = default;
+
+        /** Bit mask of supported attachment sample counts. Legacy devices are single-sampled. */
+        virtual uint32_t AttachmentSamples(Format) const { return 1; }
+
+        /** Largest common count no higher than requested, or zero when incompatible. */
+        uint32_t ChooseSamples(uint32_t requested, std::span<const Format> colors, Format depth) const
+        {
+            uint32_t mask = 127;
+            for (auto format : colors) mask &= AttachmentSamples(format);
+            if (depth != Format::Undefined) mask &= AttachmentSamples(depth);
+            for (uint32_t count = 64; count; count >>= 1)
+                if (count <= requested && (mask & count)) return count;
+            return 0;
+        }
 
         // ---------------------------------------------------------------------
         // Resource Creation (Factory Methods)

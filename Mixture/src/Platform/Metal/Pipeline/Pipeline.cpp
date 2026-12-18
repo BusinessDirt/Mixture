@@ -212,6 +212,7 @@ namespace Mixture::Metal
         ReflectPipeline(desc);
 
         auto* vertShader = static_cast<Shader*>(desc.VertexShader);
+        pipeDesc->setRasterSampleCount(desc.Samples);
         pipeDesc->setVertexFunction(vertShader->GetFunction());
 
         const auto layout = RHI::BuildVertexLayout(desc, m_ReflectionData);

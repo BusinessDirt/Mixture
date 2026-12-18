@@ -15,6 +15,7 @@ namespace Mixture {
         key.Rasterizer = desc.Rasterizer;
         key.DepthStencil = desc.DepthStencil;
         key.Blend = desc.Blend;
+        key.Samples = desc.Samples;
         key.VertexBindings = desc.VertexBindings;
         key.Topology = desc.Topology;
         key.ColorAttachmentFormats = desc.ColorAttachmentFormats;
@@ -86,6 +87,7 @@ namespace Mixture {
             desc.Rasterizer = key.Rasterizer;
             desc.DepthStencil = key.DepthStencil;
             desc.Blend = key.Blend;
+            desc.Samples = key.Samples;
             desc.VertexBindings = key.VertexBindings;
             desc.Topology = key.Topology;
             desc.ColorAttachmentFormats = key.ColorAttachmentFormats;

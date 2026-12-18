@@ -153,10 +153,9 @@ namespace Mixture::Vulkan
         rasterizer.frontFace = EnumMapper::MapFrontFace(desc.Rasterizer.frontFace);
         rasterizer.depthBiasEnable = VK_FALSE;
 
-        // TODO: add Multisampling support
         vk::PipelineMultisampleStateCreateInfo multisampling;
         multisampling.sampleShadingEnable = VK_FALSE;
-        multisampling.rasterizationSamples = vk::SampleCountFlagBits::e1;
+        multisampling.rasterizationSamples = static_cast<vk::SampleCountFlagBits>(desc.Samples);
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil;
         depthStencil.depthTestEnable = desc.DepthStencil.depthTest;

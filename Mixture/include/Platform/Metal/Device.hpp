@@ -66,6 +66,7 @@ namespace Mixture::Metal
          * @param initialData Optional pointer to raw pixel data.
          * @return Ref<RHI::ITexture> The created texture.
          */
+        uint32_t AttachmentSamples(RHI::Format format) const override;
         Ref<RHI::ITexture> CreateTexture(const RHI::TextureDesc& desc,
             std::span<const std::byte> initialData = {}) override;
 

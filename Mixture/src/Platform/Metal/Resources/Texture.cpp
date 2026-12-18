@@ -33,7 +33,13 @@ namespace Mixture::Metal
         if (storage) usage |= MTL::TextureUsageShaderRead | MTL::TextureUsageShaderWrite;
         texDesc->setUsage(usage);
         texDesc->setHazardTrackingMode(MTL::HazardTrackingModeTracked);
-        if (depth) texDesc->setStorageMode(MTL::StorageModePrivate);
+        m_Samples = desc.Samples;
+        if (m_Samples > 1)
+        {
+            texDesc->setTextureType(MTL::TextureType2DMultisample);
+            texDesc->setSampleCount(m_Samples);
+        }
+        if (depth || m_Samples > 1) texDesc->setStorageMode(MTL::StorageModePrivate);
         m_Texture = m_Device->GetHandle()->newTexture(texDesc);
         if (!m_Texture)
         {

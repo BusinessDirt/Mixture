@@ -97,10 +97,11 @@ namespace Mixture::RHI
 
         /** Binding indexed by shader location. Empty packs all attributes in stream zero. */
         Vector<uint32_t> VertexBindings;
+        uint32_t Samples = 1;
 
         bool operator==(const PipelineDesc& other) const
         {
-            return VertexBindings == other.VertexBindings && VertexShader == other.VertexShader &&
+            return Samples == other.Samples && VertexBindings == other.VertexBindings && VertexShader == other.VertexShader &&
                    FragmentShader == other.FragmentShader &&
                    Rasterizer == other.Rasterizer &&
                    DepthStencil == other.DepthStencil &&

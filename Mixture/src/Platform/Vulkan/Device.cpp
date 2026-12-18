@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include "Platform/Vulkan/Device.hpp"
+#include "Platform/Vulkan/EnumMapper.hpp"
 
 #include "Platform/Vulkan/Resources/Texture.hpp"
 #include "Platform/Vulkan/Resources/Buffer.hpp"
@@ -136,9 +137,22 @@ namespace Mixture::Vulkan
         return CreateRef<Buffer>(shared_from_this(), desc, initialData);
     }
 
+    uint32_t Device::AttachmentSamples(RHI::Format format) const
+    {
+        const auto native = EnumMapper::MapFormat(format);
+        if (native == vk::Format::eUndefined) return 0;
+        const auto usage = RHI::IsDepthFormat(format) ? vk::ImageUsageFlagBits::eDepthStencilAttachment
+            : vk::ImageUsageFlagBits::eColorAttachment;
+        vk::ImageFormatProperties properties;
+        const auto result = m_PhysicalDevice->GetHandle().getImageFormatProperties(native, vk::ImageType::e2D,
+            vk::ImageTiling::eOptimal, usage, {}, &properties);
+        return result == vk::Result::eSuccess ? static_cast<uint32_t>(properties.sampleCounts) : 0;
+    }
+
     Ref<RHI::ITexture> Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData)
     {
-        if (!RHI::IsTextureUploadValid(desc, initialData))
+        if (!RHI::IsTextureUploadValid(desc, initialData)
+            || (desc.Samples > 1 && !(AttachmentSamples(desc.PixelFormat) & desc.Samples)))
         {
             OPAL_ERROR("Core/Vulkan", "Rejected texture '{}' with invalid dimensions, format, or initial-data length", desc.DebugName);
             return nullptr;
@@ -148,6 +162,11 @@ namespace Mixture::Vulkan
 
     Ref<RHI::IPipeline> Device::CreatePipeline(const RHI::PipelineDesc& desc)
     {
+        if (!desc.Samples || ChooseSamples(desc.Samples, desc.ColorAttachmentFormats, desc.DepthAttachmentFormat) != desc.Samples)
+        {
+            OPAL_ERROR("Core/Render", "Unsupported sample count {} for pipeline '{}'", desc.Samples, desc.DebugName);
+            return nullptr;
+        }
         return CreateRef<Pipeline>(shared_from_this(), desc);
     }
 }

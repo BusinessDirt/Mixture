@@ -109,6 +109,7 @@ namespace Mixture
         RGPassNode& m_PassNode;
 
         Vector<RHI::Format> m_CurrentColorFormats;
+        uint32_t m_Samples = 0;
         RHI::Format m_CurrentDepthFormat = RHI::Format::Undefined;
     };
 }

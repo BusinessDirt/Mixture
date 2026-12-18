@@ -1,5 +1,6 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
+#include <stdexcept>
 #include "Platform/Metal/Command/CommandList.hpp"
 #include "Platform/Metal/Pipeline/Pipeline.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
@@ -35,6 +36,8 @@ namespace Mixture::Metal
 
     void CommandList::BeginRendering(const RHI::RenderingInfo& info)
     {
+        if (!RHI::ValidAttachments(info))
+            throw std::invalid_argument("Invalid depth, sample count or color resolve attachment");
         if (!m_CommandBuffer) return;
 
         MTL::RenderPassDescriptor* passDesc = MTL::RenderPassDescriptor::renderPassDescriptor();
@@ -48,7 +51,13 @@ namespace Mixture::Metal
                 MTL::RenderPassColorAttachmentDescriptor* ca = passDesc->colorAttachments()->object(i++);
                 ca->setTexture(tex->GetHandle());
                 ca->setLoadAction(EnumMapper::MapLoadOp(colorAtt.LoadOp));
-                ca->setStoreAction(EnumMapper::MapStoreOp(colorAtt.StoreOp));
+                if (colorAtt.Resolve)
+                {
+                    ca->setResolveTexture(static_cast<Texture*>(colorAtt.Resolve)->GetHandle());
+                    ca->setStoreAction(colorAtt.StoreOp == RHI::StoreOp::Store
+                        ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
+                }
+                else ca->setStoreAction(EnumMapper::MapStoreOp(colorAtt.StoreOp));
                 ca->setClearColor(MTL::ClearColor(colorAtt.ClearColor[0], colorAtt.ClearColor[1], colorAtt.ClearColor[2], colorAtt.ClearColor[3]));
             }
         }
