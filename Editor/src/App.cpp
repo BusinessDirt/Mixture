@@ -37,7 +37,7 @@ namespace Mixture
                     std::chrono::duration<double, std::milli>(Clock::now() - m_FirstUpdate).count());
             if (++m_Frames <= 120) return;
             m_Samples[m_Frames - 121] = { stats.FrameTimeMs, stats.GraphCompileMs,
-                stats.SystemRAMUsageMB, stats.DrawCalls, stats.RenderPassCount,
+                stats.HasSystemRAMUsage ? stats.SystemRAMUsageMB : -1.0f, stats.DrawCalls, stats.RenderPassCount,
                 stats.RenderCpuMs, app.GetContext().LastGpuMilliseconds(), stats.TransientAllocations };
             if (m_Frames != 120 + m_Samples.size()) return;
             for (const auto& sample : m_Samples)

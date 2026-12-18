@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 
 
+def peak_ram_mb(samples):
+    """The editor emits -1 for an unavailable sample. Zero is a valid reading."""
+    return max((value for value in samples if value >= 0), default=None)
+
+
 def parse_timestamp(output: str, marker: str) -> float:
     line = next((line for line in output.splitlines() if line.startswith(marker + " ")), None)
     if line is None:
@@ -57,7 +62,7 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
             "frame_ms": summary(frames), "compile_ms": summary(graph), "render_cpu_ms": summary(cpu),
             "gpu_ms": summary(gpu) if min(gpu) > 0 else None,
             "transient_allocations": sum(allocations),
-            "peak_ram_mb": max(ram), "median_draws": statistics.median(draws)}
+            "peak_ram_mb": peak_ram_mb(ram), "median_draws": statistics.median(draws)}
 
 
 if __name__ == "__main__":
