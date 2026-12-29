@@ -8,6 +8,8 @@
 #include "Mixture/Events/Event.hpp"
 #include "Mixture/Input/KeyCodes.hpp"
 
+#include <sstream>
+
 namespace Mixture
 {
 	/**
@@ -43,7 +45,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "KeyPressedEvent: " << m_KeyCode << " (repeat = " << m_IsRepeat << ")";
 			return ss.str();
 		}
@@ -63,7 +65,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "KeyReleasedEvent: " << m_KeyCode;
 			return ss.str();
 		}
@@ -81,7 +83,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "KeyTypedEvent: " << m_KeyCode;
 			return ss.str();
 		}

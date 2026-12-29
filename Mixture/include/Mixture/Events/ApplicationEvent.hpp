@@ -31,7 +31,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "FramebufferResizeEvent: " << m_Width << ", " << m_Height;
 			return ss.str();
 		}
@@ -63,7 +63,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "WindowResizeEvent: " << m_Width << ", " << m_Height;
 			return ss.str();
 		}
