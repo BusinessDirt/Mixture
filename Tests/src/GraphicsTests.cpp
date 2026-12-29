@@ -5,6 +5,17 @@
 
 namespace Mixture::Tests
 {
+    TEST(GraphicsTests, RejectBenchmarkWithoutRenderStats)
+    {
+        for (const auto* option : {"--benchmark", "--shared-grid", "--distinct-grid"})
+        {
+            EXPECT_STREQ(BenchmarkError(option, false), "Benchmarks require render statistics. Run the Release Editor.");
+            EXPECT_EQ(BenchmarkError(option, true), nullptr);
+        }
+        EXPECT_EQ(BenchmarkError("--no-ui", false), nullptr);
+        EXPECT_EQ(BenchmarkError("--smoke-test", false), nullptr);
+    }
+
     TEST(GraphicsTests, BenchmarkWindows)
     {
         for (int run = 0; run < 3; ++run)

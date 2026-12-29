@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace Mixture
 {
@@ -43,4 +44,13 @@ namespace Mixture
 	{
 		return benchmarkRequested || materialGridRequested;
 	}
+
+    /** Diagnose unsupported benchmark requests before constructing a graphics context. */
+    constexpr const char* BenchmarkError(std::string_view option, bool statisticsEnabled)
+    {
+        if (!statisticsEnabled && ShouldRunBenchmark(option == "--benchmark",
+                option == "--shared-grid" || option == "--distinct-grid"))
+            return "Benchmarks require render statistics. Run the Release Editor.";
+        return nullptr;
+    }
 } // namespace Mixture

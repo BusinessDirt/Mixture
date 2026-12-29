@@ -8,6 +8,7 @@
 #include "Panels/ViewportPanel.hpp"
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <chrono>
 
 namespace Mixture
@@ -133,9 +134,19 @@ namespace Mixture
 		desc.API = RHI::GraphicsAPI::Vulkan;
 #endif
 		desc.EnableImGui = true;
-		for (int i = 1; i < args.Count; ++i)
-			if (std::string_view(args[i]) == "--no-ui")
-				desc.EnableImGui = false;
+        for (int i = 1; i < args.Count; ++i)
+        {
+            const std::string_view option(args[i]);
+#if defined(OPAL_DIST)
+            if (const auto* error = BenchmarkError(option, false))
+            {
+                std::fprintf(stderr, "%s\n", error);
+                std::exit(EXIT_FAILURE);
+            }
+#endif
+            if (option == "--no-ui")
+                desc.EnableImGui = false;
+        }
 		desc.Args = args;
 
 		const auto app = new ExampleApp(desc);
