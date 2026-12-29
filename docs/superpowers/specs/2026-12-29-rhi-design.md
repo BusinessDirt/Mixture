@@ -1,6 +1,6 @@
 # Mixture RHI design
 
-Draft for approval · 29 December 2026 · baseline 625173f
+Approved · 29 December 2026 · baseline 625173f
 
 ## Intent and audit
 
@@ -36,7 +36,7 @@ Select indexed tables or conventional bindings by device capabilities and matchi
 
 Keep native types inside backend and UI adapters. Cache pipeline, binding and dynamic state per list, invalidating on encoder or incompatible layout changes. Leave allocator sizes, task thresholds, native command buffer grouping and dispatch specialization to measured implementation choices.
 
-## Proposed scope for approval
+## Approved initial scope
 
 Start indexed binding with material-declared sampled textures and their samplers. Pin the full declared set. Buffers retain conventional bindings. Arbitrary GPU-generated indices are out of scope.
 
