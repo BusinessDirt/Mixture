@@ -121,7 +121,7 @@ namespace Mixture
 
 	bool AssetSerializer::TryLoadMetadata(const std::filesystem::path& assetPath, AssetMetadata& outMetadata)
 	{
-		std::lock_guard lock(MetadataSidecarMutex());
+		std::scoped_lock lock(MetadataSidecarMutex());
 		auto parsed = DecodeMetadata(assetPath, GetMetadataPath(assetPath));
 		if (!parsed)
 			return false;
@@ -132,7 +132,7 @@ namespace Mixture
 	bool AssetSerializer::ResolveMetadata(const std::filesystem::path& path, AssetType type, AssetMetadata& result)
 	{
 		// Cold requests for the same asset must agree on one ID before registration.
-		std::lock_guard lock(MetadataSidecarMutex());
+		std::scoped_lock lock(MetadataSidecarMutex());
 		if (HasMetadata(path))
 		{
 			auto existing = DecodeMetadata(path, GetMetadataPath(path));
@@ -152,7 +152,7 @@ namespace Mixture
 
 	bool AssetSerializer::WriteMetadata(const AssetMetadata& metadata)
 	{
-		std::lock_guard lock(MetadataSidecarMutex());
+		std::scoped_lock lock(MetadataSidecarMutex());
 		return WriteMetadataFile(metadata);
 	}
 } // namespace Mixture

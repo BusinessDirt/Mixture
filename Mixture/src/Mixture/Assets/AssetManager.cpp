@@ -8,12 +8,13 @@
 
 #include <fstream>
 #include <limits>
+#include <mutex>
 
 namespace Mixture
 {
 	void AssetManager::Init(Scope<IAssetExecutor> executor)
 	{
-		std::lock_guard<std::mutex> lifecycleLock(m_LifecycleMutex);
+		std::scoped_lock lifecycleLock(m_LifecycleMutex);
 		if (m_Initialized)
 		{
 			OPAL_LOG_DEBUG("AssetManager", "Init ignored because the service is already running.");
@@ -32,7 +33,7 @@ namespace Mixture
 		if (!executor)
 			executor = IAssetExecutor::Create();
 		{
-			std::lock_guard lock(m_CacheMutex);
+			std::scoped_lock lock(m_CacheMutex);
 			m_Executor = std::move(executor);
 		}
 		m_Initialized = true;
@@ -41,7 +42,7 @@ namespace Mixture
 
 	void AssetManager::Shutdown()
 	{
-		std::lock_guard<std::mutex> lifecycleLock(m_LifecycleMutex);
+		std::scoped_lock lifecycleLock(m_LifecycleMutex);
 		if (!m_Initialized)
 			return;
 
@@ -53,7 +54,7 @@ namespace Mixture
 
 		Ref<IAssetExecutor> executor;
 		{
-			std::lock_guard lock(m_CacheMutex);
+			std::scoped_lock lock(m_CacheMutex);
 			executor = std::move(m_Executor);
 			m_LoadingAssets.clear();
 			m_Pending.clear();
@@ -62,11 +63,11 @@ namespace Mixture
 		}
 		executor->Shutdown();
 		{
-			std::lock_guard lock(m_CacheMutex);
+			std::scoped_lock lock(m_CacheMutex);
 			m_AssetCache.Clear();
 		}
 		{
-			std::lock_guard<std::mutex> lock(m_CallbackMutex);
+			std::scoped_lock lock(m_CallbackMutex);
 			m_ReloadCallbacks.clear();
 			m_Notifications.clear();
 		}
@@ -82,7 +83,7 @@ namespace Mixture
 	{
 		Ref<IAssetExecutor> executor;
 		{
-			std::lock_guard lock(m_CacheMutex);
+			std::scoped_lock lock(m_CacheMutex);
 			executor = m_Executor;
 		}
 		if (executor)
@@ -92,7 +93,7 @@ namespace Mixture
 
 	bool AssetManager::CancelLoad(UUID id)
 	{
-		std::lock_guard lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		DropPending(id);
 		return m_LoadingAssets.erase(id) != 0;
 	}
@@ -136,13 +137,13 @@ namespace Mixture
 
 	void AssetManager::SetCacheSize(size_t sizeInBytes)
 	{
-		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		m_AssetCache.SetMaxMemory(sizeInBytes);
 	}
 
 	AssetManager::ReloadCallbackHandle AssetManager::AddReloadCallback(AssetReloadCallback callback)
 	{
-		std::lock_guard<std::mutex> lock(m_CallbackMutex);
+		std::scoped_lock lock(m_CallbackMutex);
 		const ReloadCallbackHandle handle = m_NextReloadCallbackHandle++;
 		m_ReloadCallbacks.emplace(handle, std::move(callback));
 		return handle;
@@ -150,7 +151,7 @@ namespace Mixture
 
 	bool AssetManager::RemoveReloadCallback(ReloadCallbackHandle handle)
 	{
-		std::lock_guard<std::mutex> lock(m_CallbackMutex);
+		std::scoped_lock lock(m_CallbackMutex);
 		return m_ReloadCallbacks.erase(handle) != 0;
 	}
 
@@ -159,7 +160,7 @@ namespace Mixture
 		auto pending = CreateRef<LoadRequest>(std::move(request));
 		Ref<IAssetExecutor> executor;
 		{
-			std::lock_guard lock(m_CacheMutex);
+			std::scoped_lock lock(m_CacheMutex);
 			executor = m_Executor;
 			if (!executor)
 				return false;
@@ -214,7 +215,7 @@ namespace Mixture
 
 	bool AssetManager::IsCurrent(const Ref<LoadRequest>& request)
 	{
-		std::lock_guard lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		auto it = m_LoadingAssets.find(request->ID);
 		return it != m_LoadingAssets.end() && it->second == request;
 	}
@@ -271,13 +272,13 @@ namespace Mixture
 
 	Ref<IAsset> AssetManager::GetAssetFromCache(UUID id)
 	{
-		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		return m_AssetCache.Get(id);
 	}
 
 	bool AssetManager::IsAssetLoaded(UUID id)
 	{
-		std::lock_guard<std::mutex> lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		return m_AssetCache.Contains(id);
 	}
 
@@ -310,7 +311,7 @@ namespace Mixture
 
 		// Check Cache & Loading Map
 		{
-			std::lock_guard<std::mutex> lock(m_CacheMutex);
+			std::scoped_lock lock(m_CacheMutex);
 
 			// Check Cache
 			Ref<IAsset> cachedAsset = m_AssetCache.Get(metadata.ID);
@@ -410,7 +411,7 @@ namespace Mixture
 
 	void AssetManager::Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset)
 	{
-		std::lock_guard lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		auto it = m_LoadingAssets.find(request->ID);
 		if (it == m_LoadingAssets.end() || it->second != request)
 			return;
@@ -441,7 +442,7 @@ namespace Mixture
 
 	void AssetManager::SetUploader(AssetType type, PrepareUpload prepare)
 	{
-		std::lock_guard lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		if (prepare)
 			m_Uploaders[type] = std::move(prepare);
 		else
@@ -450,13 +451,13 @@ namespace Mixture
 
 	AssetManager::MemoryUsage AssetManager::GetMemoryUsage()
 	{
-		std::lock_guard lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		return {m_AssetCache.GetUsage(), m_PendingBytes};
 	}
 
 	void AssetManager::SetMemoryLimits(size_t resident, size_t pending)
 	{
-		std::lock_guard lock(m_CacheMutex);
+		std::scoped_lock lock(m_CacheMutex);
 		if (pending < m_PendingBytes)
 			throw std::invalid_argument("Pending uploads exceed new limit");
 		m_PendingLimit = pending;
@@ -469,7 +470,7 @@ namespace Mixture
 		{
 			Candidate candidate;
 			{
-				std::lock_guard lock(m_CacheMutex);
+				std::scoped_lock lock(m_CacheMutex);
 				if (m_Pending.empty())
 					break;
 				candidate = std::move(m_Pending.front());
@@ -479,7 +480,7 @@ namespace Mixture
 			const auto& request = candidate.Request;
 			PrepareUpload prepare;
 			{
-				std::lock_guard lock(m_CacheMutex);
+				std::scoped_lock lock(m_CacheMutex);
 				if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
 					prepare = it->second;
 			}
@@ -498,7 +499,7 @@ namespace Mixture
 			}
 
 			{
-				std::lock_guard lock(m_CacheMutex);
+				std::scoped_lock lock(m_CacheMutex);
 				m_PendingBytes -= candidate.Bytes;
 				auto it = m_LoadingAssets.find(request->ID);
 				if (it == m_LoadingAssets.end() || it->second != request)
@@ -515,7 +516,7 @@ namespace Mixture
 
 	void AssetManager::Notify(AssetType type, UUID id)
 	{
-		std::lock_guard lock(m_CallbackMutex);
+		std::scoped_lock lock(m_CallbackMutex);
 		if (m_ReloadCallbacks.empty())
 			return;
 		auto& pending = m_Notifications.emplace_back(Notification{type, id, {}});
@@ -527,7 +528,7 @@ namespace Mixture
 	{
 		Vector<Notification> ready;
 		{
-			std::lock_guard lock(m_CallbackMutex);
+			std::scoped_lock lock(m_CallbackMutex);
 			ready.swap(m_Notifications);
 		}
 		for (const auto& notification : ready)
@@ -536,7 +537,7 @@ namespace Mixture
 			{
 				AssetReloadCallback callback;
 				{
-					std::lock_guard lock(m_CallbackMutex);
+					std::scoped_lock lock(m_CallbackMutex);
 					auto it = m_ReloadCallbacks.find(handle);
 					if (it == m_ReloadCallbacks.end())
 						continue;

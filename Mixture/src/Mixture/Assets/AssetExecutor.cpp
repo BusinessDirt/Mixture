@@ -24,7 +24,7 @@ namespace Mixture
 			bool Submit(Job job) override
 			{
 				{
-					std::lock_guard lock(m_Mutex);
+					std::scoped_lock lock(m_Mutex);
 					if (m_Stopping || !job)
 						return false;
 					m_Jobs.push(std::move(job));
@@ -43,7 +43,7 @@ namespace Mixture
 			void Shutdown() override
 			{
 				{
-					std::lock_guard lock(m_Mutex);
+					std::scoped_lock lock(m_Mutex);
 					m_Stopping = true;
 				}
 				m_Ready.notify_one();
