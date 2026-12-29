@@ -1,0 +1,112 @@
+#pragma once
+
+#include "MaskedDraw.hpp"
+#include "Mixture/Render/SceneRenderer.hpp"
+#include <fstream>
+#include <iterator>
+#include "Mixture/Assets/Shaders/ShaderCompiler.hpp"
+#include "Mixture/Render/RHI/MaterialTable.hpp"
+
+namespace Mixture::Tests
+{
+    /** The same draw uses the second declared image before and after replacing the page. */
+    template<typename Submit>
+    void CheckMaterialDraw(RHI::IGraphicsDevice& device, RHI::GraphicsAPI api, Submit submit)
+    {
+        std::ifstream file("Assets/Shader/Default.slang");
+        ASSERT_TRUE(file.is_open());
+        const std::string source(std::istreambuf_iterator<char>{file}, {});
+        const float vertices[] = {-1, -1, 0, 0, 0, 1, 3, -1, 0, 0, 0, 1, -1, 3, 0, 0, 0, 1};
+        auto geometry = device.CreateBuffer({sizeof(vertices), RHI::BufferUsage::Vertex}, std::as_bytes(std::span(vertices)));
+        CameraData camera;
+        camera.ViewProjection = glm::mat4(1.0f);
+        camera.Position = glm::vec4(0, 0, 5, 1);
+        const SceneLightingData lights{};
+        auto makeUniform = [&](const auto& value)
+        {
+            return device.CreateBuffer({sizeof(value), RHI::BufferUsage::Uniform}, std::as_bytes(std::span(&value, 1)));
+        };
+        auto cameraBuffer = makeUniform(camera), lightBuffer = makeUniform(lights);
+        ASSERT_TRUE(geometry && cameraBuffer && lightBuffer);
+        ::testing::Test::RecordProperty("MaterialIndexing", device.SupportsMaterialIndexing() ? "tested" : "unavailable");
+        for (bool indexed : {false, true})
+        {
+            SCOPED_TRACE(indexed ? "Indexed" : "Conventional");
+            if (indexed && !device.SupportsMaterialIndexing())
+                continue;
+            const auto mode = indexed ? RHI::MaterialMode::Indexed : RHI::MaterialMode::Conventional;
+            const auto result = ShaderCompiler::CompileDetailed(std::string(indexed ? "#define MX_MATERIAL_MODE 2\n" :
+                                                                               "#define MX_MATERIAL_MODE 1\n") + source, api);
+            ASSERT_TRUE(result.Succeeded()) << result.Diagnostics;
+            ASSERT_EQ(result.Reflection.Material.Mode, mode);
+            auto incompatible = result.Reflection;
+            incompatible.Samplers.clear();
+            EXPECT_FALSE(incompatible.ValidMaterialLayout());
+            auto shader = [&](RHI::ShaderStage stage)
+            {
+                return device.CreateShader(result.Bytecode.data(), result.Bytecode.size(), stage,
+                                           {3, 1, stage, mode}, result.Reflection);
+            };
+            auto vertex = shader(RHI::ShaderStage::Vertex);
+            auto fragment = shader(RHI::ShaderStage::Fragment);
+            ASSERT_TRUE(vertex && fragment);
+            RHI::PipelineDesc desc;
+            desc.VertexShader = vertex.get();
+            desc.FragmentShader = fragment.get();
+            desc.Rasterizer.cullMode = RHI::CullMode::None;
+            desc.ColorAttachmentFormats = {RHI::Format::R8G8B8A8_UNORM};
+            desc.DepthStencil.depthTest = desc.DepthStencil.depthWrite = false;
+            auto pipeline = device.CreatePipeline(desc);
+            ASSERT_TRUE(pipeline);
+            RHI::TextureDesc color;
+            color.Width = color.Height = 4;
+            color.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::TransferSource;
+            auto target = device.CreateTexture(color, {});
+            const Pixel red{255, 0, 0, 255};
+            const Pixel green{0, 255, 0, 255};
+            auto a = device.CreateTexture({}, std::as_bytes(std::span(red)));
+            auto b = device.CreateTexture({}, std::as_bytes(std::span(green)));
+            ASSERT_TRUE(target && a && b);
+            RHI::MaterialTable table(2);
+            auto first = table.Publish({a, b}, 1);
+            const auto original = table.Pin(first);
+            RHI::MaterialSnapshot replacement;
+            MaterialData surface;
+            surface.MapIndex = original.Index();
+            auto uniform = makeUniform(surface);
+            surface.MapIndex = 0;
+            auto firstUniform = makeUniform(surface);
+            ASSERT_TRUE(uniform && firstUniform);
+            RHI::RenderingInfo pass;
+            pass.ColorAttachments.emplace_back().Image = target.get();
+            pass.RenderAreaWidth = pass.RenderAreaHeight = 4;
+            std::array<Pixel, 16> pixels{};
+            submit(pass, *target, pixels, [&](RHI::ICommandList& list)
+            {
+                list.BeginRendering(pass);
+                list.SetViewport(0, 0, 4, 4);
+                list.BindPipeline(pipeline.get());
+                list.BindVertexBuffer(geometry.get(), 0);
+                list.SetUniformBuffer(0, cameraBuffer.get(), 0);
+                list.SetUniformBuffer(0, lightBuffer.get(), 2);
+                list.SetUniformBuffer(0, uniform.get(), 1);
+                const glm::mat4 model(1.0f);
+                list.PushConstants(pipeline.get(), RHI::ShaderStage::Vertex, &model, sizeof(model));
+                list.SetScissor(0, 0, 1, 4);
+                list.BindMaterial(original);
+                list.Draw(3, 1, 0, 0);
+                list.SetScissor(1, 0, 1, 4);
+                list.SetUniformBuffer(0, firstUniform.get(), 1);
+                list.BindMaterial(original.Select(0));
+                list.Draw(3, 1, 0, 0);
+                replacement = table.Pin(table.Replace(first, {b, a}, 1));
+                list.SetUniformBuffer(0, uniform.get(), 1);
+                list.SetScissor(2, 0, 2, 4);
+                list.BindMaterial(replacement);
+                list.Draw(3, 1, 0, 0);
+            });
+            for (size_t i = 0; i < pixels.size(); ++i)
+                EXPECT_EQ(pixels[i], (i % 4 == 0 ? Pixel{0, 20, 0, 255} : Pixel{20, 0, 0, 255}));
+        }
+    }
+}

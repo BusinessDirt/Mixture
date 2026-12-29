@@ -23,6 +23,7 @@ namespace Mixture::Vulkan
 	class Device : public RHI::IGraphicsDevice, public std::enable_shared_from_this<Device>
 	{
 	public:
+        bool SupportsMaterialIndexing() const override;
 		/**
 		 * @brief Constructor.
 		 *
@@ -129,6 +130,7 @@ namespace Mixture::Vulkan
         mutable std::mutex m_QueueMutex;
         mutable RHI::CompletionFrontier m_Completion;
         mutable std::vector<Submission> m_Submissions;
+        bool m_MaterialIndexing = false;
         std::vector<vk::Queue> m_Queues;
 
 		Ref<Instance> m_Instance;

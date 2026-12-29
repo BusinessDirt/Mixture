@@ -18,7 +18,12 @@
 
 namespace Mixture::Vulkan
 {
-	Device::Device(Ref<Instance> instance, Ref<PhysicalDevice> physicalDevice)
+	bool Device::SupportsMaterialIndexing() const
+    {
+        return m_MaterialIndexing;
+    }
+
+    Device::Device(Ref<Instance> instance, Ref<PhysicalDevice> physicalDevice)
 		: m_Instance(std::move(instance)), m_PhysicalDevice(std::move(physicalDevice))
 	{
 		if (!m_Instance || !m_PhysicalDevice)
@@ -71,6 +76,12 @@ namespace Mixture::Vulkan
 												 availableDynamicRendering.dynamicRendering, availableBufferDeviceAddress.bufferDeviceAddress))
 			throw std::runtime_error("Selected Vulkan device is missing required anisotropy, dynamic-rendering, or buffer-address features");
 
+        const auto& limits = m_PhysicalDevice->GetProperties().limits;
+        m_MaterialIndexing = availableFeatures.features.shaderSampledImageArrayDynamicIndexing &&
+                             limits.maxBoundDescriptorSets >= 4 &&
+                             limits.maxPerStageDescriptorSampledImages >= RHI::MaterialPageSize &&
+                             limits.maxPerStageDescriptorSamplers >= RHI::MaterialPageSize;
+        deviceFeatures.shaderSampledImageArrayDynamicIndexing = m_MaterialIndexing;
         if (queueFamilies.size() > RHI::CompletionSet::Capacity)
             throw std::runtime_error("Vulkan queue count exceeds RHI tracking capacity");
         m_Queues.reserve(queueFamilies.size());

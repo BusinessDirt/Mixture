@@ -7,6 +7,7 @@
 #include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string>
+#include <span>
 
 namespace Mixture
 {
@@ -51,6 +52,14 @@ namespace Mixture
 		cubeMaterial->SetAlbedoColor({0.18f, 0.48f, 0.92f, 1.0f});
 		cubeMaterial->SetMetallic(0.2f);
 		cubeMaterial->SetRoughness(0.32f);
+        if (m_SmokeTest)
+        {
+            // Exercise the scene's material shader across reload without tinting the cube.
+            const uint32_t white = 0xffffffffu;
+            auto image = Application::Get().GetContext().GetDevice().CreateTexture({}, std::as_bytes(std::span(&white, 1)));
+            RHI::MaterialTable maps(1);
+            cubeMaterial->SetAlbedoMaps(maps.Pin(maps.Publish({image}, 0)));
+        }
 
 		// Create 3D Cube primitive vertex buffer (36 vertices - 6 faces)
 		Vertex cubeVertices[] = {

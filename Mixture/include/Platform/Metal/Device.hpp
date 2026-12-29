@@ -17,6 +17,7 @@ namespace Mixture::Metal
 	class Device : public RHI::IGraphicsDevice, public std::enable_shared_from_this<Device>
 	{
 	public:
+        bool SupportsMaterialIndexing() const override;
 		/**
 		 * @brief Constructor.
 		 */

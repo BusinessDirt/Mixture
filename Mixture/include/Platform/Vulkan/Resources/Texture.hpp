@@ -100,6 +100,12 @@ namespace Mixture::Vulkan
 		 */
 		vk::DescriptorImageInfo GetDescriptorInfo() const;
 
+        bool CanSample(const Device& device) const
+        {
+            return m_Device.get() == &device && m_ImageView && m_Sampler &&
+                   RHI::HasUsage(m_Usage, RHI::TextureUsage::Sampled);
+        }
+
 		/**
 		 * @brief Invalidates and releases the texture resources (if owned).
 		 */

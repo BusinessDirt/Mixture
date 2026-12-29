@@ -1,4 +1,5 @@
 #include "MaskedDraw.hpp"
+#include "MaterialDraw.hpp"
 #include "FrameRecovery.hpp"
 #include "ComputeCopyChain.hpp"
 #include "Mixture/Core/Application.hpp"
@@ -285,7 +286,7 @@ namespace Mixture::Tests
 								  &readback.Memory, &mapped),
 				  VK_SUCCESS);
 		ASSERT_NE(mapped.pMappedData, nullptr);
-		CheckMaskedDraw(device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
+		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode)
 						{
             // This readback pass has no presentation dependency.
             RenderStats stats;
@@ -296,15 +297,19 @@ namespace Mixture::Tests
             auto& color = pass.ColorAttachments.front();
             list->PipelineBarrier(color.Image, State::Undefined, State::RenderTarget);
             if (color.Resolve) list->PipelineBarrier(color.Resolve, State::Undefined, State::RenderTarget);
-            list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
+            if (pass.DepthAttachment)
+                list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
             encode(*list);
             // The fixture pipeline has no descriptor sets. Both attempts must be suppressed.
-            list->SetTexture(0, &target, 9);
-            list->Draw(3, 1, 0, 0);
-            list->Draw(3, 1, 0, 0);
+            if (pass.DepthAttachment)
+            {
+                list->SetTexture(0, &target, 9);
+                list->Draw(3, 1, 0, 0);
+                list->Draw(3, 1, 0, 0);
+            }
             list->EndRendering();
 #if !defined(OPAL_DIST)
-            EXPECT_EQ(stats.GetStats().DrawCalls, 2u);
+            EXPECT_EQ(stats.GetStats().DrawCalls, pass.DepthAttachment ? 2u : 3u);
 #endif
             list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
             auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
@@ -319,6 +324,9 @@ namespace Mixture::Tests
             EXPECT_NE(context.Submit(*list).Value, 0u);
             device.WaitForIdle();
             ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, sizeof(pixels)), VK_SUCCESS);
-            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels)); });
+            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels));
+        };
+        CheckMaskedDraw(device, vertex, fragment, draw);
+        CheckMaterialDraw(device, RHI::GraphicsAPI::Vulkan, draw);
 	}
 } // namespace Mixture::Tests

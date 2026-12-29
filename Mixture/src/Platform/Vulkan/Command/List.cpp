@@ -55,6 +55,8 @@ namespace Mixture::Vulkan
 		m_IsPipelineBound = false;
 		m_CurrentPipeline = nullptr;
 		m_Bindings.clear();
+        m_MaterialSets.clear();
+        m_MaterialSet = nullptr;
 		m_DescriptorsDirty = false;
 		if (m_CommandContext.Activity)
 			m_CommandContext.Activity->Graphics = true;
@@ -363,7 +365,10 @@ namespace Mixture::Vulkan
             throw std::invalid_argument("Expected a Vulkan graphics pipeline");
         m_IsPipelineBound = true;
 		if (m_CurrentPipeline != vkPipeline)
-			m_DescriptorsDirty = !m_Bindings.empty();
+        {
+            m_DescriptorsDirty = !m_Bindings.empty();
+            m_MaterialSet = nullptr;
+        }
 		m_CurrentPipeline = vkPipeline;
 		m_CurrentPipelineLayout = vkPipeline->GetLayout();
 		m_CommandContext.graphicsCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, vkPipeline->GetHandle());
@@ -478,7 +483,52 @@ namespace Mixture::Vulkan
 		m_DescriptorsDirty = true;
 	}
 
-	void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
+	void CommandList::BindMaterial(const RHI::MaterialSnapshot& material)
+    {
+        RequireRecording();
+        if (!m_Rendering || !m_CurrentPipeline || !material)
+            throw std::logic_error("Material binding requires a render pass, pipeline and pinned textures");
+        const auto mode = m_CurrentPipeline->Material().Mode;
+        if (mode == RHI::MaterialMode::None || material.Mode(mode == RHI::MaterialMode::Indexed) != mode)
+            throw std::invalid_argument("Material does not match the Vulkan shader variant");
+
+        const auto key = std::make_tuple(m_CurrentPipeline, material.Retain(),
+                                         mode == RHI::MaterialMode::Indexed ? 0u : material.Index());
+        auto found = m_MaterialSets.find(key);
+        if (found == m_MaterialSets.end())
+        {
+            const uint32_t count = mode == RHI::MaterialMode::Indexed ? RHI::MaterialPageSize : 1;
+            auto* allocator = Context::Get().GetCurrentDescriptorAllocator();
+            const auto layout = m_CurrentPipeline->GetDescriptorSetLayout(3);
+            std::array<vk::DescriptorImageInfo, RHI::MaterialPageSize> images;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                // Vulkan requires every element of the bounded array to be initialized.
+                auto* image = count > 1 && i < material.Images().size() ? material.Images()[i].get() : material.Selected();
+                auto* texture = dynamic_cast<Texture*>(image);
+                if (!texture || !texture->CanSample(*allocator->GetDevice()))
+                    throw std::invalid_argument("Material needs a sampled texture from the Vulkan device");
+                images[i] = texture->GetDescriptorInfo();
+            }
+            vk::DescriptorSet set;
+            if (!layout || !allocator->Allocate(layout, set))
+                throw std::runtime_error("Cannot allocate Vulkan material descriptors");
+            Stats().RecordDescriptorAllocation();
+            const std::array writes{
+                vk::WriteDescriptorSet(set, 0, 0, count, vk::DescriptorType::eSampledImage, images.data()),
+                vk::WriteDescriptorSet(set, 1, 0, count, vk::DescriptorType::eSampler, images.data())};
+            allocator->GetDevice()->GetHandle().updateDescriptorSets(writes, {});
+            found = m_MaterialSets.emplace(key, set).first;
+        }
+        if (m_MaterialSet != found->second)
+        {
+            m_MaterialSet = found->second;
+            m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
+                vk::PipelineBindPoint::eGraphics, m_CurrentPipelineLayout, 3, 1, &m_MaterialSet, 0, nullptr);
+        }
+    }
+
+    void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
     {
         RequireRecording();
 		m_Bindings[{set, binding}].Buffer = nullptr;
@@ -512,8 +562,10 @@ namespace Mixture::Vulkan
 
 	bool CommandList::FlushDescriptors()
 	{
-		if (!m_DescriptorsDirty)
-			return true;
+		if (m_CurrentPipeline->Material().Mode != RHI::MaterialMode::None && !m_MaterialSet)
+            throw std::logic_error("Missing Vulkan material binding");
+        if (!m_DescriptorsDirty)
+            return true;
 
 		auto& context = Context::Get();
 

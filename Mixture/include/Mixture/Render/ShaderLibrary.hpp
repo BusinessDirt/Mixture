@@ -19,10 +19,11 @@ namespace Mixture
 	{
 		UUID AssetID;
 		RHI::ShaderStage Stage;
+        RHI::MaterialMode Material = RHI::MaterialMode::None;
 
 		bool operator==(const ShaderCacheKey& other) const
 		{
-			return AssetID == other.AssetID && Stage == other.Stage;
+			return AssetID == other.AssetID && Stage == other.Stage && Material == other.Material;
 		}
 	};
 
@@ -32,7 +33,7 @@ namespace Mixture
 		std::size_t operator()(const ShaderCacheKey& key) const
 		{
 			std::size_t seed = 0;
-			Util::HashCombine(seed, key.AssetID, key.Stage);
+			Util::HashCombine(seed, key.AssetID, key.Stage, key.Material);
 			return seed;
 		}
 	};
@@ -56,7 +57,8 @@ namespace Mixture
 		static RHI::IShader* GetShader(AssetHandle handle, RHI::ShaderStage stage);
 
 		/** Returns shared ownership for frame retention and lifetime-safe consumers. */
-		static Ref<RHI::IShader> AcquireShader(AssetHandle handle, RHI::ShaderStage stage);
+		static Ref<RHI::IShader> AcquireShader(AssetHandle handle, RHI::ShaderStage stage,
+                                              RHI::MaterialMode mode = RHI::MaterialMode::None);
 
 		/**
 		 * @brief Forces a reload of a shader from its asset.

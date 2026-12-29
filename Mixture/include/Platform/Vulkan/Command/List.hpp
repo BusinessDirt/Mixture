@@ -6,6 +6,7 @@
  */
 
 #include <optional>
+#include <tuple>
 #include "Platform/Vulkan/Definitions.hpp"
 #include "Platform/Vulkan/FrameSubmission.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
@@ -64,7 +65,8 @@ namespace Mixture::Vulkan
 		void PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState) override;
 		void PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size) override;
 		void SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set = 0) override;
-		void SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set = 0) override;
+		void BindMaterial(const RHI::MaterialSnapshot& material) override;
+        void SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set = 0) override;
 
 		void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
@@ -105,7 +107,9 @@ namespace Mixture::Vulkan
 			vk::DescriptorType Type;
 		};
 
-		FrameCommandContext m_CommandContext;
+		std::map<std::tuple<Pipeline*, Ref<void>, uint32_t>, vk::DescriptorSet> m_MaterialSets;
+        vk::DescriptorSet m_MaterialSet;
+        FrameCommandContext m_CommandContext;
 		vk::Image m_SwapchainImage;
 		vk::PipelineLayout m_CurrentPipelineLayout;
 		Pipeline* m_CurrentPipeline = nullptr;

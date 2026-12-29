@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Render/RHI/MaterialTable.hpp"
+
 /**
  * @file ICommandList.hpp
  * @brief Interface for recording GPU commands.
@@ -117,10 +119,14 @@ namespace Mixture::RHI
 	class ICommandList
 	{
 	public:
-		/**
-		 * Virtual destructor.
-		 */
-		virtual ~ICommandList();
+        /** Bind all declared textures or the selected conventional image.
+         * The caller retains the snapshot through completion, as for uniform buffers. */
+        virtual void BindMaterial(const MaterialSnapshot&)
+        {
+            throw std::logic_error("This backend does not support material textures");
+        }
+
+        virtual ~ICommandList();
         ICommandList() = default;
         ICommandList(const ICommandList&) = delete;
         ICommandList& operator=(const ICommandList&) = delete;

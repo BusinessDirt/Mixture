@@ -98,6 +98,7 @@ namespace Mixture::Tests
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "Mixture/Core/Application.hpp"
 #include "MaskedDraw.hpp"
+#include "MaterialDraw.hpp"
 #include "FrameRecovery.hpp"
 #include "ComputeCopyChain.hpp"
 #include "Opal/Formatters/MetalFormatters.hpp"
@@ -380,7 +381,7 @@ namespace Mixture::Tests
 		invalid.DepthStencil.stencilTest = true;
 		EXPECT_FALSE(device->CreatePipeline(invalid));
 
-		CheckMaskedDraw(*device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
+		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode)
 						{
             RenderStats stats;
             Metal::CommandList commands(*device);
@@ -392,7 +393,10 @@ namespace Mixture::Tests
             commands.GetCommandBuffer()->waitUntilCompleted();
             ASSERT_EQ(commands.GetCommandBuffer()->status(), MTL::CommandBufferStatusCompleted);
             auto* texture = static_cast<Metal::Texture*>(&target)->GetHandle();
-            texture->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0); });
+            texture->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0);
+        };
+        CheckMaskedDraw(*device, vertex, fragment, draw);
+        CheckMaterialDraw(*device, RHI::GraphicsAPI::Metal, draw);
 	}
 
 	TEST_P(MetalGraphicsTests, SampleWithDepthTest)

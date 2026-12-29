@@ -153,3 +153,30 @@ VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
   python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 ```
+
+## Bounded albedo textures
+
+The Metal and Vulkan `SeparateStreamsStencilAndResolve` fixtures also compile
+`Assets/Shader/Default.slang` and compare 4×4 readback in conventional mode
+and, when supported, indexed mode. The first column samples green at index 1.
+The second samples red at index 0 of the same page. The remaining columns
+sample index 1 of a replacement page, which is red. The shader's ambient term
+produces 20 in the selected RGB channel and alpha stays 255. The XML property
+`MaterialIndexing` distinguishes tested hardware from fallback-only devices.
+The editor smoke test supplies a white page so shader replacement exercises
+the material pipeline without tinting the scene.
+
+`MaterialTable::Publish` accepts immutable graphics-ready sampled color textures.
+Pin the returned handle and pass the snapshot to `Material::SetAlbedoMaps`.
+A snapshot retains its whole page. Use `Select` for a different zero-based
+index without reallocating that page, and republish the pin after replacement.
+The scene passes the index through the conventional material uniform.
+Its current position/normal stream uses world XY and material tiling for albedo.
+Texture file paths are not loaded automatically by this API.
+
+The indexed variant has four texture/sampler pairs in logical set 3. Vulkan
+uses dynamically uniform sampled-image array indexing and Metal uses a tier 2
+argument buffer. Vulkan samplers belong to each texture and the Metal sampler
+belongs to the retained pipeline. Both use linear repeat sampling. Larger
+pages, entries beyond the table budget and unsupported devices bind the selected
+image and sampler directly. Untextured materials keep the original shader.

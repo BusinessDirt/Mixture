@@ -4,6 +4,18 @@
 
 namespace Mixture::RHI
 {
+    enum class MaterialMode : uint8_t { None, Conventional, Indexed };
+    inline constexpr uint32_t MaterialPageSize = 4;
+
+    /** Logical set 3 contains separate images and samplers. Metal reflects
+     * a single argument buffer for an indexed page. */
+    struct MaterialLayout
+    {
+        MaterialMode Mode = MaterialMode::None;
+        uint32_t NativeSlot = 0;
+        uint32_t SamplerSlot = 0;
+    };
+
 	/**
 	 * @brief Defines the programmable stage of the rendering pipeline that a shader belongs to.
 	 */
@@ -36,6 +48,7 @@ namespace Mixture::RHI
 		uint64_t StableID = 0;
 		uint64_t Version = 0;
 		ShaderStage Stage = ShaderStage::Vertex;
+        MaterialMode Material = MaterialMode::None;
 
 		bool operator==(const ShaderIdentity&) const = default;
 

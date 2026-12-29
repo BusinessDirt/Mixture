@@ -38,7 +38,9 @@ namespace Mixture::Vulkan
 		Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc);
 		~Pipeline();
 
-		bool IsValid() const override
+		const RHI::MaterialLayout& Material() const { return m_Material; }
+
+        bool IsValid() const override
 		{
 			return static_cast<bool>(m_Handle) && static_cast<bool>(m_Layout);
 		}
@@ -76,6 +78,7 @@ namespace Mixture::Vulkan
 		const vk::PushConstantRange* FindPushConstantRange(vk::ShaderStageFlags stage, uint32_t size) const;
 
 	private:
+        RHI::MaterialLayout m_Material;
 		Ref<Device> m_Device;
 		vk::Pipeline m_Handle = nullptr;
 		vk::PipelineLayout m_Layout = nullptr;

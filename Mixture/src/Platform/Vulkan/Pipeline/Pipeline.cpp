@@ -50,7 +50,9 @@ namespace Mixture::Vulkan
 					const auto existing = std::find_if(bindings.begin(), bindings.end(),
 													   [&](const auto& binding)
 													   { return binding.binding == resource.Binding; });
-					const vk::DescriptorType type = MapDescriptorType(resource.Type);
+					const auto type = reflection->Material.Mode != RHI::MaterialMode::None &&
+                                      resource.Set == 3 && resource.Binding == 0
+                                      ? vk::DescriptorType::eSampledImage : MapDescriptorType(resource.Type);
 					if (existing == bindings.end())
 					{
 						bindings.push_back(vk::DescriptorSetLayoutBinding(
@@ -109,7 +111,16 @@ namespace Mixture::Vulkan
 			throw std::invalid_argument("Pipeline shaders must belong to the pipeline device");
 		}
 
-		shaderStages.push_back(vertexShader->CreateInfo());
+		if (fragmentShader)
+        {
+            const auto& reflection = fragmentShader->GetReflectionData();
+            if (!reflection.ValidMaterialLayout() || reflection.Material.Mode != fragmentShader->GetIdentity().Material)
+                throw std::invalid_argument("Vulkan material shader and logical layout disagree");
+            m_Material = reflection.Material;
+            if (m_Material.Mode == RHI::MaterialMode::Indexed && !m_Device->SupportsMaterialIndexing())
+                throw std::invalid_argument("Vulkan sampled image array indexing unavailable");
+        }
+        shaderStages.push_back(vertexShader->CreateInfo());
 		if (fragmentShader)
 			shaderStages.push_back(fragmentShader->CreateInfo());
 

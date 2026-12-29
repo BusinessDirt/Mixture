@@ -32,6 +32,10 @@ namespace Mixture
 		 */
 		RGResourceHandle Read(RGResourceHandle handle);
 
+        /** Declare a frame-local read of an immutable, already shader-readable
+         * graphics texture. Its owner must be retained by the calling pass. */
+        void ReadSampled(RHI::ITexture& texture);
+
         /** Select the logical queue for this pass. Defaults to graphics. */
         void SetQueue(QueueKind queue) { m_PassNode.Queue = queue; }
 
@@ -101,7 +105,8 @@ namespace Mixture
 		AssetHandle ResolveShader(const std::string& path);
 
 		/** @brief Loads a shader from a previously resolved handle without path or metadata work. */
-		RHI::IShader* LoadShader(AssetHandle handle, RHI::ShaderStage stage);
+		RHI::IShader* LoadShader(AssetHandle handle, RHI::ShaderStage stage,
+                                  RHI::MaterialMode mode = RHI::MaterialMode::None);
 
 		/**
 		 * @brief Creates (or retrieves from cache) a pipeline state object.

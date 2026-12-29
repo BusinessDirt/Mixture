@@ -55,7 +55,8 @@ namespace Mixture::Metal
 
 		void PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size) override;
 		void SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set = 0) override;
-		void SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set = 0) override;
+		void BindMaterial(const RHI::MaterialSnapshot& material) override;
+        void SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set = 0) override;
 
 		void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
@@ -82,6 +83,9 @@ namespace Mixture::Metal
 		MTL::RenderCommandEncoder* m_Encoder = nullptr;
 		MTL::Buffer* m_IndexBuffer = nullptr;
 		Pipeline* m_BoundPipeline = nullptr;
+        std::map<std::pair<Pipeline*, Ref<void>>, NS::SharedPtr<MTL::Buffer>> m_MaterialPages;
+        Ref<void> m_Material;
+        uint32_t m_SelectedIndex = 0;
 	};
 } // namespace Mixture::Metal
 

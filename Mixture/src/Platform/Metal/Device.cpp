@@ -11,7 +11,12 @@
 
 namespace Mixture::Metal
 {
-	Device::Device()
+	bool Device::SupportsMaterialIndexing() const
+    {
+        return m_Device && m_Device->argumentBuffersSupport() == MTL::ArgumentBuffersTier2;
+    }
+
+    Device::Device()
 	{
 		m_Device = MTL::CreateSystemDefaultDevice();
 		if (!m_Device)

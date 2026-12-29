@@ -65,6 +65,9 @@ namespace Mixture::RHI
 		 */
 		virtual ~IGraphicsDevice() = default;
 
+        /** True when the fixed material page and dynamically uniform index are supported. */
+        virtual bool SupportsMaterialIndexing() const { return false; }
+
 		/** Bit mask of supported attachment sample counts. Legacy devices are single-sampled. */
 		virtual uint32_t AttachmentSamples(Format) const
 		{

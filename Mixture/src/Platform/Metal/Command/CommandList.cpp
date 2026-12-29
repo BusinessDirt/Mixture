@@ -26,6 +26,7 @@ namespace Mixture::Metal
         BeginRecording();
         m_Compute = nullptr;
         m_Storage.clear();
+        m_MaterialPages.clear();
 		if (m_Device)
 		{
 			m_CommandBuffer = m_Device->GetCommandQueue()->commandBuffer();
@@ -208,7 +209,9 @@ namespace Mixture::Metal
         RequireRecording();
 		if (m_Encoder && pipeline)
 		{
-			m_BoundPipeline = dynamic_cast<Pipeline*>(pipeline);
+			if (m_BoundPipeline != pipeline)
+                m_Material.reset();
+            m_BoundPipeline = dynamic_cast<Pipeline*>(pipeline);
             if (!m_BoundPipeline)
                 throw std::invalid_argument("Expected a Metal graphics pipeline");
 			m_Encoder->setRenderPipelineState(m_BoundPipeline->GetPipelineState());
@@ -289,7 +292,63 @@ namespace Mixture::Metal
 			m_Encoder->setFragmentBuffer(mtlBuf->GetHandle(), 0, *slots.Fragment);
 	}
 
-	void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
+	void CommandList::BindMaterial(const RHI::MaterialSnapshot& material)
+    {
+        RequireRecording();
+        if (!m_Encoder || !m_BoundPipeline || !material)
+            throw std::logic_error("Material binding requires a render pass, pipeline and pinned textures");
+        const auto& layout = m_BoundPipeline->Material();
+        const bool indexed = layout.Mode == RHI::MaterialMode::Indexed;
+        if (layout.Mode == RHI::MaterialMode::None || material.Mode(indexed) != layout.Mode)
+            throw std::invalid_argument("Material does not match the Metal shader variant");
+        if (m_Material == material.Retain() && (indexed || m_SelectedIndex == material.Index()))
+            return;
+
+        auto native = [&](RHI::ITexture* image)
+        {
+            auto* texture = dynamic_cast<Texture*>(image);
+            if (!texture || !texture->GetHandle() || texture->GetHandle()->device() != m_CommandBuffer->device() ||
+                !(texture->GetHandle()->usage() & MTL::TextureUsageShaderRead))
+                throw std::invalid_argument("Material needs a sampled texture from the Metal device");
+            return texture->GetHandle();
+        };
+        auto* sampler = m_BoundPipeline->MaterialSampler();
+        if (!indexed)
+        {
+            m_Encoder->setFragmentTexture(native(material.Selected()), layout.NativeSlot);
+            m_Encoder->setFragmentSamplerState(sampler, layout.SamplerSlot);
+        }
+        else
+        {
+            const auto key = std::make_pair(m_BoundPipeline, material.Retain());
+            auto found = m_MaterialPages.find(key);
+            if (found == m_MaterialPages.end())
+            {
+                auto encoder = NS::TransferPtr(m_BoundPipeline->MaterialFunction()->newArgumentEncoder(layout.NativeSlot));
+                if (!encoder)
+                    throw std::runtime_error("Cannot reflect Metal material argument buffer");
+                auto page = NS::TransferPtr(m_CommandBuffer->device()->newBuffer(encoder->encodedLength(), MTL::ResourceStorageModeShared));
+                if (!page)
+                    throw std::runtime_error("Cannot allocate Metal material argument buffer");
+                encoder->setArgumentBuffer(page.get(), 0);
+                for (uint32_t i = 0; i < RHI::MaterialPageSize; ++i)
+                {
+                    auto* image = i < material.Images().size() ? material.Images()[i].get() : material.Selected();
+                    encoder->setTexture(native(image), i);
+                    encoder->setSamplerState(sampler, i + RHI::MaterialPageSize);
+                }
+                found = m_MaterialPages.emplace(key, std::move(page)).first;
+            }
+            // Argument buffer references are indirect. Declare residency for each encoder.
+            for (const auto& image : material.Images())
+                m_Encoder->useResource(native(image.get()), MTL::ResourceUsageRead, MTL::RenderStageFragment);
+            m_Encoder->setFragmentBuffer(found->second.get(), 0, layout.NativeSlot);
+        }
+        m_Material = material.Retain();
+        m_SelectedIndex = material.Index();
+    }
+
+    void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
     {
         RequireRecording();
 		if (!m_Encoder || !texture || !m_BoundPipeline)
@@ -307,9 +366,11 @@ namespace Mixture::Metal
 	void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
     {
         RequireRecording();
-		if (m_Encoder && m_BoundPipeline)
-		{
-			Stats().RecordDraw(vertexCount, instanceCount);
+		if (m_BoundPipeline && m_BoundPipeline->Material().Mode != RHI::MaterialMode::None && !m_Material)
+            throw std::logic_error("Missing Metal material binding");
+        if (m_Encoder && m_BoundPipeline)
+        {
+            Stats().RecordDraw(vertexCount, instanceCount);
 			m_Encoder->drawPrimitives(m_BoundPipeline->GetPrimitiveType(), firstVertex, vertexCount, instanceCount, firstInstance);
 		}
 	}
@@ -317,7 +378,9 @@ namespace Mixture::Metal
 	void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
     {
         RequireRecording();
-		if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
+		if (m_BoundPipeline && m_BoundPipeline->Material().Mode != RHI::MaterialMode::None && !m_Material)
+            throw std::logic_error("Missing Metal material binding");
+        if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
 		{
 			Stats().RecordDrawIndexed(indexCount, instanceCount);
 			m_Encoder->drawIndexedPrimitives(

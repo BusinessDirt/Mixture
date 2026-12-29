@@ -27,6 +27,23 @@ namespace Mixture
 		return handle;
 	}
 
+    void RenderGraphBuilder::ReadSampled(RHI::ITexture& texture)
+    {
+        auto& resources = m_Graph.m_Plan.Resources;
+        auto existing = std::ranges::find_if(resources, [&](const auto& node)
+        {
+            return node.ExternalTexture == &texture;
+        });
+        if (existing != resources.end())
+        {
+            Read(existing->Handle);
+            return;
+        }
+        auto handle = m_Graph.ImportResource("SceneMaterial" + std::to_string(resources.size()), &texture);
+        resources.at(handle.ID).TextureDesc.InitialState = RHI::ResourceState::ShaderResource;
+        Read(handle);
+    }
+
     void RenderGraphBuilder::Use(RGResourceHandle handle, RGStage stages, RGAccess access, RHI::ResourceState state)
     {
         const auto type = m_Graph.GetResourceNode(handle).Type;
@@ -141,9 +158,9 @@ namespace Mixture
 		return AssetManager::Get().GetAsset(AssetType::Shader, path);
 	}
 
-	RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage)
+	RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage, RHI::MaterialMode mode)
 	{
-		auto shader = ShaderLibrary::AcquireShader(handle, stage);
+		auto shader = ShaderLibrary::AcquireShader(handle, stage, mode);
 		if (shader)
 			m_Graph.m_FrameResources.push_back(shader);
 		return shader.get();
