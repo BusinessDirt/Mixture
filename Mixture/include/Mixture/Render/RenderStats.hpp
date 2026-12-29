@@ -18,6 +18,15 @@ namespace Mixture
 		uint32_t TriangleCount = 0;
 		uint32_t RenderPassCount = 0;
 
+        double RecordingMs = 0;
+        double SubmissionMs = 0;
+        double FrameWaitMs = 0;
+        std::optional<double> GpuMs;
+        size_t DescriptorAllocations = 0;
+        size_t StagingBytes = 0;
+        size_t BarrierCalls = 0;
+        uint64_t SubmittedFrames = 0;
+
 		float RenderCpuMs = 0.0f;
 		size_t TransientAllocations = 0;
 		float GraphCompileMs = 0.0f;
@@ -49,6 +58,22 @@ namespace Mixture
 #if !defined(OPAL_DIST)
 		/** Resets per-frame counters at the start of a new frame. */
 		void ResetFrameStats();
+
+        /** Clear graph-local counters without losing command-list prologue barriers. */
+        void ResetGraphStats();
+
+        /** Record CPU submit time and the most recently completed GPU duration, if available. */
+        void RecordSubmission(double cpuMs, std::optional<double> gpuMs);
+        void RecordDescriptorAllocation() { ++m_FrameStats.DescriptorAllocations; }
+        void RecordBarrier() { ++m_FrameStats.BarrierCalls; }
+        void RecordRecording(double cpuMs, double waitMs)
+        {
+            m_FrameStats.RecordingMs = cpuMs;
+            m_FrameStats.FrameWaitMs = waitMs;
+        }
+
+        /** Count staging payloads on the publishing thread until its next submission. */
+        static void RecordStaging(size_t bytes);
 
 		/** Records a non-indexed draw call. */
 		void RecordDraw(uint32_t vertexCount, uint32_t instanceCount = 1);
@@ -87,7 +112,14 @@ namespace Mixture
 
 #else
 		// Compiled out in OPAL_DIST builds for zero performance cost
+        void RecordSubmission(double, std::optional<double>) {}
+        void RecordDescriptorAllocation() {}
+        void RecordBarrier() {}
+        void RecordRecording(double, double) {}
+        static void RecordStaging(size_t) {}
+
 		inline void ResetFrameStats() {}
+        void ResetGraphStats() {}
 
 		inline void RecordDraw(uint32_t, uint32_t = 1) {}
 

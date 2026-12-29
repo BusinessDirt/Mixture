@@ -45,6 +45,10 @@ namespace Mixture::RHI
 		IGraphicsContext() = default;
 		virtual ~IGraphicsContext() = default;
 
+        /** CPU time in native submission and frame-slot wait, excluding presentation and acquisition. */
+        double SubmissionMilliseconds() const { return m_SubmissionMs; }
+        double FrameWaitMilliseconds() const { return m_FrameWaitMs; }
+
 		/**
 		 * @brief Gets the current graphics API.
 		 *
@@ -127,5 +131,8 @@ namespace Mixture::RHI
 		 * @return Scope<IGraphicsContext> The created context.
 		 */
 		static Scope<IGraphicsContext> Create(const ApplicationDescription& appDescription, void* windowHandle);
+    protected:
+        double m_SubmissionMs = 0;
+        double m_FrameWaitMs = 0;
 	};
 } // namespace Mixture::RHI

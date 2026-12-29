@@ -59,7 +59,7 @@ namespace Mixture
 	}
 
 	bool SceneRenderer::AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
-								const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex)
+								const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex, bool keepAlive)
 	{
 		m_DrewScene = false;
 		const auto& target = graph.GetTextureDesc(output);
@@ -144,7 +144,7 @@ namespace Mixture
 		depthDesc.Usage = RHI::TextureUsage::DepthStencilAttachment;
 		depthDesc.DebugName = "SceneDepthBuffer";
 
-		RGResourceHandle depthResource = graph.CreateResource("SceneDepth", depthDesc);
+		RGResourceHandle depthResource = graph.CreateResource(keepAlive ? "SceneDepth" + std::to_string(output.ID) : "SceneDepth", depthDesc);
 
 		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data)
 									 {
@@ -162,6 +162,8 @@ namespace Mixture
                 depthInfo.StoreOp = RHI::StoreOp::DontCare;
                 depthInfo.DepthClearValue = 1.0f;
 
+                if (keepAlive)
+                    builder.SetSideEffect();
                 builder.Write(colorInfo);
                 builder.Write(depthInfo);
 

@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include "Mixture/Render/RenderStats.hpp"
 #include "Platform/Vulkan/Resources/Buffer.hpp"
 #include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 
@@ -84,6 +85,7 @@ namespace Mixture::Vulkan
 			memcpy(mappedData, initialData.data(), initialData.size());
 			const auto flushed = vmaFlushAllocation(allocator, stagingAlloc, 0, initialData.size());
 			vmaUnmapMemory(allocator, stagingAlloc);
+            RenderStats::RecordStaging(initialData.size());
 			if (flushed != VK_SUCCESS)
 			{
 				vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc);

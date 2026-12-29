@@ -1,5 +1,51 @@
 #include <gtest/gtest.h>
 #include "Mixture/Core/Base.hpp"
+#include "Mixture/Render/RenderStats.hpp"
+#include "../../Editor/include/BenchmarkOptions.hpp"
+
+namespace Mixture::Tests
+{
+    TEST(GraphicsTests, BenchmarkWindows)
+    {
+        for (int run = 0; run < 3; ++run)
+        {
+            BenchmarkWindow window;
+            for (size_t frame = 0; frame < 120; ++frame)
+                EXPECT_FALSE(window.Next().has_value());
+            for (size_t frame = 0; frame < 600; ++frame)
+                EXPECT_EQ(window.Next(), frame);
+            EXPECT_TRUE(window.Complete());
+            EXPECT_FALSE(window.Next().has_value());
+        }
+        EXPECT_EQ(BenchmarkWorkload::Small().Draws, 1u);
+        EXPECT_EQ(BenchmarkWorkload::Single().Draws, 4096u);
+        EXPECT_EQ(BenchmarkWorkload::Single().Passes, 1u);
+        EXPECT_EQ(BenchmarkWorkload::Many().Draws, 64u);
+        EXPECT_EQ(BenchmarkWorkload::Many().Passes, 64u);
+#if !defined(OPAL_DIST)
+        RenderStats stats;
+        stats.RecordStaging(512);
+        stats.RecordRecording(0.75, 0.125);
+        stats.RecordSubmission(1.5, 3.0);
+        EXPECT_EQ(stats.GetStats().StagingBytes, 512u);
+        EXPECT_EQ(stats.GetStats().RecordingMs, 0.75);
+        EXPECT_EQ(stats.GetStats().FrameWaitMs, 0.125);
+        EXPECT_EQ(stats.GetStats().SubmissionMs, 1.5);
+        EXPECT_EQ(stats.GetStats().GpuMs, 3.0);
+        stats.RecordSubmission(2.5, std::nullopt);
+        EXPECT_FALSE(stats.GetStats().GpuMs.has_value());
+        EXPECT_EQ(stats.GetStats().StagingBytes, 0u);
+        EXPECT_EQ(stats.GetStats().SubmittedFrames, 2u);
+        stats.RecordDescriptorAllocation();
+        stats.RecordBarrier();
+        EXPECT_EQ(stats.GetStats().DescriptorAllocations, 1u);
+        EXPECT_EQ(stats.GetStats().BarrierCalls, 1u);
+        stats.ResetFrameStats();
+        EXPECT_EQ(stats.GetStats().DescriptorAllocations, 0u);
+        EXPECT_EQ(stats.GetStats().BarrierCalls, 0u);
+#endif
+    }
+}
 
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "Mixture/Core/Application.hpp"

@@ -62,6 +62,7 @@ namespace Mixture::Vulkan
 		m_CommandContext.computeCommandBuffer.begin(beginInfo);
 		m_CommandContext.graphicsCommandBuffer.begin(beginInfo);
 
+        Stats().RecordBarrier();
 		Utils::InsertImageBarrier(
 			m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
 			vk::ImageLayout::eUndefined,
@@ -74,6 +75,7 @@ namespace Mixture::Vulkan
 
 	void CommandList::End()
 	{
+        Stats().RecordBarrier();
 		Utils::InsertImageBarrier(
 			m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
 			vk::ImageLayout::eColorAttachmentOptimal,
@@ -267,7 +269,8 @@ namespace Mixture::Vulkan
 		barrier.subresourceRange = vk::ImageSubresourceRange(
 			GetImageAspect(texture->GetFormat()), 0, 1, 0, 1);
 
-		m_CommandContext.graphicsCommandBuffer.pipelineBarrier(
+		Stats().RecordBarrier();
+        m_CommandContext.graphicsCommandBuffer.pipelineBarrier(
 			before.Stages, after.Stages, {}, {}, {}, barrier);
 	}
 
@@ -287,7 +290,8 @@ namespace Mixture::Vulkan
 		barrier.buffer = vulkanBuffer->GetHandle();
 		barrier.offset = 0;
 		barrier.size = VK_WHOLE_SIZE;
-		m_CommandContext.graphicsCommandBuffer.pipelineBarrier(
+		Stats().RecordBarrier();
+        m_CommandContext.graphicsCommandBuffer.pipelineBarrier(
 			before.Stages, after.Stages, {}, {}, barrier, {});
 	}
 
@@ -401,7 +405,8 @@ namespace Mixture::Vulkan
 				OPAL_ERROR("Core/Vulkan", "Skipping draw. Failed to allocate descriptor set {}", set);
 				return false;
 			}
-			m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
+			Stats().RecordDescriptorAllocation();
+            m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
 				vk::PipelineBindPoint::eGraphics, m_CurrentPipelineLayout,
 				set, 1, &newSet, 0, nullptr);
 		}

@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from BenchmarkEditor import parse_timestamp, peak_ram_mb
+from BenchmarkEditor import parse_timestamp, peak_ram_mb, summarize
 
 
 class BenchmarkTimestampTests(unittest.TestCase):
@@ -12,6 +12,19 @@ class BenchmarkTimestampTests(unittest.TestCase):
         self.assertIsNone(peak_ram_mb([-1, -1]))
         self.assertEqual(peak_ram_mb([-1, 0]), 0)
         self.assertEqual(peak_ram_mb([48, -1, 56]), 56)
+
+    def test_workload_distributions(self):
+        header = "MIX_BENCHMARK_V3 12\nMIX_FIRST_DRAW 10\nMIX_API Metal\n"
+        for scene, draws, passes in (("small", 1, 1), ("single-pass", 4096, 1), ("many-pass", 4096, 64)):
+            rows = "".join(f"MIX_FRAME 1 2 3 {draws} {passes} 4 -1 0 {i} 6 7 8 9 10\n" for i in range(600))
+            result = summarize(header + rows, scene)
+            self.assertEqual(result["scene"], scene)
+            self.assertIsNone(result["gpu_ms"])
+            self.assertEqual(result["recording_ms"], {"median": 299.5, "p95": 569})
+            self.assertEqual(result["submission_ms"]["median"], 6)
+            self.assertEqual(result["frame_wait_ms"]["median"], 10)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected draws"):
+            summarize(header + rows, "single-pass")
 
     def test_reads_requested_timestamp(self):
         output = "MIX_BENCHMARK_V2 123.5\nMIX_FIRST_DRAW 18.25\n"

@@ -1,4 +1,4 @@
-"""Measure three Release editor sessions using the default scene and isolated assets."""
+"""Measure Release editor sessions in isolated asset directories."""
 
 import argparse
 import json
@@ -27,9 +27,9 @@ def parse_timestamp(output: str, marker: str) -> float:
         raise RuntimeError(f"Benchmark output has an invalid timing marker {marker}") from error
 
 
-def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False) -> dict:
+def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False, workload=None) -> dict:
     with editor.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        if data.find(b"MIX_BENCHMARK_V2") < 0:
+        if data.find(b"MIX_BENCHMARK_V3") < 0:
             raise RuntimeError("Rebuild the Release Editor target before running the benchmark")
     with tempfile.TemporaryDirectory() as root:
         shutil.copytree(Path(__file__).resolve().parents[2] / "Assets", Path(root) / "Assets")
@@ -38,6 +38,10 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
         if disable_reuse:
             env["MIXTURE_DISABLE_PLAN_REUSE"] = "1"
         args = [editor.resolve(), "--benchmark"]
+        if workload:
+            args.append("--no-ui")
+            if workload != "small":
+                args.append(f"--{workload}")
         if grid:
             args.append(f"--{grid}-grid")
         env.pop("MIXTURE_FORCE_MATERIAL_BIND", None)
@@ -45,20 +49,38 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
             env["MIXTURE_FORCE_MATERIAL_BIND"] = "1"
         run = subprocess.run(args, cwd=root, text=True, env=env,
                              stdout=subprocess.PIPE, timeout=90, check=True)
-    rows = [list(map(float, line.split()[1:])) for line in run.stdout.splitlines()
+    return summarize(run.stdout, workload, grid)
+
+
+def summarize(output: str, workload=None, grid=None) -> dict:
+    """Validate the observed workload before publishing any distributions."""
+    rows = [list(map(float, line.split()[1:])) for line in output.splitlines()
             if line.startswith("MIX_FRAME ")]
-    if len(rows) != 600 or any(len(row) != 8 for row in rows):
+    if len(rows) != 600 or any(len(row) != 14 for row in rows):
         raise RuntimeError("Incomplete benchmark output")
-    frames, graph, ram, draws, passes, cpu, gpu, allocations = zip(*rows)
+    (frames, graph, ram, draws, passes, cpu, gpu, allocations,
+     recording, submission, descriptors, staging, barriers, waits) = zip(*rows)
+    backend = next((line.removeprefix("MIX_API ") for line in output.splitlines()
+                    if line.startswith("MIX_API ")), None)
+    if backend not in ("Metal", "Vulkan"):
+        raise RuntimeError("Missing or unknown graphics API")
+    if workload:
+        expected = {"small": (1, 1), "single-pass": (4096, 1), "many-pass": (4096, 64)}
+        if set(zip(draws, passes)) != {expected[workload]}:
+            raise RuntimeError(f"Unexpected draws or passes for {workload}: {set(zip(draws, passes))}")
     if grid and min(draws) < 257:
         raise RuntimeError("Missing material grid")
-    if min(draws) < 1 or min(passes) < 2 or max(graph) == 0:
+    if min(draws) < 1 or (not workload and min(passes) < 2) or max(graph) == 0:
         raise RuntimeError("Expected an active scene and UI with statistics enabled")
 
     def summary(samples):
         return {"median": statistics.median(samples), "p95": sorted(samples)[569]}
 
-    return {"startup_ms": parse_timestamp(run.stdout, "MIX_BENCHMARK_V2"), "first_draw_ms": parse_timestamp(run.stdout, "MIX_FIRST_DRAW"),
+    return {"backend": backend, "scene": workload or grid or "default",
+            "recording_ms": summary(recording), "submission_ms": summary(submission),
+            "descriptor_allocations": summary(descriptors), "staging_bytes": summary(staging),
+            "barrier_calls": summary(barriers), "frame_wait_ms": summary(waits),
+            "startup_ms": parse_timestamp(output, "MIX_BENCHMARK_V3"), "first_draw_ms": parse_timestamp(output, "MIX_FIRST_DRAW"),
             "frame_ms": summary(frames), "compile_ms": summary(graph), "render_cpu_ms": summary(cpu),
             "gpu_ms": summary(gpu) if min(gpu) > 0 else None,
             "transient_allocations": sum(allocations),
@@ -68,9 +90,20 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("editor", type=Path)
-    parser.add_argument("--compare-plans", action="store_true")
-    parser.add_argument("--compare-materials", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--compare-plans", action="store_true")
+    modes.add_argument("--compare-materials", action="store_true")
+    modes.add_argument("--rhi", action="store_true", help="Compare three UI-free RHI workloads")
     args = parser.parse_args()
+    if args.rhi:
+        workloads = ("small", "single-pass", "many-pass")
+        results = {"host": platform.platform(), "warmup": 120, "samples": 600,
+                   "runs": {scene: [] for scene in workloads}}
+        for _ in range(3):
+            for scene in workloads:
+                results["runs"][scene].append(measure(args.editor, workload=scene))
+        print(json.dumps(results, indent=2))
+        raise SystemExit(0)
     if args.compare_materials:
         results = {"host": platform.platform()}
         for grid in ("shared", "distinct"):

@@ -20,6 +20,20 @@ For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-cap
 
 From the repository root, run `python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor` after building the Release editor. The script starts a windowed session, modifies a temporary copy of Default.slang and checks for a watcher event, a second shader load, a scene draw late in the session and a clean exit. It enables Metal validation on macOS. The editor must have access to a window server. Hardware frame captures and texture-file reloads are separate checks.
 
+## RHI workloads
+
+Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --rhi` with validation disabled for measurements. Use the equivalent Release executable on Vulkan. The [Metal M2 baseline](Benchmarks/metal-m2-rhi.json) uses the default 1280 × 720 window with UI disabled. Each of three rounds starts a fresh editor process per scene, skips the first 120 submitted scene frames and samples 600 more. The script rejects unexpected draw or pass counts.
+
+| Scene | Passes | Draws per pass | Targets |
+| --- | ---: | ---: | --- |
+| small | 1 | 1 | Default cube and backbuffer |
+| single-pass | 1 | 4096 | Repeated scaled cube on the backbuffer |
+| many-pass | 64 | 64 | Same scaled cube on the backbuffer and 63 independent offscreen targets at one eighth width and height |
+
+Compare each workload against itself on the same hardware. The many-pass workload uses more attachment bandwidth. Recording includes command-list acquisition, resource realization, graph execution and command-list end. Submission covers Vulkan queue setup and submission or Metal commit, excluding explicit presentation calls. Frame wait measures CPU time waiting for the frame slot before drawable acquisition. GPU samples are the most recently completed frame-slot timings and may lag CPU samples. If any timing is unavailable the GPU distribution is null.
+
+Descriptor allocations count successful command-list descriptor sets, barriers count explicit native command-list barrier calls, and staging bytes count upload payloads staged on the application thread since the previous submission. Native Metal bindings, implicit hazards and direct mapped writes do not increase those counters.
+
 ## Release editor benchmark
 
 Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor`. The [M2 baseline](Benchmarks/metal-m2-release.json) uses the default 1280 × 720 editor, one cube, default lights, UI and Metal. Each of three fresh processes loads a disposable asset tree, waits for the first scene draw, skips 120 frames and measures 600. System file caches are left warm.

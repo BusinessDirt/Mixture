@@ -595,7 +595,7 @@ namespace Mixture
 		if (m_Plan.Releases.size() != m_Plan.Passes.size())
 			throw std::logic_error("Compile the render graph before execution");
 		auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
-		stats.ResetFrameStats();
+        stats.ResetGraphStats();
 		m_Cache.BeginFrame(context->CompletedFrameSlot(), std::move(m_FrameResources));
 
 		// Realize Resources (Allocation Phase)

@@ -176,6 +176,8 @@ namespace Mixture
 				m_RenderGraph->Compile();
 				m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
+				m_Stats.ResetFrameStats();
+                Timer recordingTimer{};
 				if (auto commandList = m_Context->GetCommandBuffer())
 				{
 					commandList->SetStats(m_Stats);
@@ -184,7 +186,10 @@ namespace Mixture
 					commandList->End();
 				}
 
+                m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), m_Context->FrameWaitMilliseconds());
 				m_Context->EndFrame();
+                const double gpu = m_Context->LastGpuMilliseconds();
+                m_Stats.RecordSubmission(m_Context->SubmissionMilliseconds(), gpu > 0 ? std::optional(gpu) : std::nullopt);
 				m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
 			}
 		}

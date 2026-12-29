@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include "Mixture/Render/RenderStats.hpp"
 #include "Platform/Vulkan/Resources/Texture.hpp"
 #include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 
@@ -56,6 +57,7 @@ namespace Mixture::Vulkan
 				throw std::runtime_error("Vulkan texture upload staging buffer was not mapped");
 			}
 			memcpy(stagingAllocInfo.pMappedData, data.data(), data.size());
+            RenderStats::RecordStaging(data.size());
 
 			// Upload to Image
 			const vk::Image destinationImage = m_Image;

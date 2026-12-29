@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include "Mixture/Core/Time.hpp"
 #include "Platform/Vulkan/Context.hpp"
 
 #include "Mixture/Core/Application.hpp"
@@ -171,12 +172,14 @@ namespace Mixture::Vulkan
 		}
 
 		// Wait for the PREVIOUS frame (using this index) to finish
-		if (m_InFlightFences->Wait(m_CurrentFrame) != vk::Result::eSuccess)
+		Timer waitTimer;
+        if (m_InFlightFences->Wait(m_CurrentFrame) != vk::Result::eSuccess)
 		{
 			OPAL_ERROR("Core/Vulkan", "Wait for fences failed!");
 			return nullptr;
 		}
-		for (auto& cleanup : m_TransferCleanups[m_CurrentFrame])
+		m_FrameWaitMs = waitTimer.ElapsedMillis();
+        for (auto& cleanup : m_TransferCleanups[m_CurrentFrame])
 			cleanup();
 		m_TransferCleanups[m_CurrentFrame].clear();
 
@@ -215,7 +218,8 @@ namespace Mixture::Vulkan
 			return;
 		}
 
-		const auto plan = BuildFrameSubmissionPlan(m_QueueActivity[m_CurrentFrame]);
+		Timer submitTimer;
+        const auto plan = BuildFrameSubmissionPlan(m_QueueActivity[m_CurrentFrame]);
 		if (plan.SubmitTransfer)
 			m_TransferQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
 		if (plan.SubmitCompute)
@@ -238,7 +242,9 @@ namespace Mixture::Vulkan
 								std::move(waitSemaphores), std::move(waitStages),
 								m_InFlightFences->Get(m_CurrentFrame));
 
-		// Present
+		m_SubmissionMs = submitTimer.ElapsedMillis();
+
+        // Present
 		bool success = m_Swapchain->Present(m_ImageIndex, m_RenderFinishedSemaphores->Get(m_ImageIndex), m_PresentQueue->GetHandle());
 		if (!success)
 			RecreateSwapchainFromWindow();

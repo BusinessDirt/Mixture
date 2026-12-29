@@ -10,8 +10,31 @@ namespace Mixture
 	}
 
 #if !defined(OPAL_DIST)
+    static thread_local size_t s_StagingBytes = 0;
+
+    void RenderStats::RecordStaging(size_t bytes)
+    {
+        s_StagingBytes += bytes;
+    }
+
+    void RenderStats::RecordSubmission(double cpuMs, std::optional<double> gpuMs)
+    {
+        m_FrameStats.SubmissionMs = cpuMs;
+        m_FrameStats.GpuMs = gpuMs;
+        m_FrameStats.StagingBytes = s_StagingBytes;
+        s_StagingBytes = 0;
+        ++m_FrameStats.SubmittedFrames;
+    }
+
 	void RenderStats::ResetFrameStats()
 	{
+        m_FrameStats.DescriptorAllocations = 0;
+        m_FrameStats.BarrierCalls = 0;
+        ResetGraphStats();
+    }
+
+    void RenderStats::ResetGraphStats()
+    {
 		m_FrameStats.DrawCalls = 0;
 		m_FrameStats.VertexCount = 0;
 		m_FrameStats.TriangleCount = 0;

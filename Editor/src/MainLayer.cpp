@@ -5,6 +5,8 @@
 #include "Mixture/Scene/Entity.hpp"
 
 #include <cstring>
+#include <glm/gtc/matrix_transform.hpp>
+#include <string>
 
 namespace Mixture
 {
@@ -156,7 +158,27 @@ namespace Mixture
 		if (!target.Width || !target.Height)
 			return;
 		auto view = SceneView::Extract(*m_Scene, static_cast<float>(target.Width) / target.Height);
-		m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount,
-							Application::Get().GetContext().GetCurrentFrameIndex());
+        const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
+        if (m_Workload.Draws == 1 || view.Draws.empty())
+        {
+            m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount, slot);
+            return;
+        }
+
+        // Reuse the same small mesh and material to stress encoding without full-screen overdraw.
+        auto cube = view.Draws.front();
+        cube.Model = glm::scale(cube.Model, glm::vec3(0.025f));
+        view.Draws.assign(m_Workload.Draws, cube);
+        RHI::TextureDesc tile;
+        tile.Width = target.Width / 8 + (target.Width % 8 != 0);
+        tile.Height = target.Height / 8 + (target.Height % 8 != 0);
+        tile.PixelFormat = target.PixelFormat;
+        tile.Usage = RHI::TextureUsage::ColorAttachment;
+        m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount, slot);
+        for (uint32_t i = 1; i < m_Workload.Passes; ++i)
+        {
+            const auto color = graph.CreateResource("BenchmarkColor" + std::to_string(i), tile);
+            m_Renderer->AddPass(graph, color, view, m_VertexBuffer, m_VertexCount, slot, true);
+        }
 	}
 } // namespace Mixture

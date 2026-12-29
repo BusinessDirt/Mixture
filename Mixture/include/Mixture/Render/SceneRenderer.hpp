@@ -54,8 +54,9 @@ namespace Mixture
 	public:
 		explicit SceneRenderer(RHI::IGraphicsDevice& device) : m_Device(device) {}
 
+        /** Retain unconsumed offscreen passes only when explicitly requested by the caller. */
 		bool AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
-					 const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex);
+					 const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex, bool keepAlive = false);
 
 		bool DrewScene() const
 		{

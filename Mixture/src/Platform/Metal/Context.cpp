@@ -1,5 +1,6 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
+#include "Mixture/Core/Time.hpp"
 #include <cstdlib>
 #include "Platform/Metal/Context.hpp"
 #include "Mixture/Core/Application.hpp"
@@ -59,10 +60,14 @@ namespace Mixture::Metal
 			throw std::logic_error("Metal frame already open");
 
 		// A frame index may be reused only after its GPU work completes.
-		auto& pending = m_InFlight[m_CurrentFrame];
+		m_FrameWaitMs = 0;
+        m_LastGpuMs = 0;
+        auto& pending = m_InFlight[m_CurrentFrame];
 		if (pending)
 		{
-			pending->waitUntilCompleted();
+			Timer waitTimer;
+            pending->waitUntilCompleted();
+            m_FrameWaitMs = waitTimer.ElapsedMillis();
 			if (pending->status() == MTL::CommandBufferStatusError)
 			{
 				auto* error = pending->error();
@@ -106,7 +111,9 @@ namespace Mixture::Metal
 		if (!m_Recording)
 			return;
 		m_Swapchain->SchedulePresentation(*m_Recording.get());
-		m_Recording->commit();
+		Timer submitTimer;
+        m_Recording->commit();
+        m_SubmissionMs = submitTimer.ElapsedMillis();
 		if (m_Capturing)
 		{
 			MTL::CaptureManager::sharedCaptureManager()->stopCapture();

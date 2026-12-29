@@ -6,6 +6,7 @@
  */
 
 #include "Mixture.hpp"
+#include "BenchmarkOptions.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
 
@@ -26,7 +27,8 @@ namespace Mixture
 	public:
 		OPAL_NON_COPIABLE(MainLayer);
 
-		explicit MainLayer(bool smokeTest = false) : Layer("MainLayer"), m_SmokeTest(smokeTest) {}
+		explicit MainLayer(bool smokeTest = false, BenchmarkWorkload workload = BenchmarkWorkload::Small())
+            : Layer("MainLayer"), m_Workload(workload), m_SmokeTest(smokeTest) {}
 
 		~MainLayer() override = default;
 
@@ -50,6 +52,7 @@ namespace Mixture
 		}
 
 	private:
+        BenchmarkWorkload m_Workload;
 		bool m_SmokeTest = false;
 		bool m_SmokeTestFinished = false;
 		float m_SmokeSeconds = 0.0f;
