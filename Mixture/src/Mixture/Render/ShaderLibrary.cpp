@@ -3,6 +3,8 @@
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Render/PipelineCache.hpp"
 
+#include <mutex>
+
 namespace Mixture
 {
 	RHI::IGraphicsDevice* ShaderLibrary::s_Device = nullptr;
@@ -12,7 +14,7 @@ namespace Mixture
 
 	void ShaderLibrary::Init(RHI::IGraphicsDevice& device)
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		if (s_Device == &device)
 			return;
 
@@ -28,7 +30,7 @@ namespace Mixture
 		if (!asset || !asset->IsValid())
 			return {};
 		const auto id = asset->GetID();
-		std::lock_guard lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		if (!s_Device)
 			return {};
 		const uint64_t version = s_Versions[id] + 1;
@@ -58,7 +60,7 @@ namespace Mixture
 
 		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]
 		{
-			std::lock_guard lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			pipelines();
 			for (const auto& [key, shader] : stages)
 				s_Cache.at(key) = shader;
@@ -71,7 +73,7 @@ namespace Mixture
 	{
 		AssetManager::Get().SetUploader(AssetType::Shader, {});
 		{
-			std::lock_guard lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			s_Cache.clear();
 			s_Versions.clear();
 			s_Device = nullptr;
@@ -82,7 +84,7 @@ namespace Mixture
 
 	bool ShaderLibrary::IsInitialized()
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		return s_Device != nullptr;
 	}
 
@@ -101,7 +103,7 @@ namespace Mixture
 		RHI::IGraphicsDevice* device = nullptr;
 
 		{
-			std::lock_guard<std::mutex> lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			version = s_Versions.try_emplace(handle.ID, 1).first->second;
 			auto it = s_Cache.find(key);
 			if (it != s_Cache.end())
@@ -126,7 +128,7 @@ namespace Mixture
 			Ref<RHI::IShader> result;
 			bool versionChanged = false;
 			{
-				std::lock_guard<std::mutex> lock(s_Mutex);
+				std::scoped_lock lock(s_Mutex);
 				versionChanged = s_Versions[handle.ID] != version;
 				if (!versionChanged)
 				{
@@ -152,7 +154,7 @@ namespace Mixture
 			return;
 
 		{
-			std::lock_guard<std::mutex> lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			uint64_t& version = s_Versions[handle.ID];
 			if (version == 0)
 				version = 1;
@@ -176,7 +178,7 @@ namespace Mixture
 	void ShaderLibrary::Clear()
 	{
 		{
-			std::lock_guard<std::mutex> lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			s_Cache.clear();
 			s_Versions.clear();
 		}
