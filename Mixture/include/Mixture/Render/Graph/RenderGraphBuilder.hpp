@@ -32,6 +32,14 @@ namespace Mixture
 		 */
 		RGResourceHandle Read(RGResourceHandle handle);
 
+        /** Select the logical queue for this pass. Defaults to graphics. */
+        void SetQueue(QueueKind queue) { m_PassNode.Queue = queue; }
+
+        /** Declare one non-attachment use. Use ReadWrite for an in-place storage update.
+         * Invalid handles throw immediately. Compile checks stage, queue and state compatibility.
+         */
+        void Use(RGResourceHandle handle, RGStage stages, RGAccess access, RHI::ResourceState state);
+
 		/**
 		 * @brief Declares that this pass writes to a resource.
 		 *

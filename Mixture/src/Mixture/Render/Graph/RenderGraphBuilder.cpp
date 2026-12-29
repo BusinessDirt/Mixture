@@ -20,11 +20,33 @@ namespace Mixture
 		if (!handle.IsValid())
 			throw std::out_of_range("RenderGraphBuilder::Read received an invalid handle");
 
-		// Record that this pass READS this resource
-		m_PassNode.Reads.push_back(handle);
-		m_Graph.AddTextureUsage(handle, RHI::TextureUsage::Sampled);
+        const auto type = m_Graph.GetResourceNode(handle).Type;
+        if (type == RGResourceType::Texture || type == RGResourceType::ImportedTexture)
+            m_Graph.AddTextureUsage(handle, RHI::TextureUsage::Sampled);
+        m_PassNode.Reads.push_back(handle);
 		return handle;
 	}
+
+    void RenderGraphBuilder::Use(RGResourceHandle handle, RGStage stages, RGAccess access, RHI::ResourceState state)
+    {
+        const auto type = m_Graph.GetResourceNode(handle).Type;
+        if (type == RGResourceType::Texture || type == RGResourceType::ImportedTexture)
+        {
+            auto usage = RHI::TextureUsage::Sampled;
+            if (state == RHI::ResourceState::CopySource)
+                usage = RHI::TextureUsage::TransferSource;
+            else if (state == RHI::ResourceState::CopyDest)
+                usage = RHI::TextureUsage::TransferDestination;
+            else if (state == RHI::ResourceState::UnorderedAccess)
+                usage = RHI::TextureUsage::Storage;
+            m_Graph.AddTextureUsage(handle, usage);
+        }
+        m_PassNode.ExplicitUses.push_back({handle, stages, access, state});
+        if (access == RGAccess::Read || access == RGAccess::ReadWrite)
+            m_PassNode.Reads.push_back(handle);
+        if (access == RGAccess::Write || access == RGAccess::ReadWrite)
+            m_PassNode.BufferWrites.push_back(handle);
+    }
 
 	RGResourceHandle RenderGraphBuilder::Write(RGResourceHandle handle)
 	{

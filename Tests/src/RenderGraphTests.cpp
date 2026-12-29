@@ -310,6 +310,124 @@ namespace Mixture::Tests
 		EXPECT_THROW(Vulkan::Shader::ValidateBytecode(wrongMagic, sizeof(wrongMagic)), std::invalid_argument);
 	}
 
+    TEST(RenderGraphTests, QueueHazards)
+    {
+        MockGraphicsDevice device;
+        HeadlessGraphicsContext context;
+        RenderGraph graph(device);
+        bool executed = false;
+        auto record = [&](QueueMapping queues, QueueKind consumer, RGStage stage)
+        {
+            graph.Clear();
+            auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+            auto add = [&](const char* name, QueueKind queue, RGStage useStage, RGAccess access, RHI::ResourceState state)
+            {
+                graph.AddPass<int>(name, [&](RenderGraphBuilder& builder, int&)
+                {
+                    builder.SetQueue(queue);
+                    builder.Use(data, useStage, access, state);
+                    builder.SetSideEffect();
+                }, [&](const RenderGraphRegistry&, const int&, RHI::ICommandList*) { executed = true; });
+            };
+            add("Upload", QueueKind::Transfer, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+            add("Modify", QueueKind::Compute, RGStage::Compute, RGAccess::ReadWrite, RHI::ResourceState::UnorderedAccess);
+            add("Consume", consumer, stage, RGAccess::Read, RHI::ResourceState::UnorderedAccess);
+            add("Overwrite", QueueKind::Graphics, RGStage::Fragment, RGAccess::Write, RHI::ResourceState::UnorderedAccess);
+            graph.Compile(queues);
+            return graph.ReusedPlan();
+        };
+
+        const QueueMapping distinct{0, 1, 2};
+        EXPECT_FALSE(record(distinct, QueueKind::Graphics, RGStage::Fragment));
+        EXPECT_TRUE(record(distinct, QueueKind::Graphics, RGStage::Fragment));
+        const auto& plan = graph.GetPlan();
+        const auto& batches = plan.Submissions.Batches;
+        ASSERT_EQ(batches.size(), 4u);
+        ExpectOrder(plan.Passes, {"Upload", "Modify", "Consume", "Overwrite"});
+        for (size_t i = 1; i <= 2; ++i)
+        {
+            EXPECT_EQ(batches[i].Predecessors, Vector<size_t>{i - 1});
+            ASSERT_EQ(batches[i].Waits.size(), 1u);
+            EXPECT_EQ(batches[i].Waits.front().Producer, i - 1);
+            ASSERT_EQ(batches[i - 1].Releases.size(), 1u);
+            ASSERT_EQ(plan.Passes[i].Barriers.size(), 1u);
+            EXPECT_EQ(plan.Passes[i].Barriers.front().SourceQueue, batches[i - 1].PhysicalQueue);
+            EXPECT_EQ(batches[i - 1].Releases.front().DestinationQueue, batches[i].PhysicalQueue);
+        }
+        EXPECT_EQ(batches[2].Waits.front().Stages, RGStage::Fragment);
+        ASSERT_EQ(plan.Passes[3].Barriers.size(), 1u);
+        const auto& overwrite = plan.Passes[3].Barriers.front();
+        EXPECT_EQ(overwrite.Before, overwrite.After);
+        EXPECT_EQ(overwrite.SourceAccess, RGAccess::Read);
+        EXPECT_EQ(overwrite.DestinationAccess, RGAccess::Write);
+        EXPECT_TRUE(batches[3].Waits.empty());
+        EXPECT_THROW(graph.Execute(nullptr, &context), std::logic_error);
+        EXPECT_FALSE(executed);
+
+        EXPECT_FALSE(record(distinct, QueueKind::Graphics, RGStage::Vertex));
+        EXPECT_FALSE(record({}, QueueKind::Graphics, RGStage::Vertex));
+        for (const auto& batch : batches)
+        {
+            EXPECT_TRUE(batch.Waits.empty());
+            EXPECT_TRUE(batch.Releases.empty());
+        }
+        EXPECT_FALSE(record({}, QueueKind::Graphics, RGStage::Compute));
+        EXPECT_FALSE(record({}, QueueKind::Compute, RGStage::Compute));
+        EXPECT_THROW(record({}, QueueKind::Transfer, RGStage::Fragment), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, RejectsUnsupportedStagesBeforeRecording)
+    {
+        MockGraphicsDevice device;
+        HeadlessGraphicsContext context;
+        RenderGraph graph(device);
+        const auto buffer = graph.CreateResource("Storage", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        graph.AddPass<int>("ImplicitGraphics", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.Use(buffer, RGStage::Compute, RGAccess::Read, RHI::ResourceState::ShaderResource);
+        }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) { FAIL() << "Unexpected execution"; });
+        graph.Compile();
+        EXPECT_THROW(graph.Execute(nullptr, &context), std::logic_error);
+        EXPECT_THROW(graph.Compile({RHI::CompletionSet::Capacity, 0, 0}), std::invalid_argument);
+        EXPECT_THROW(graph.Execute(nullptr, &context), std::logic_error);
+    }
+
+    TEST(RenderGraphTests, QueueReaderScopes)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto buffer = graph.CreateResource("Storage", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        auto add = [&](QueueKind queue, RGStage stage, RGAccess access)
+        {
+            graph.AddPass<int>("Access", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetQueue(queue);
+                builder.Use(buffer, stage, access, RHI::ResourceState::UnorderedAccess);
+                builder.SetSideEffect();
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        };
+        add(QueueKind::Compute, RGStage::Compute, RGAccess::Write);
+        add(QueueKind::Graphics, RGStage::Fragment, RGAccess::Read);
+        add(QueueKind::Graphics, RGStage::Vertex, RGAccess::Read);
+        add(QueueKind::Compute, RGStage::Compute, RGAccess::Read);
+        graph.Compile({0, 1, 2});
+        const auto& plan = graph.GetPlan();
+        const auto& batches = plan.Submissions.Batches;
+        ASSERT_EQ(batches.size(), 4u);
+        const auto readers = RGStage::Fragment | RGStage::Vertex;
+        ASSERT_EQ(batches[0].Releases.size(), 1u);
+        EXPECT_EQ(batches[0].Releases.front().DestinationStages, readers);
+        ASSERT_EQ(batches[1].Waits.size(), 1u);
+        EXPECT_EQ(batches[1].Waits.front().Stages, readers);
+        ASSERT_EQ(plan.Passes[1].Barriers.size(), 1u);
+        EXPECT_EQ(plan.Passes[1].Barriers.front().DestinationStages, readers);
+        EXPECT_TRUE(plan.Passes[2].Barriers.empty());
+        ASSERT_EQ(batches[2].Releases.size(), 1u);
+        EXPECT_EQ(batches[2].Releases.front().SourceStages, readers);
+        ASSERT_EQ(batches[3].Waits.size(), 1u);
+        EXPECT_EQ(batches[3].Waits.front().Producer, 2u);
+    }
+
 	TEST(RenderGraphTests, PreservesIndependentPassOrder)
 	{
 		Vector<RGPassNode> passes;

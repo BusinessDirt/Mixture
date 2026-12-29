@@ -240,9 +240,14 @@ namespace Mixture
 		passes = std::move(culledPasses);
 	}
 
-	bool RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes)
+	bool RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions)
 	{
 		const size_t passCount = passes.size();
+        if (submissions)
+        {
+            submissions->Batches.clear();
+            submissions->Batches.resize(passCount);
+        }
 		if (passCount < 2)
 			return true;
 
@@ -349,6 +354,16 @@ namespace Mixture
 		if (sortedIndices.size() != passCount)
 			return false;
 
+        if (submissions)
+        {
+            Vector<size_t> batchIndex(passCount);
+            for (size_t i = 0; i < passCount; ++i)
+                batchIndex[sortedIndices[i]] = i;
+            for (const auto producer : sortedIndices)
+                for (const auto consumer : adjacencyList[producer])
+                    submissions->Batches[batchIndex[consumer]].Predecessors.push_back(batchIndex[producer]);
+        }
+
 		Vector<RGPassNode> sortedPasses;
 		sortedPasses.reserve(passCount);
 		for (const size_t passIndex : sortedIndices)
@@ -402,114 +417,17 @@ namespace Mixture
 		m_ResourceLookup.clear();
 		m_Aliases.clear();
 		m_Plan.Releases.clear();
+        m_Plan.Submissions.Batches.clear();
 		m_Registry.Clear();
 		// Note: m_Cache is NOT cleared here, to support persistence across frames.
 	}
 
-	void RGExecutionPlan::Compile()
-	{
-		const auto validate = [this](RGResourceHandle handle)
-		{
-			if (!handle.IsValid() || handle.ID >= Resources.size())
-				throw std::out_of_range("Render pass refers to an unknown resource");
-		};
-		for (const auto& pass : Passes)
-		{
-			for (auto handle : pass.Reads)
-				validate(handle);
-			for (const auto& write : pass.Writes)
-				validate(write.Handle);
-			for (auto handle : pass.BufferWrites)
-				validate(handle);
-		}
-		RenderGraphAlgorithms::CullPasses(Passes, Resources);
-		if (!RenderGraphAlgorithms::SortPasses(Passes))
-			throw std::logic_error("Cannot order render passes");
-		RenderGraphAlgorithms::CalculateResourceLifetimes(Passes, Resources);
-		CalculateBarriers();
-
-		Releases.clear();
-		Releases.resize(Passes.size());
-		for (const auto& node : Resources)
-		{
-			const bool isTransient = node.Type == RGResourceType::Texture || node.Type == RGResourceType::Buffer;
-			if (isTransient && node.LastPassIndex >= 0)
-			{
-				Releases[static_cast<size_t>(node.LastPassIndex)].push_back(node.Handle);
-			}
-		}
-	}
-
-	void RGExecutionPlan::CalculateBarriers()
-	{
-		Vector<RHI::ResourceState> currentStates(Resources.size());
-		Vector<bool> wasLastWrite(Resources.size(), false);
-
-		for (size_t i = 0; i < Resources.size(); ++i)
-		{
-			if (Resources[i].Type == RGResourceType::Texture || Resources[i].Type == RGResourceType::ImportedTexture)
-				currentStates[i] = Resources[i].TextureDesc.InitialState;
-			else
-				currentStates[i] = RHI::ResourceState::Undefined;
-		}
-
-		for (auto& pass : Passes)
-		{
-			pass.Barriers.clear();
-
-			auto TransitionResource = [&](RGResourceHandle handle, RHI::ResourceState targetState, bool isWrite)
-			{
-				uint32_t id = handle.ID;
-				RHI::ResourceState current = currentStates[id];
-				bool previousWasWrite = wasLastWrite[id];
-
-				bool layoutChanged = (current != targetState);
-				bool hazardExists = previousWasWrite || (isWrite && current != RHI::ResourceState::Undefined);
-
-				if (!isWrite && !previousWasWrite && !layoutChanged)
-					return;
-
-				if (layoutChanged || hazardExists)
-				{
-					RGBarrier barrier;
-					barrier.Resource = handle;
-					barrier.Before = current;
-					barrier.After = targetState;
-					pass.Barriers.push_back(barrier);
-					currentStates[id] = targetState;
-				}
-				wasLastWrite[id] = isWrite;
-			};
-
-			for (const auto handle : pass.Reads)
-				TransitionResource(handle, RHI::ResourceState::ShaderResource, false);
-
-			for (auto& info : pass.Writes)
-			{
-				RGResourceHandle handle = info.Handle;
-				auto& node = Resources[handle.ID];
-
-				if (node.Type == RGResourceType::Texture || node.Type == RGResourceType::ImportedTexture)
-				{
-					bool isDepth = IsDepthFormat(node.TextureDesc.PixelFormat);
-					RHI::ResourceState target = isDepth ? RHI::ResourceState::DepthStencilWrite : RHI::ResourceState::RenderTarget;
-					TransitionResource(handle, target, true);
-				}
-			}
-
-			for (auto& handle : pass.BufferWrites)
-			{
-				TransitionResource(handle, RHI::ResourceState::UnorderedAccess, true);
-			}
-		}
-	}
-
-	void RenderGraph::Compile()
+	void RenderGraph::Compile(QueueMapping queues)
 	{
 		static const bool disableReuse = std::getenv("MIXTURE_DISABLE_PLAN_REUSE") != nullptr;
 		if (disableReuse)
 		{
-			m_Plan.Compile();
+			m_Plan.Compile(queues);
 			return;
 		}
 		// Compare exact, length-prefixed compiler inputs. Render targets,
@@ -517,7 +435,10 @@ namespace Mixture
 		m_Key.clear();
 		auto append = [this](auto value)
 		{ m_Key.push_back(static_cast<uint64_t>(value)); };
-		append(m_Plan.Resources.size());
+		append(queues.Graphics);
+        append(queues.Compute);
+        append(queues.Transfer);
+        append(m_Plan.Resources.size());
 		for (const auto& node : m_Plan.Resources)
 		{
 			append(node.Handle.ID);
@@ -539,6 +460,15 @@ namespace Mixture
 			auto& pass = passes[i];
 			pass.RecordingIndex = i;
 			append(pass.HasSideEffects);
+            append(pass.Queue);
+            append(pass.ExplicitUses.size());
+            for (const auto& use : pass.ExplicitUses)
+            {
+                append(use.Resource.ID);
+                append(use.Stages);
+                append(use.Access);
+                append(use.State);
+            }
 			append(pass.Reads.size());
 			for (auto handle : pass.Reads)
 				append(handle.ID);
@@ -559,7 +489,7 @@ namespace Mixture
 		m_ReusedPlan = m_Key == m_Layout.Key;
 		if (!m_ReusedPlan)
 		{
-			m_Plan.Compile();
+			m_Plan.Compile(queues);
 			CompiledLayout next;
 			next.Key = m_Key;
 			for (const auto& pass : passes)
@@ -567,6 +497,7 @@ namespace Mixture
 			for (const auto& node : m_Plan.Resources)
 				next.Lifetimes.emplace_back(node.FirstPassIndex, node.LastPassIndex);
 			next.Releases = m_Plan.Releases;
+            next.Submissions = m_Plan.Submissions;
 			m_Layout = std::move(next);
 			return;
 		}
@@ -586,15 +517,25 @@ namespace Mixture
 			node.LastPassIndex = m_Layout.Lifetimes[i].second;
 		}
 		m_Plan.Releases = m_Layout.Releases;
+        m_Plan.Submissions = m_Layout.Submissions;
 	}
 
 	void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
 	{
 		if (!context)
 			throw std::invalid_argument("RenderGraph::Execute requires a graphics context");
-		if (m_Plan.Releases.size() != m_Plan.Passes.size())
+		if (m_Plan.Releases.size() != m_Plan.Passes.size() || m_Plan.Submissions.Batches.size() != m_Plan.Passes.size())
 			throw std::logic_error("Compile the render graph before execution");
-		auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
+		for (const auto& pass : m_Plan.Passes)
+        {
+            const bool needsNativeBatch = std::any_of(pass.ExplicitUses.begin(), pass.ExplicitUses.end(), [](const RGUsage& use)
+            {
+                return use.Stages == RGStage::Transfer || (use.Stages | RGStage::Compute) == use.Stages;
+            });
+            if (pass.Queue != QueueKind::Graphics || needsNativeBatch)
+                throw std::logic_error("Native queue execution is unavailable for pass " + pass.Name);
+        }
+        auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
         stats.ResetGraphStats();
 		m_Cache.BeginFrame(context->CompletedFrameSlot(), std::move(m_FrameResources));
 

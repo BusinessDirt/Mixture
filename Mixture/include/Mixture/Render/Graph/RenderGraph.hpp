@@ -108,7 +108,7 @@ namespace Mixture
 		 * @brief Compiles the render graph.
 		 * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
 		 */
-		void Compile();
+		void Compile(QueueMapping queues = {});
 
 		/** Keep a resource alive until this frame slot is safe to reuse. */
 		void Retain(Ref<void> resource)
@@ -251,6 +251,7 @@ namespace Mixture
 		{
 			Vector<uint64_t> Key;
 			Vector<CachedPass> Passes;
+            SubmissionPlan Submissions;
 			Vector<std::pair<int32_t, int32_t>> Lifetimes;
 			Vector<Vector<RGResourceHandle>> Releases;
 		};
