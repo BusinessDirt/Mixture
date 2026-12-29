@@ -129,8 +129,8 @@ editor frame times, allocation overhead or discrete GPU behavior.
 
 ### Vulkan masked draw and compute copy chain
 
-With a window server, Vulkan SDK and Vulkan 1.3 device, compile the three fixture
-shaders and point the Release tests at them. An unset shader directory skips
+With a window server, Vulkan SDK and Vulkan 1.3 device, compile the fixture
+shaders and variants and point the Release tests at them. An unset shader directory skips
 both opt-in Vulkan hardware tests. A supplied directory with unusable shaders fails.
 The Vulkan test creates a hidden GLFW surface and checks the offscreen pixels
 after queue completion and host invalidation. The same fixture runs on Metal
@@ -147,6 +147,8 @@ fixtures=$(mktemp -d)
 glslc Tests/Shaders/Streams.vert -o "$fixtures/vert.spv"
 glslc Tests/Shaders/Streams.frag -o "$fixtures/frag.spv"
 glslc Tests/Shaders/Increment.comp -o "$fixtures/comp.spv"
+glslc -DNON_UNIT Tests/Shaders/Increment.comp -o "$fixtures/nonunit.spv"
+glslc -DSPECIALIZED Tests/Shaders/Increment.comp -o "$fixtures/specialized.spv"
 VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
   python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml

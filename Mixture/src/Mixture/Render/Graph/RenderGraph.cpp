@@ -713,6 +713,8 @@ namespace Mixture
             {
                 compute |= (use.Stages | RGStage::Compute) == use.Stages;
                 const auto& node = m_Plan.Resources.at(use.Resource.ID);
+                if (node.Type == RGResourceType::Texture && node.TextureDesc.InitialState != RHI::ResourceState::Undefined)
+                    throw std::invalid_argument("Fresh batch textures must start in Undefined state");
                 if (node.Type == RGResourceType::ImportedTexture)
                     throw std::logic_error("Imported textures require external batch state tracking");
                 if (node.Type != RGResourceType::ImportedBuffer)

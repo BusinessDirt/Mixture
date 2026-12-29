@@ -1,4 +1,10 @@
 #version 450
+#if defined(NON_UNIT)
+layout(local_size_x = 2) in;
+#elif defined(SPECIALIZED)
+layout(local_size_x_id = 0) in;
+#else
 layout(local_size_x = 1) in;
+#endif
 layout(set = 0, binding = 0) buffer Data { uint value; };
 void main() { value++; }

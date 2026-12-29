@@ -144,7 +144,8 @@ namespace Mixture
 		void Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
 
         /**
-         * Submit self-contained offscreen passes in compiled order. Imported host buffers
+         * Submit self-contained offscreen passes in compiled order. Fresh textures
+         * must start in the Undefined state. Imported host buffers
          * must be ready and retained, and may only be used on one physical queue.
          * Throws before dependent passes if recording or submission fails.
          */

@@ -48,6 +48,46 @@ namespace Mixture::Tests
         ApplicationDescription app;
     };
 
+    TEST_F(VulkanGraphicsTests, RejectsNonPortableWorkgroups)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = context.GetDevice();
+        constexpr auto stage = RHI::ShaderStage::Compute;
+        ShaderReflectionData reflection;
+        reflection.EntryPoints[stage] = "main";
+        reflection.StorageBuffers.push_back({"Data", ShaderReflectionData::ResourceType::StorageBuffer, 0, 0, 4, 1});
+        for (const auto* name : {"nonunit.spv", "specialized.spv"})
+        {
+            SCOPED_TRACE(name);
+            FileStreamReader file(std::filesystem::path(directory) / name);
+            const auto bytes = file.GetFileSize();
+            ASSERT_TRUE(bytes && bytes <= 65536 && bytes % 4 == 0);
+            Vector<uint32_t> words(bytes / 4);
+            ASSERT_TRUE(file.ReadRaw(words.data(), bytes));
+            auto shader = device.CreateShader(words.data(), bytes, stage, {17, 1, stage}, reflection);
+            ASSERT_TRUE(shader);
+            EXPECT_THROW(device.CreateComputePipeline(*shader), std::invalid_argument);
+        }
+    }
+
+    TEST_F(VulkanGraphicsTests, RejectsPreinitializedBatchTextureBeforeRecording)
+    {
+        Vulkan::Context context(app, window.get());
+        RenderGraph graph(context.GetDevice());
+        RHI::TextureDesc desc;
+        desc.InitialState = RHI::ResourceState::ShaderResource;
+        const auto image = graph.CreateResource("Uninitialized", desc);
+        bool recorded = false;
+        graph.AddPass<int>("Sample", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.Read(image);
+            builder.SetSideEffect();
+        }, [&](const RenderGraphRegistry&, const int&, RHI::ICommandList*) { recorded = true; });
+        graph.Compile(context.Queues());
+        EXPECT_THROW(graph.ExecuteBatches(context), std::invalid_argument);
+        EXPECT_FALSE(recorded);
+    }
+
     TEST_F(VulkanGraphicsTests, ComputeCopyChain)
     {
         Vulkan::Context context(app, window.get());

@@ -303,6 +303,8 @@ namespace Mixture::Vulkan
         auto* shader = dynamic_cast<Shader*>(&source);
         if (!shader || shader->GetStage() != RHI::ShaderStage::Compute || &shader->GetDevice() != this)
             throw std::invalid_argument("Expected a compute shader on this Vulkan device");
+        if (!shader->HasUnitWorkgroup())
+            throw std::invalid_argument("Compute requires a verifiable fixed 1x1x1 workgroup");
         const auto& reflection = shader->GetReflectionData();
         RHI::ValidateComputeBindings(reflection);
         if (reflection.StorageBuffers.size() > m_PhysicalDevice->GetProperties().limits.maxPerStageDescriptorStorageBuffers)
