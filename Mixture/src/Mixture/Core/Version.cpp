@@ -3,7 +3,7 @@
 
 namespace Mixture
 {
-	Version GetVersion()
+	auto GetVersion() -> Version
 	{
 		return {
 			.Major = MIXTURE_VERSION_MAJOR,
@@ -11,7 +11,7 @@ namespace Mixture
 			.Patch = MIXTURE_VERSION_PATCH};
 	}
 
-	std::string_view GetVersionString()
+	auto GetVersionString() -> std::string_view
 	{
 		return MIXTURE_VERSION;
 	}

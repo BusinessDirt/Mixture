@@ -31,13 +31,12 @@ namespace Mixture
 		// Allocate the big chunk
 		const size_t totalSize = m_BlockSize * m_BlockCount;
 		const auto alignment = std::align_val_t(m_Alignment);
-		const auto deallocate = [alignment](void* ptr) noexcept
+		const auto deallocate = [alignment](void* ptr) noexcept -> void
 		{
 		    ::operator delete(ptr, alignment);
 		};
 		std::unique_ptr<void, decltype(deallocate)> storage(::operator new(totalSize, alignment), deallocate);
 		m_MemoryBlock = storage.get();
-		m_Allocated.assign(m_BlockCount, false);
 
 		Reset(); // Initialize free list
 		OPAL_INFO("Core/Memory", "Initialized PoolAllocator: {} blocks of {} bytes (Total: {}KB)",
@@ -50,7 +49,7 @@ namespace Mixture
 		::operator delete(m_MemoryBlock, std::align_val_t(m_Alignment));
 	}
 
-	void* PoolAllocator::Allocate()
+	auto PoolAllocator::Allocate() -> void*
 	{
 		if (!m_FreeList)
 		{
@@ -67,22 +66,22 @@ namespace Mixture
 		return node;
 	}
 
-	bool PoolAllocator::IsAllocated(const void* ptr) const
+	auto PoolAllocator::IsAllocated(const void* ptr) const -> bool
 	{
 		if (!ptr || !m_MemoryBlock)
 			return false;
-		const uintptr_t start = reinterpret_cast<uintptr_t>(m_MemoryBlock);
-		const uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
+		const auto start = reinterpret_cast<uintptr_t>(m_MemoryBlock);
+		const auto address = reinterpret_cast<uintptr_t>(ptr);
 		const size_t totalSize = m_BlockSize * m_BlockCount;
 		if (address < start || address - start >= totalSize)
 			return false;
-		const size_t offset = static_cast<size_t>(address - start);
+		const auto offset = static_cast<size_t>(address - start);
 		if (offset % m_BlockSize != 0)
 			return false;
 		return m_Allocated[offset / m_BlockSize];
 	}
 
-	bool PoolAllocator::Free(void* ptr)
+	auto PoolAllocator::Free(void* ptr) -> bool
 	{
 		if (!IsAllocated(ptr))
 		{
@@ -104,7 +103,7 @@ namespace Mixture
 	{
 		m_UsedCount = 0;
 		m_FreeList = nullptr;
-		std::fill(m_Allocated.begin(), m_Allocated.end(), false);
+		m_Allocated.assign(m_BlockCount, false);
 
 		// Reconstruct the linked list inside the memory block
 		auto* current = static_cast<std::byte*>(m_MemoryBlock);

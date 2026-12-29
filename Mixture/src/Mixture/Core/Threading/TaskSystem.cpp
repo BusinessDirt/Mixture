@@ -70,7 +70,7 @@ namespace Mixture
 		{
 			for (uint32_t i = 0; i < threadCount; ++i)
 			{
-				s_Threads.emplace_back([i]()
+				s_Threads.emplace_back([i]() -> void
 									   {
                     std::string threadName = "Worker Thread " + std::to_string(i);
                     Opal::LogRegistry::SetThreadName(threadName);
@@ -80,7 +80,7 @@ namespace Mixture
                         std::function<void()> task;
                         {
                             std::unique_lock lock(s_TaskQueue.Mutex);
-                            s_TaskQueue.Condition.wait(lock, [] {
+                            s_TaskQueue.Condition.wait(lock, []() -> bool {
                                 return !s_TaskQueue.Queue.empty() || !s_TaskQueue.Running;
                             });
 
@@ -128,7 +128,7 @@ namespace Mixture
 		OPAL_INFO("Core/Threading", "TaskSystem Shutdown.");
 	}
 
-	bool TaskSystem::IsInitialized()
+	auto TaskSystem::IsInitialized() -> bool
 	{
 		return s_Initialized.load();
 	}

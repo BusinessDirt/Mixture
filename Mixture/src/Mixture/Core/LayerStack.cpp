@@ -20,7 +20,7 @@ namespace Mixture
 		m_LayerInsertIndex = 0;
 	}
 
-	Layer& LayerStack::PushLayer(Scope<Layer> layer)
+	auto LayerStack::PushLayer(Scope<Layer> layer) -> Layer&
 	{
 		if (!layer)
 			throw std::invalid_argument("Cannot push a null layer");
@@ -32,7 +32,7 @@ namespace Mixture
 		return result;
 	}
 
-	Layer& LayerStack::PushOverlay(Scope<Layer> layer)
+	auto LayerStack::PushOverlay(Scope<Layer> layer) -> Layer&
 	{
 		if (!layer)
 			throw std::invalid_argument("Cannot push a null overlay");
@@ -62,7 +62,7 @@ namespace Mixture
 		}
 	}
 
-	Scope<Layer> LayerStack::PopLayer(Layer* layer)
+	auto LayerStack::PopLayer(Layer* layer) -> Scope<Layer>
 	{
 		if (const auto it = std::ranges::find(m_Layers, layer, &Scope<Layer>::get);
 			it != m_Layers.end() && it < m_Layers.begin() + m_LayerInsertIndex)
@@ -76,7 +76,7 @@ namespace Mixture
 		return nullptr;
 	}
 
-	Scope<Layer> LayerStack::PopOverlay(Layer* layer)
+	auto LayerStack::PopOverlay(Layer* layer) -> Scope<Layer>
 	{
 		if (const auto it = std::ranges::find(m_Layers, layer, &Scope<Layer>::get);
 			it != m_Layers.end() && it >= m_Layers.begin() + m_LayerInsertIndex)

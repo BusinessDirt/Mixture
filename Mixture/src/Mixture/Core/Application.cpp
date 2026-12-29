@@ -196,13 +196,13 @@ namespace Mixture
 		m_LayerStack.Dispatch(event);
 	}
 
-	bool Application::OnWindowClose(WindowCloseEvent& e)
+	auto Application::OnWindowClose(WindowCloseEvent& e) -> bool
 	{
 		m_Running = false;
 		return true;
 	}
 
-	bool Application::OnFramebufferResize(const FramebufferResizeEvent& e)
+	auto Application::OnFramebufferResize(const FramebufferResizeEvent& e) -> bool
 	{
 		if (e.GetWidth() == 0 || e.GetHeight() == 0)
 		{
