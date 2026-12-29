@@ -30,30 +30,37 @@ namespace Mixture
             return node.Type == RGResourceType::Texture || node.Type == RGResourceType::ImportedTexture;
         }
 
-        bool ValidUsage(const RGUsage& use, QueueKind queue, bool texture)
+        bool ValidUsage(const RGUsage& use, QueueKind queue, const RGResourceNode& node)
         {
             if (use.Stages == RGStage::None ||
                 (use.Access != RGAccess::Read && use.Access != RGAccess::Write && use.Access != RGAccess::ReadWrite))
                 return false;
 
-            if (use.State == State::CopySource || use.State == State::CopyDest)
-                return use.Stages == RGStage::Transfer &&
-                       use.Access == (use.State == State::CopySource ? RGAccess::Read : RGAccess::Write);
+            const bool texture = IsTexture(node);
+            const auto usage = node.BufferDesc.Usage;
+            // Every engine buffer accepts uploads. Only a transfer source can be copied out.
+            if (use.State == State::CopyDest)
+                return use.Stages == RGStage::Transfer && use.Access == RGAccess::Write;
+            if (use.State == State::CopySource)
+                return use.Stages == RGStage::Transfer && use.Access == RGAccess::Read &&
+                       (texture || usage == RHI::BufferUsage::TransferSrc);
 
             if (queue == QueueKind::Transfer)
                 return false;
 
             if (use.Stages == RGStage::VertexInput)
                 return !texture && queue == QueueKind::Graphics && use.Access == RGAccess::Read &&
-                       (use.State == State::VertexAndConstantBuffer || use.State == State::IndexBuffer);
+                       ((use.State == State::VertexAndConstantBuffer && usage == RHI::BufferUsage::Vertex) ||
+                        (use.State == State::IndexBuffer && usage == RHI::BufferUsage::Index));
 
             const auto allowed = queue == QueueKind::Compute ? RGStage::Compute :
                 RGStage::Vertex | RGStage::Fragment | RGStage::Compute;
             if ((allowed | use.Stages) != allowed)
                 return false;
-            return use.State == State::UnorderedAccess ||
-                   (use.Access == RGAccess::Read &&
-                    (use.State == State::ShaderResource || (!texture && use.State == State::VertexAndConstantBuffer)));
+            if (use.State == State::VertexAndConstantBuffer)
+                return !texture && usage == RHI::BufferUsage::Uniform && use.Access == RGAccess::Read;
+            return (texture || usage == RHI::BufferUsage::Storage) &&
+                   (use.State == State::UnorderedAccess || (use.State == State::ShaderResource && use.Access == RGAccess::Read));
         }
 
         // Normalize legacy reads and writes once, before culling. A read-modify-write
@@ -70,7 +77,7 @@ namespace Mixture
             const auto shader = pass.Queue == QueueKind::Compute ? RGStage::Compute : RGStage::Fragment;
             for (const auto& use : pass.ExplicitUses)
             {
-                if (!ValidUsage(use, pass.Queue, IsTexture(resource(use.Resource))) ||
+                if (!ValidUsage(use, pass.Queue, resource(use.Resource)) ||
                     std::count(pass.Reads.begin(), pass.Reads.end(), use.Resource) != (use.Access != RGAccess::Write) ||
                     std::count(pass.BufferWrites.begin(), pass.BufferWrites.end(), use.Resource) != (use.Access != RGAccess::Read))
                     throw std::invalid_argument("Invalid or conflicting resource usage in pass " + pass.Name);

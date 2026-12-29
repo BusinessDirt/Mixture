@@ -376,6 +376,34 @@ namespace Mixture::Tests
         EXPECT_THROW(record({}, QueueKind::Transfer, RGStage::Fragment), std::invalid_argument);
     }
 
+    TEST(RenderGraphTests, RejectsIncompatibleBufferUsesBeforeCulling)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const RHI::BufferDesc desc{16, RHI::BufferUsage::Vertex};
+        MockBuffer external(desc);
+        auto compile = [&](bool imported, RGStage stage, RGAccess access, RHI::ResourceState state)
+        {
+            graph.Clear();
+            const auto buffer = imported ? graph.ImportResource("External", &external) : graph.CreateResource("Local", desc);
+            graph.AddPass<int>("CheckUsage", [&](RenderGraphBuilder& builder, int&)
+            {
+                if (stage == RGStage::Compute)
+                    builder.SetQueue(QueueKind::Compute);
+                builder.Use(buffer, stage, access, state);
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile();
+        };
+        for (bool imported : {false, true})
+        {
+            EXPECT_THROW(compile(imported, RGStage::Compute, RGAccess::Write, RHI::ResourceState::UnorderedAccess), std::invalid_argument);
+            EXPECT_THROW(compile(imported, RGStage::VertexInput, RGAccess::Read, RHI::ResourceState::IndexBuffer), std::invalid_argument);
+            EXPECT_THROW(compile(imported, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource), std::invalid_argument);
+            EXPECT_NO_THROW(compile(imported, RGStage::VertexInput, RGAccess::Read, RHI::ResourceState::VertexAndConstantBuffer));
+            EXPECT_NO_THROW(compile(imported, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest));
+        }
+    }
+
     TEST(RenderGraphTests, RejectsUnsupportedStagesBeforeRecording)
     {
         MockGraphicsDevice device;
