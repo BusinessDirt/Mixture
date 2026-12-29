@@ -112,7 +112,7 @@ namespace Mixture::Metal
 			return;
 		m_Swapchain->SchedulePresentation(*m_Recording.get());
 		Timer submitTimer;
-        m_Recording->commit();
+        m_Device->Submit(*m_Recording.get());
         m_SubmissionMs = submitTimer.ElapsedMillis();
 		if (m_Capturing)
 		{

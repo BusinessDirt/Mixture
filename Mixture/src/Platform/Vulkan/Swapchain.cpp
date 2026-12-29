@@ -89,7 +89,7 @@ namespace Mixture::Vulkan
 		vk::Result result;
 		try
 		{
-			result = presentQueue.presentKHR(presentInfo);
+			result = m_Device->Present(presentQueue, presentInfo);
 		}
 		catch (vk::SystemError& err)
 		{

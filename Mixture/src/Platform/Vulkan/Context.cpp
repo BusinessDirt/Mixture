@@ -15,7 +15,6 @@
 #include "Platform/Vulkan/Command/List.hpp"
 #include "Platform/Vulkan/Command/Pool.hpp"
 
-#include "Platform/Vulkan/Sync/Fences.hpp"
 #include "Platform/Vulkan/Sync/Semaphores.hpp"
 
 #include "Platform/Vulkan/Descriptors/LayoutCache.hpp"
@@ -58,7 +57,6 @@ namespace Mixture::Vulkan
 			m_RenderFinishedSemaphores = CreateScope<Semaphores>(*m_Device, imageCount);
 			m_TransferFinishedSemaphores = CreateScope<Semaphores>(*m_Device, MAX_FRAMES_IN_FLIGHT);
 			m_ComputeFinishedSemaphores = CreateScope<Semaphores>(*m_Device, MAX_FRAMES_IN_FLIGHT);
-			m_InFlightFences = CreateScope<Fences>(*m_Device, MAX_FRAMES_IN_FLIGHT, true);
 
 			m_DescriptorLayoutCache = CreateScope<DescriptorLayoutCache>(*m_Device);
 			m_DescriptorAllocators = CreateScope<DescriptorAllocators>(*m_Device, MAX_FRAMES_IN_FLIGHT);
@@ -73,7 +71,14 @@ namespace Mixture::Vulkan
 
 	Context::~Context()
 	{
-		m_Device->WaitForIdle();
+        try
+        {
+            m_Device->WaitForIdle();
+        }
+        catch (const std::exception& error)
+        {
+            OPAL_ERROR("Core/Vulkan", "Context teardown after idle failure: {}", error.what());
+        }
 		for (auto& cleanup : m_TransferCleanups)
 			for (auto& action : cleanup)
 				action();
@@ -173,11 +178,7 @@ namespace Mixture::Vulkan
 
 		// Wait for the PREVIOUS frame (using this index) to finish
 		Timer waitTimer;
-        if (m_InFlightFences->Wait(m_CurrentFrame) != vk::Result::eSuccess)
-		{
-			OPAL_ERROR("Core/Vulkan", "Wait for fences failed!");
-			return nullptr;
-		}
+        m_Device->Wait(m_InFlight[m_CurrentFrame]);
 		m_FrameWaitMs = waitTimer.ElapsedMillis();
         for (auto& cleanup : m_TransferCleanups[m_CurrentFrame])
 			cleanup();
@@ -194,12 +195,6 @@ namespace Mixture::Vulkan
 		}
 
 		m_ImageIndex = imageIndex;
-		if (m_InFlightFences->Reset(m_CurrentFrame) != vk::Result::eSuccess)
-		{
-			OPAL_ERROR("Core/Vulkan", "Failed to reset fences!");
-			return nullptr;
-		}
-
 		m_GraphicsQueue->ResetBuffer(m_CurrentFrame);
 		m_TransferQueue->ResetBuffer(m_CurrentFrame);
 		m_ComputeQueue->ResetBuffer(m_CurrentFrame);
@@ -238,9 +233,9 @@ namespace Mixture::Vulkan
 			waitStages.push_back(vk::PipelineStageFlagBits::eVertexInput);
 		}
 
-		m_GraphicsQueue->Submit(m_CurrentFrame, {m_RenderFinishedSemaphores->Get(m_ImageIndex)},
-								std::move(waitSemaphores), std::move(waitStages),
-								m_InFlightFences->Get(m_CurrentFrame));
+        m_InFlight[m_CurrentFrame] = m_GraphicsQueue->Submit(
+            m_CurrentFrame, {m_RenderFinishedSemaphores->Get(m_ImageIndex)},
+            std::move(waitSemaphores), std::move(waitStages));
 
 		m_SubmissionMs = submitTimer.ElapsedMillis();
 

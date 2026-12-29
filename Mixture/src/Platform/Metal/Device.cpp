@@ -1,6 +1,7 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include "Platform/Metal/Device.hpp"
+#include <stdexcept>
 #include "Platform/Metal/EnumMapper.hpp"
 #include "Platform/Metal/Pipeline/Shader.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
@@ -38,6 +39,28 @@ namespace Mixture::Metal
 		}
 	}
 
+    RHI::QueueToken Device::Submit(MTL::CommandBuffer& buffer)
+    {
+        if (buffer.commandQueue() != m_CommandQueue || buffer.status() != MTL::CommandBufferStatusNotEnqueued)
+            throw std::invalid_argument("Metal submission requires an uncommitted buffer from this device");
+        return m_Completion->Submit(0, [&](RHI::QueueToken token)
+        {
+            buffer.addCompletedHandler(MTL::HandlerFunction([completion = m_Completion, token](MTL::CommandBuffer* done)
+            {
+                if (done->status() == MTL::CommandBufferStatusCompleted)
+                    completion->Signal(token);
+                else
+                    completion->Cancel();
+            }));
+            buffer.commit();
+        });
+    }
+
+    bool Device::IsComplete(const RHI::CompletionSet& uses) const
+    {
+        return m_Completion->IsComplete(uses);
+    }
+
 	void Device::WaitForIdle()
 	{
 		if (!m_CommandQueue)
@@ -47,8 +70,9 @@ namespace Mixture::Metal
 		auto* marker = m_CommandQueue->commandBuffer();
 		if (!marker)
 			throw std::runtime_error("Metal could not allocate an idle marker");
-		marker->commit();
+		Submit(*marker);
 		marker->waitUntilCompleted();
+        m_Completion->CheckActive();
 	}
 
 	Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,

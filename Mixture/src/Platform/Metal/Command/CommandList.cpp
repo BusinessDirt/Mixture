@@ -1,6 +1,7 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include <stdexcept>
+#include "Platform/Metal/Device.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
 #include "Platform/Metal/Pipeline/Pipeline.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
@@ -9,8 +10,8 @@
 
 namespace Mixture::Metal
 {
-	CommandList::CommandList(MTL::CommandQueue* queue)
-		: m_Queue(queue)
+	CommandList::CommandList(Device& device)
+        : m_Device(&device)
 	{
 	}
 
@@ -20,17 +21,17 @@ namespace Mixture::Metal
 
 	void CommandList::Begin()
 	{
-		if (m_Queue)
+		if (m_Device)
 		{
-			m_CommandBuffer = m_Queue->commandBuffer();
+			m_CommandBuffer = m_Device->GetCommandQueue()->commandBuffer();
 		}
 	}
 
 	void CommandList::End()
 	{
-		if (m_Queue && m_CommandBuffer)
+		if (m_Device && m_CommandBuffer)
 		{
-			m_CommandBuffer->commit();
+			m_Device->Submit(*m_CommandBuffer);
 		}
 	}
 

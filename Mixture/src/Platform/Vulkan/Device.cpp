@@ -9,6 +9,8 @@
 #include "Platform/Vulkan/Pipeline/Shader.hpp"
 #include "Platform/Vulkan/Queue.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <vector>
 #include <set>
 #include <stdexcept>
@@ -68,6 +70,10 @@ namespace Mixture::Vulkan
 												 availableDynamicRendering.dynamicRendering, availableBufferDeviceAddress.bufferDeviceAddress))
 			throw std::runtime_error("Selected Vulkan device is missing required anisotropy, dynamic-rendering, or buffer-address features");
 
+        if (queueFamilies.size() > RHI::CompletionSet::Capacity)
+            throw std::runtime_error("Vulkan queue count exceeds RHI tracking capacity");
+        m_Queues.reserve(queueFamilies.size());
+
 		vk::DeviceCreateInfo createInfo;
 		createInfo.setQueueCreateInfos(queueCreateInfos);
 		createInfo.pEnabledFeatures = &deviceFeatures;
@@ -83,6 +89,9 @@ namespace Mixture::Vulkan
 		{
 			throw std::runtime_error(std::string("Failed to create Vulkan logical device: ") + err.what());
 		}
+
+        for (const auto family : queueFamilies)
+            m_Queues.push_back(m_Device.getQueue(family, 0));
 
 		VmaVulkanFunctions vulkanFunctions = {};
 		vulkanFunctions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
@@ -111,16 +120,143 @@ namespace Mixture::Vulkan
 		if (!m_Device)
 			return;
 
-		m_Device.waitIdle();
+        try
+        {
+            WaitForIdle();
+        }
+        catch (const std::exception& error)
+        {
+            OPAL_ERROR("Core/Vulkan", "Device teardown after idle failure: {}", error.what());
+        }
+        m_Submissions.clear();
 		if (m_Allocator)
 			vmaDestroyAllocator(m_Allocator);
 		m_Device.destroy();
 	}
 
-	void Device::Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo, vk::Fence fence)
-	{
-		queue.submit(submitInfo, fence);
-	}
+    void Device::PollLocked() const
+    {
+        m_Completion.CheckActive();
+        for (auto& submission : m_Submissions)
+        {
+            if (!submission.Token.Value || m_Device.getFenceStatus(**submission.Fence) != vk::Result::eSuccess)
+                continue;
+            m_Completion.Signal(submission.Token);
+            submission.Token = {};
+        }
+    }
+
+    RHI::QueueToken Device::Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo)
+    try
+    {
+        std::lock_guard lock(m_QueueMutex);
+        const auto found = std::find(m_Queues.begin(), m_Queues.end(), queue);
+        if (found == m_Queues.end())
+            throw std::invalid_argument("Submission requires a queue owned by this Vulkan device");
+        const auto index = static_cast<uint32_t>(found - m_Queues.begin());
+        m_Completion.CheckActive();
+        const auto available = [](const Submission& item)
+        {
+            // A waiter may still be returning from vkWaitForFences outside the mutex.
+            return !item.Token.Value && item.Fence.use_count() == 1;
+        };
+        auto slot = std::find_if(m_Submissions.begin(), m_Submissions.end(), available);
+        if (slot == m_Submissions.end())
+        {
+            PollLocked();
+            slot = std::find_if(m_Submissions.begin(), m_Submissions.end(), available);
+        }
+        if (slot == m_Submissions.end())
+        {
+            m_Submissions.push_back({CreateRef<vk::UniqueFence>(m_Device.createFenceUnique({})), {}});
+            slot = std::prev(m_Submissions.end());
+        }
+        else
+            m_Device.resetFences(**slot->Fence);
+
+        slot->Token = m_Completion.Submit(index, [&](RHI::QueueToken)
+        {
+            queue.submit(submitInfo, **slot->Fence);
+        });
+        return slot->Token;
+    }
+    catch (const vk::DeviceLostError&)
+    {
+        m_Completion.Cancel();
+        throw;
+    }
+
+    vk::Result Device::Present(vk::Queue queue, const vk::PresentInfoKHR& info)
+    try
+    {
+        std::lock_guard lock(m_QueueMutex);
+        m_Completion.CheckActive();
+        return queue.presentKHR(info);
+    }
+    catch (const vk::DeviceLostError&)
+    {
+        m_Completion.Cancel();
+        throw;
+    }
+
+    bool Device::IsComplete(const RHI::CompletionSet& uses) const
+    try
+    {
+        if (m_Completion.IsComplete(uses))
+            return true;
+        std::lock_guard lock(m_QueueMutex);
+        PollLocked();
+        return m_Completion.IsComplete(uses);
+    }
+    catch (const vk::DeviceLostError&)
+    {
+        m_Completion.Cancel();
+        throw;
+    }
+
+    void Device::Wait(RHI::QueueToken token)
+    try
+    {
+        RHI::CompletionSet required;
+        required.Include(token);
+        Ref<vk::UniqueFence> fence;
+        {
+            std::lock_guard lock(m_QueueMutex);
+            if (m_Completion.IsComplete(required))
+                return;
+            for (const auto& submission : m_Submissions)
+                if (submission.Token.Queue == token.Queue && submission.Token.Value == token.Value)
+                    fence = submission.Fence;
+        }
+        if (!fence)
+            throw std::invalid_argument("Cannot wait on an unknown Vulkan submission");
+        // Periodically observe cancellation without holding the submission lock.
+        while (m_Device.waitForFences(**fence, VK_TRUE, 100000000) == vk::Result::eTimeout)
+            m_Completion.CheckActive();
+        std::lock_guard lock(m_QueueMutex);
+        m_Completion.CheckActive();
+        m_Completion.Signal(token);
+        fence.reset();
+    }
+    catch (const vk::DeviceLostError&)
+    {
+        m_Completion.Cancel();
+        throw;
+    }
+
+    void Device::WaitForIdle()
+    try
+    {
+        std::lock_guard lock(m_QueueMutex);
+        m_Completion.CheckActive();
+        m_Device.waitIdle();
+        PollLocked();
+    }
+    catch (const vk::DeviceLostError&)
+    {
+        m_Completion.Cancel();
+        throw;
+    }
 
 	Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
 										   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)

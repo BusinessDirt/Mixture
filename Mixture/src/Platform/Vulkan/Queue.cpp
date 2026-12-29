@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include "Platform/Vulkan/Queue.hpp"
+#include <stdexcept>
 
 namespace Mixture::Vulkan
 {
@@ -25,34 +26,20 @@ namespace Mixture::Vulkan
 		m_Buffers = CreateScope<CommandBuffers>(*m_Device, *m_Pool, frameCount);
 	}
 
-	void Queue::Submit(uint32_t frameIndex,
-					   Vector<vk::Semaphore> signalSemaphores,
-					   Vector<vk::Semaphore> waitSemaphores,
-					   Vector<vk::PipelineStageFlags> waitStages,
-					   vk::Fence fence)
-	{
-		if (waitSemaphores.size() != waitStages.size())
-		{
-			OPAL_ERROR("Core/Vulkan", "Size of waitSemaphores={} and waitStages={} must be equal.",
-					   waitSemaphores.size(), waitStages.size());
-			return;
-		}
+    RHI::QueueToken Queue::Submit(uint32_t frameIndex,
+                                  Vector<vk::Semaphore> signalSemaphores,
+                                  Vector<vk::Semaphore> waitSemaphores,
+                                  Vector<vk::PipelineStageFlags> waitStages)
+    {
+        if (waitSemaphores.size() != waitStages.size())
+            throw std::invalid_argument("Vulkan submission requires one stage per wait semaphore");
 
-		try
-		{
-			vk::SubmitInfo submitInfo;
-			submitInfo.commandBufferCount = 1;
-			submitInfo.pCommandBuffers = m_Buffers->GetPointer(frameIndex);
-			submitInfo.signalSemaphoreCount = static_cast<uint32_t>(signalSemaphores.size());
-			submitInfo.pSignalSemaphores = signalSemaphores.data();
-			submitInfo.waitSemaphoreCount = static_cast<uint32_t>(waitSemaphores.size());
-			submitInfo.pWaitSemaphores = waitSemaphores.data();
-			submitInfo.pWaitDstStageMask = waitStages.data();
-			m_Device->Submit(m_Handle, submitInfo, fence);
-		}
-		catch (vk::SystemError& err)
-		{
-			OPAL_CRITICAL("Core/Vulkan", "Submitting '{}' failed: {}", m_DebugName, err.what());
-		}
-	}
+        vk::SubmitInfo submitInfo;
+        submitInfo.commandBufferCount = 1;
+        submitInfo.pCommandBuffers = m_Buffers->GetPointer(frameIndex);
+        submitInfo.setSignalSemaphores(signalSemaphores);
+        submitInfo.setWaitSemaphores(waitSemaphores);
+        submitInfo.setWaitDstStageMask(waitStages);
+        return m_Device->Submit(m_Handle, submitInfo);
+    }
 } // namespace Mixture::Vulkan

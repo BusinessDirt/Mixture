@@ -11,6 +11,7 @@
 #include "Mixture/Render/PipelineCache.hpp"
 #include "Mixture/Render/ShaderLibrary.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
+#include "Mixture/Render/RHI/Completion.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Platform/Vulkan/Device.hpp"
 #include "Platform/Vulkan/Pipeline/Pipeline.hpp"
@@ -1226,3 +1227,47 @@ namespace Mixture::Tests
 	}
 
 } // namespace Mixture::Tests
+
+namespace Mixture::Tests
+{
+    TEST(RenderGraphTests, CompletionFrontier)
+    {
+        RHI::CompletionFrontier frontier;
+        const auto submit = [&](uint32_t queue)
+        {
+            return frontier.Submit(queue, [](RHI::QueueToken) {});
+        };
+        constexpr uint32_t graphics = 0, computeAlias = 0, transfer = 1;
+        EXPECT_EQ(submit(graphics).Value, 1u);
+        EXPECT_EQ(submit(computeAlias).Value, 2u);
+        EXPECT_THROW(frontier.Submit(graphics, [](RHI::QueueToken)
+        {
+            throw std::runtime_error("rejected submission");
+        }), std::runtime_error);
+        EXPECT_EQ(submit(graphics).Value, 3u);
+        for (int i = 4; i <= 6; ++i)
+            submit(graphics);
+        RHI::CompletionSet required;
+        required.Include(submit(graphics));
+        required.Include({graphics, 2});
+        submit(transfer);
+        submit(transfer);
+        required.Include(submit(transfer));
+        EXPECT_EQ(required.Value(graphics), 7u);
+        EXPECT_EQ(required.Value(transfer), 3u);
+        frontier.Signal({graphics, 6});
+        frontier.Signal({transfer, 2});
+        EXPECT_FALSE(frontier.IsComplete(required));
+        frontier.Signal({graphics, 7});
+        EXPECT_FALSE(frontier.IsComplete(required));
+        frontier.Signal({transfer, 3});
+        frontier.Signal({transfer, 1});
+        EXPECT_TRUE(frontier.IsComplete(required));
+        EXPECT_THROW(submit(RHI::CompletionSet::Capacity), std::out_of_range);
+        required.Include(submit(transfer));
+        EXPECT_FALSE(frontier.IsComplete(required));
+        frontier.Cancel();
+        EXPECT_THROW(frontier.IsComplete(required), std::runtime_error);
+        EXPECT_THROW(submit(transfer), std::runtime_error);
+    }
+}

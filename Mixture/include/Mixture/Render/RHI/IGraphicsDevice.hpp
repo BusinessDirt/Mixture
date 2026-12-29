@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Mixture/Render/RHI/Completion.hpp"
 #include <bit>
 
 /**
@@ -135,5 +136,8 @@ namespace Mixture::RHI
 		 * Waits for the GPU to finish all work (useful for resizing/shutdown).
 		 */
 		virtual void WaitForIdle() = 0;
+
+        /** Poll this device's submitted uses. Device failure throws. Legacy devices issue no tokens. */
+        virtual bool IsComplete(const CompletionSet& uses) const { return uses.Empty(); }
 	};
 } // namespace Mixture::RHI

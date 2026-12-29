@@ -28,7 +28,6 @@ namespace Mixture::Vulkan
 	class CommandList;
 	class CommandPool;
 
-	class Fences;
 	class Semaphores;
 
 	class DescriptorLayoutCache;
@@ -240,7 +239,7 @@ namespace Mixture::Vulkan
 		Scope<Semaphores> m_RenderFinishedSemaphores;
 		Scope<Semaphores> m_TransferFinishedSemaphores;
 		Scope<Semaphores> m_ComputeFinishedSemaphores;
-		Scope<Fences> m_InFlightFences;
+        std::array<RHI::QueueToken, 2> m_InFlight{};
 
 		Scope<DescriptorAllocators> m_DescriptorAllocators;
 		Scope<DescriptorLayoutCache> m_DescriptorLayoutCache;

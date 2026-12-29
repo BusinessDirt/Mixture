@@ -4,6 +4,7 @@
 #include "Platform/Vulkan/Command/List.hpp"
 #include "Platform/Vulkan/Context.hpp"
 #include "Platform/Vulkan/Device.hpp"
+#include "Platform/Vulkan/Queue.hpp"
 #include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 #include "Platform/Vulkan/Resources/Texture.hpp"
 
@@ -39,6 +40,25 @@ namespace Mixture::Tests
 		app.Width = app.Height = 64;
 		Vulkan::Context context(app, window.get());
 		auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
+        const auto graphics = context.GetGraphicsQueue().GetHandle();
+        const auto transfer = context.GetTransferQueue().GetHandle();
+        const auto first = device.Submit(graphics, {});
+        EXPECT_THROW(device.Submit(vk::Queue{}, {}), std::invalid_argument);
+        const auto second = device.Submit(transfer, {});
+        EXPECT_EQ(first.Queue == second.Queue, graphics == transfer);
+        EXPECT_EQ(second.Value, graphics == transfer ? first.Value + 1 : 1u);
+        RHI::CompletionSet uses;
+        uses.Include(first);
+        uses.Include(second);
+        device.Wait(second);
+        device.Wait(first);
+        EXPECT_TRUE(device.IsComplete(uses));
+        const auto next = device.Submit(graphics, {});
+        EXPECT_EQ(next.Value, graphics == transfer ? second.Value + 1 : first.Value + 1);
+        uses.Include(next);
+        device.WaitForIdle();
+        EXPECT_TRUE(device.IsComplete(uses));
+
 		ShaderReflectionData reflection;
 		reflection.EntryPoints[RHI::ShaderStage::Vertex] = "main";
 		reflection.EntryPoints[RHI::ShaderStage::Fragment] = "main";

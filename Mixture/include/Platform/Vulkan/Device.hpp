@@ -12,6 +12,8 @@
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 
 #include <vma/vk_mem_alloc.h>
+#include <mutex>
+#include <vector>
 
 namespace Mixture::Vulkan
 {
@@ -56,8 +58,15 @@ namespace Mixture::Vulkan
 			return *m_PhysicalDevice;
 		}
 
-		/** Submits recorded work on the render thread. */
-		void Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo, vk::Fence fence = {});
+        /** Serialize native submissions, including legacy upload workers sharing this queue. */
+        RHI::QueueToken Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo);
+
+        /** Serialize presentation against submissions to the same physical queue. */
+        vk::Result Present(vk::Queue queue, const vk::PresentInfoKHR& info);
+
+        /** Wait for a token issued by this device. Throws on device loss. */
+        void Wait(RHI::QueueToken token);
+        bool IsComplete(const RHI::CompletionSet& uses) const override;
 
 		/**
 		 * @brief Creates a Vulkan shader module.
@@ -100,12 +109,21 @@ namespace Mixture::Vulkan
 		 */
 		Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
 
-		void WaitForIdle() override
-		{
-			m_Device.waitIdle();
-		}
+        void WaitForIdle() override;
 
 	private:
+        struct Submission
+        {
+            Ref<vk::UniqueFence> Fence;
+            RHI::QueueToken Token;
+        };
+
+        void PollLocked() const;
+        mutable std::mutex m_QueueMutex;
+        mutable RHI::CompletionFrontier m_Completion;
+        mutable std::vector<Submission> m_Submissions;
+        std::vector<vk::Queue> m_Queues;
+
 		Ref<Instance> m_Instance;
 		Ref<PhysicalDevice> m_PhysicalDevice;
 		vk::Device m_Device = nullptr;

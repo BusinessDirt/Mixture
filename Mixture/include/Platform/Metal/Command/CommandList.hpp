@@ -20,7 +20,8 @@ namespace Mixture::Metal
 	class CommandList : public RHI::ICommandList
 	{
 	public:
-		CommandList(MTL::CommandQueue* queue);
+		/** The device must outlive this standalone command list. */
+        explicit CommandList(Device& device);
 
 		// The frame owner schedules presentation and commits this buffer.
 		explicit CommandList(MTL::CommandBuffer& frame) : m_CommandBuffer(&frame) {}
@@ -65,7 +66,7 @@ namespace Mixture::Metal
 		}
 
 	private:
-		MTL::CommandQueue* m_Queue = nullptr;
+		Device* m_Device = nullptr;
 		MTL::CommandBuffer* m_CommandBuffer = nullptr;
 		MTL::RenderCommandEncoder* m_Encoder = nullptr;
 		MTL::Buffer* m_IndexBuffer = nullptr;

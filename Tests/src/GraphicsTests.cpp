@@ -141,8 +141,13 @@ namespace Mixture::Tests
 		commands.Begin();
 		commands.End();
 		EXPECT_EQ(submission->status(), MTL::CommandBufferStatusNotEnqueued);
-		submission->commit();
-		device->WaitForIdle();
+		RHI::CompletionSet uses;
+        const auto token = device->Submit(*submission);
+        uses.Include(token);
+        EXPECT_EQ(token.Value, 1u);
+        EXPECT_THROW(device->Submit(*submission), std::invalid_argument);
+        device->WaitForIdle();
+        EXPECT_TRUE(device->IsComplete(uses));
 		EXPECT_EQ(submission->status(), MTL::CommandBufferStatusCompleted);
 	}
 
@@ -276,7 +281,7 @@ namespace Mixture::Tests
 		CheckMaskedDraw(*device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
 						{
             RenderStats stats;
-            Metal::CommandList commands(device->GetCommandQueue());
+            Metal::CommandList commands(*device);
             commands.SetStats(stats);
             commands.Begin();
             encode(commands);
@@ -325,7 +330,7 @@ namespace Mixture::Tests
 		ASSERT_TRUE(index);
 
 		RenderStats stats;
-		Metal::CommandList commands(device->GetCommandQueue());
+		Metal::CommandList commands(*device);
 		commands.SetStats(stats);
 		commands.Begin();
 		RHI::RenderingInfo pass;
