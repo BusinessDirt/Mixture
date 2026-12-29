@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <stdexcept>
+#include <string_view>
 
 namespace Mixture
 {
@@ -117,7 +118,7 @@ namespace Mixture
 
 			void WriteString(std::string_view value)
 			{
-				static constexpr char HexDigits[] = "0123456789abcdef";
+				static constexpr std::string_view HexDigits = "0123456789abcdef";
 				m_Output << '"';
 				for (const unsigned char character : value)
 				{
@@ -275,7 +276,7 @@ namespace Mixture
 			}
 
 			auto& readers = readersSinceLastWrite[handle.ID];
-			if (std::find(readers.begin(), readers.end(), passIndex) == readers.end())
+			if (std::ranges::find(readers, passIndex) == readers.end())
 			{
 				readers.push_back(passIndex);
 			}

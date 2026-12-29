@@ -23,7 +23,7 @@ namespace Mixture
 		if (!theme)
 			return;
 
-		auto it = std::find(m_Themes.begin(), m_Themes.end(), theme);
+		const auto it = std::ranges::find(m_Themes, theme);
 		if (it == m_Themes.end())
 		{
 			m_Themes.push_back(theme);
