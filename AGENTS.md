@@ -50,7 +50,7 @@ For rendering changes follow [graphics checks](Tests/GRAPHICS.md). Distinguish C
 # C++ Modernization & Maintenance Rules
 
 ## Build & Verification
-- Use the existing Premake configuration. Generate projects with `python3 Scripts/python/Setup.py setup --yes` when needed. Generate `build/compile_commands.json` from the Premake-generated Release compiler commands for the target module. Refresh it when build flags or source files change.
+- Use the existing Premake configuration. Generate projects with `python3 Scripts/python/Setup.py setup --yes` when needed. Run `vendor/premake/bin/premake5 compdb` to export Mixture Release commands to `build/compile_commands.json`. Refresh it when build flags or source files change.
 - After every batch of changes, build with `python3 Scripts/python/BuildNative.py Tests` and run the full suite with `python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml`. Never leave the build broken.
 
 ## Modernization Workflow
