@@ -5,6 +5,10 @@ newaction {
     onProject = function(prj)
         if prj.name ~= "Mixture" then return end
 
+        if IncludeDir.vulkan == "" then
+            error("Set VULKAN_SDK before exporting compile commands for Mixture")
+        end
+
         local cfg = premake.project.getconfig(prj, "Release")
         local windows = cfg.system == "windows"
         local args = windows and { "clang-cl", "/std:c++latest", "/O2" }
