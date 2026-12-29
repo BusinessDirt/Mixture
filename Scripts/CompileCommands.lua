@@ -15,6 +15,11 @@ newaction {
             table.insert(args, "-isysroot")
             local sdk = os.outputof("xcrun --sdk macosx --show-sdk-path")
             table.insert(args, (sdk:gsub("%s+$", "")))
+            -- Metal guards precede the first include and depend on the Xcode PCH.
+            table.insert(args, "-include")
+            table.insert(args, "mxpch.hpp")
+        elseif windows then
+            table.insert(args, "/FImxpch.hpp")
         end
         for _, define in ipairs(cfg.defines) do
             table.insert(args, "-D" .. define)
