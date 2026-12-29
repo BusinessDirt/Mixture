@@ -63,19 +63,22 @@ namespace Mixture::Vulkan
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
 
 		void MarkTransferWork()
-		{
+        {
+            RequireRecording();
 			if (m_CommandContext.Activity)
 				m_CommandContext.Activity->Transfer = true;
 		}
 
 		void MarkComputeWork()
-		{
+        {
+            RequireRecording();
 			if (m_CommandContext.Activity)
 				m_CommandContext.Activity->Compute = true;
 		}
 
 		vk::CommandBuffer GetGraphicsCommandBuffer() const
-		{
+        {
+            RequireRecording();
 			return m_CommandContext.graphicsCommandBuffer;
 		}
 

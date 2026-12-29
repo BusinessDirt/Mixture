@@ -1,4 +1,5 @@
 #include "MaskedDraw.hpp"
+#include "FrameRecovery.hpp"
 #include "Mixture/Core/Application.hpp"
 #include "Mixture/Util/FileStreamReader.hpp"
 #include "Platform/Vulkan/Command/List.hpp"
@@ -71,6 +72,10 @@ namespace Mixture::Tests
             abandoned.reset();
             EXPECT_FALSE(context.CompletedFrameSlot());
         }
+        CheckAbandonedList(context, [](RHI::ICommandList& list)
+        {
+            return static_cast<Vulkan::CommandList&>(list).GetGraphicsCommandBuffer();
+        });
         for (unsigned i = 0; i < 4; ++i)
         {
             auto abandoned = context.Acquire();

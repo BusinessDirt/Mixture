@@ -102,7 +102,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::BeginRendering(const RHI::RenderingInfo& info)
-	{
+    {
+        RequireRecording();
 		if (!RHI::ValidAttachments(info))
 			throw std::invalid_argument("Invalid depth, sample count or color resolve attachment");
 		if (info.ColorAttachments.empty())
@@ -193,25 +194,29 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::EndRendering()
-	{
+    {
+        RequireRecording();
 		m_CommandContext.graphicsCommandBuffer.endRendering();
 	}
 
 	void CommandList::SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth)
-	{
+    {
+        RequireRecording();
 		// Vulkan Y-flip standard: negative height, y = y + height
 		vk::Viewport viewport(x, y + height, width, -height, minDepth, maxDepth);
 		m_CommandContext.graphicsCommandBuffer.setViewport(0, 1, &viewport);
 	}
 
 	void CommandList::SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
-	{
+    {
+        RequireRecording();
 		vk::Rect2D scissor({x, y}, {width, height});
 		m_CommandContext.graphicsCommandBuffer.setScissor(0, 1, &scissor);
 	}
 
 	void CommandList::BindPipeline(RHI::IPipeline* pipeline)
-	{
+    {
+        RequireRecording();
 		if (!pipeline)
 		{
 			m_IsPipelineBound = false;
@@ -229,7 +234,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding)
-	{
+    {
+        RequireRecording();
 		// Safety check (or assert) that usage is correct
 		if (!buffer || binding >= 11 || buffer->GetUsage() != RHI::BufferUsage::Vertex)
 		{
@@ -246,7 +252,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::BindIndexBuffer(RHI::IBuffer* buffer)
-	{
+    {
+        RequireRecording();
 		if (buffer->GetUsage() != RHI::BufferUsage::Index)
 		{
 			OPAL_ERROR("Core/Vulkan", "Trying to bind non-index buffer as index buffer!");
@@ -260,7 +267,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::PipelineBarrier(RHI::ITexture* texture, RHI::ResourceState oldState, RHI::ResourceState newState)
-	{
+    {
+        RequireRecording();
 		if (!texture || oldState == newState)
 			return;
 		const auto before = MapResourceState(oldState);
@@ -284,7 +292,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState)
-	{
+    {
+        RequireRecording();
 		if (!buffer || oldState == newState)
 			return;
 		const auto before = MapResourceState(oldState);
@@ -305,7 +314,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size)
-	{
+    {
+        RequireRecording();
 		if (!pipeline || !data || size == 0)
 			return;
 		auto* vulkanPipeline = static_cast<Pipeline*>(pipeline);
@@ -321,7 +331,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set)
-	{
+    {
+        RequireRecording();
 		m_Bindings[{set, binding}].Buffer = buffer;
 		m_Bindings[{set, binding}].Texture = nullptr;
 		m_Bindings[{set, binding}].Type = vk::DescriptorType::eUniformBuffer;
@@ -330,7 +341,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
-	{
+    {
+        RequireRecording();
 		m_Bindings[{set, binding}].Buffer = nullptr;
 		m_Bindings[{set, binding}].Texture = texture;
 		m_Bindings[{set, binding}].Type = vk::DescriptorType::eCombinedImageSampler;
@@ -339,7 +351,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
-	{
+    {
+        RequireRecording();
 		if (!m_IsPipelineBound || !FlushDescriptors())
 			return;
 
@@ -349,7 +362,8 @@ namespace Mixture::Vulkan
 	}
 
 	void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
-	{
+    {
+        RequireRecording();
 		if (!m_IsPipelineBound || !FlushDescriptors())
 			return;
 

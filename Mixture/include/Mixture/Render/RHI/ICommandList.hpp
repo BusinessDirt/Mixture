@@ -11,6 +11,7 @@
 #include "Mixture/Render/RHI/ResourceStates.hpp"
 
 #include "Mixture/Render/RenderStats.hpp"
+#include <stdexcept>
 #include <vector>
 
 namespace Mixture::RHI
@@ -278,7 +279,11 @@ namespace Mixture::RHI
 
     protected:
         void BeginRecording();
-        void RequireRecording() const;
+        void RequireRecording() const
+        {
+            if (m_State != State::Standalone && m_State != State::Recording)
+                throw std::logic_error("Command list is not recording");
+        }
         void FinishRecording();
         /** Close any live native encoder before an unsubmitted frame is discarded. */
         virtual void DiscardRecording() noexcept {}

@@ -58,12 +58,6 @@ namespace Mixture::RHI
         m_State = State::Recording;
     }
 
-    void ICommandList::RequireRecording() const
-    {
-        if (m_State != State::Standalone && m_State != State::Recording)
-            throw std::logic_error("Command list is not recording");
-    }
-
     void ICommandList::FinishRecording()
     {
         RequireRecording();

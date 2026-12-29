@@ -61,6 +61,7 @@ namespace Mixture::Tests
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "Mixture/Core/Application.hpp"
 #include "MaskedDraw.hpp"
+#include "FrameRecovery.hpp"
 #include "Opal/Formatters/MetalFormatters.hpp"
 #include "Platform/Metal/Context.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
@@ -222,6 +223,10 @@ namespace Mixture::Tests
             EXPECT_THROW(recording->End(), std::logic_error);
             EXPECT_THROW(context.Submit(*recording), std::logic_error);
         }
+        CheckAbandonedList(context, [](RHI::ICommandList& list)
+        {
+            return static_cast<Metal::CommandList&>(list).GetCommandBuffer();
+        });
         EXPECT_EQ(context.GetCurrentFrameIndex(), firstSlot);
         EXPECT_EQ(context.GetSwapchain()->GetCurrentTexture(), nullptr);
         std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> previous;

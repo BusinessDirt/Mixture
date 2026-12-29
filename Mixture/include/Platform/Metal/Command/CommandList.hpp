@@ -44,9 +44,9 @@ namespace Mixture::Metal
 		// Graph transitions occur between encoders on one queue. Metal tracks
 		// hazards for these resources. Untracked heaps or multiple queues
 		// would require explicit fences or events before using this path.
-		void PipelineBarrier(RHI::ITexture* texture, RHI::ResourceState oldState, RHI::ResourceState newState) override {}
+		void PipelineBarrier(RHI::ITexture* texture, RHI::ResourceState oldState, RHI::ResourceState newState) override { RequireRecording(); }
 
-		void PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState) override {}
+		void PipelineBarrier(RHI::IBuffer* buffer, RHI::ResourceState oldState, RHI::ResourceState newState) override { RequireRecording(); }
 
 		void PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size) override;
 		void SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set = 0) override;
@@ -56,17 +56,19 @@ namespace Mixture::Metal
 		void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) override;
 
 		MTL::CommandBuffer* GetCommandBuffer() const
-		{
+        {
+            RequireRecording();
 			return m_CommandBuffer;
 		}
 
 		MTL::RenderCommandEncoder* GetEncoder() const
-		{
+        {
+            RequireRecording();
 			return m_Encoder;
 		}
 
 	private:
-		void DiscardRecording() noexcept override { EndRendering(); }
+		void DiscardRecording() noexcept override;
         Device* m_Device = nullptr;
 		MTL::CommandBuffer* m_CommandBuffer = nullptr;
 		MTL::RenderCommandEncoder* m_Encoder = nullptr;

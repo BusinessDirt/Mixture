@@ -31,6 +31,7 @@ namespace Mixture::Metal
 
 	void CommandList::End()
     {
+        RequireRecording();
         if (m_Encoder)
             throw std::logic_error("EndRendering is required before ending a Metal command list");
         FinishRecording();
@@ -41,7 +42,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::BeginRendering(const RHI::RenderingInfo& info)
-	{
+    {
+        RequireRecording();
 		if (!RHI::ValidAttachments(info))
 			throw std::invalid_argument("Invalid depth, sample count or color resolve attachment");
 		if (!m_CommandBuffer)
@@ -95,7 +97,13 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::EndRendering()
-	{
+    {
+        RequireRecording();
+        DiscardRecording();
+    }
+
+    void CommandList::DiscardRecording() noexcept
+    {
 		if (m_Encoder)
 		{
 			m_Encoder->endEncoding();
@@ -105,7 +113,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth)
-	{
+    {
+        RequireRecording();
 		if (m_Encoder)
 		{
 			MTL::Viewport vp{x, y, width, height, minDepth, maxDepth};
@@ -114,7 +123,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
-	{
+    {
+        RequireRecording();
 		if (m_Encoder)
 		{
 			MTL::ScissorRect rect{static_cast<NS::UInteger>(x > 0 ? x : 0), static_cast<NS::UInteger>(y > 0 ? y : 0), width, height};
@@ -123,7 +133,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::BindPipeline(RHI::IPipeline* pipeline)
-	{
+    {
+        RequireRecording();
 		if (m_Encoder && pipeline)
 		{
 			m_BoundPipeline = static_cast<Pipeline*>(pipeline);
@@ -139,7 +150,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding)
-	{
+    {
+        RequireRecording();
 		if (m_Encoder && buffer)
 		{
 			if (binding >= 11 || buffer->GetUsage() != RHI::BufferUsage::Vertex)
@@ -154,7 +166,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::BindIndexBuffer(RHI::IBuffer* buffer)
-	{
+    {
+        RequireRecording();
 		if (buffer)
 		{
 			auto* mtlBuf = static_cast<Buffer*>(buffer);
@@ -163,7 +176,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::PushConstants(RHI::IPipeline* pipeline, RHI::ShaderStage stage, const void* data, uint32_t size)
-	{
+    {
+        RequireRecording();
 		if (!pipeline || !m_Encoder || !data || size == 0)
 			return;
 
@@ -183,7 +197,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set)
-	{
+    {
+        RequireRecording();
 		if (!m_Encoder || !buffer)
 			return;
 
@@ -200,7 +215,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
-	{
+    {
+        RequireRecording();
 		if (!m_Encoder || !texture || !m_BoundPipeline)
 			return;
 		auto* mtlTex = static_cast<Texture*>(texture);
@@ -214,7 +230,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
-	{
+    {
+        RequireRecording();
 		if (m_Encoder && m_BoundPipeline)
 		{
 			Stats().RecordDraw(vertexCount, instanceCount);
@@ -223,7 +240,8 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
-	{
+    {
+        RequireRecording();
 		if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
 		{
 			Stats().RecordDrawIndexed(indexCount, instanceCount);
