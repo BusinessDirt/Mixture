@@ -286,7 +286,7 @@ namespace Mixture::Tests
 								  &readback.Memory, &mapped),
 				  VK_SUCCESS);
 		ASSERT_NE(mapped.pMappedData, nullptr);
-		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode)
+		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode, bool graph = false)
 						{
             // This readback pass has no presentation dependency.
             RenderStats stats;
@@ -295,7 +295,8 @@ namespace Mixture::Tests
             list->Begin();
             using State = RHI::ResourceState;
             auto& color = pass.ColorAttachments.front();
-            list->PipelineBarrier(color.Image, State::Undefined, State::RenderTarget);
+            if (!graph)
+                list->PipelineBarrier(color.Image, State::Undefined, State::RenderTarget);
             if (color.Resolve) list->PipelineBarrier(color.Resolve, State::Undefined, State::RenderTarget);
             if (pass.DepthAttachment)
                 list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
@@ -307,9 +308,10 @@ namespace Mixture::Tests
                 list->Draw(3, 1, 0, 0);
                 list->Draw(3, 1, 0, 0);
             }
-            list->EndRendering();
+            if (!graph)
+                list->EndRendering();
 #if !defined(OPAL_DIST)
-            EXPECT_EQ(stats.GetStats().DrawCalls, pass.DepthAttachment ? 2u : 3u);
+            EXPECT_EQ(stats.GetStats().DrawCalls, (graph || pass.DepthAttachment) ? 2u : 3u);
 #endif
             list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
             auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
@@ -327,6 +329,6 @@ namespace Mixture::Tests
             std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels));
         };
         CheckMaskedDraw(device, vertex, fragment, draw);
-        CheckMaterialDraw(device, RHI::GraphicsAPI::Vulkan, draw);
+        CheckMaterialDraw(context, draw);
 	}
 } // namespace Mixture::Tests

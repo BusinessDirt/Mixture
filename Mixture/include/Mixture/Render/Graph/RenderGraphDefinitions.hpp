@@ -109,13 +109,14 @@ namespace Mixture
 		 * @brief Prevents culling when the pass performs work outside declared resources.
 		 */
 		bool HasSideEffects = false;
+        bool ParallelRecording = false;
 		size_t RecordingIndex = 0;
 
 		/**
 		 * @brief The actual execution logic (Recorded lambda).
 		 * We pass the Registry so you can look up the REAL texture later.
 		 */
-		std::function<void(RenderGraphRegistry&, RHI::ICommandList*)> Execute;
+		std::function<void(const RenderGraphRegistry&, RHI::ICommandList*)> Execute;
 	};
 
 	/** CPU-only frame plan. Callbacks and imported handles belong to this frame. */

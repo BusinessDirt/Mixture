@@ -9,6 +9,8 @@
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 
 #include <algorithm>
+#include <array>
+#include <memory_resource>
 #include <filesystem>
 #include <fstream>
 #include <queue>
@@ -571,17 +573,62 @@ namespace Mixture
 			}
 		}
 
-		// Execute Passes
-		for (size_t passIndex = 0; passIndex < m_Plan.Passes.size(); ++passIndex)
-		{
-			const auto& pass = m_Plan.Passes[passIndex];
-			stats.RecordRenderPass();
-
-            RecordBarriers(cmdList, pass.Barriers);
-            RecordPass(pass, cmdList, context);
-
-            ReleaseTransientHandles(passIndex);
+        // Resource realization and registry changes stay on the application thread.
+        // A worker range sees the same frozen mapping until all its workers join.
+        for (size_t first = 0; first < m_Plan.Passes.size();)
+        {
+            const size_t end = m_ParallelRecording && cmdList ? IndependentEnd(first) : first + 1;
+            bool parallel = false;
+            if (end - first > 1)
+            {
+                try
+                {
+                    parallel = context->RecordParallel(*cmdList, end - first,
+                        [this, first](RHI::ICommandList& worker, size_t from, size_t to)
+                        {
+                            for (size_t i = first + from; i < first + to; ++i)
+                            {
+                                const auto& pass = m_Plan.Passes[i];
+                                worker.Stats().RecordRenderPass();
+                                RecordBarriers(&worker, pass.Barriers);
+                                RecordPass(pass, &worker);
+                            }
+                        });
+                }
+                catch (...)
+                {
+                    m_Cache.DiscardRecordingPins();
+                    Clear();
+                    throw;
+                }
+            }
+            for (; first < end; ++first)
+            {
+                if (!parallel)
+                {
+                    const auto& pass = m_Plan.Passes[first];
+                    stats.RecordRenderPass();
+                    RecordBarriers(cmdList, pass.Barriers);
+                    RecordPass(pass, cmdList);
+                }
+                ReleaseTransientHandles(first);
+            }
         }
+    }
+
+    size_t RenderGraph::IndependentEnd(size_t first) const
+    {
+        if (!m_Plan.Passes[first].ParallelRecording)
+            return first + 1;
+        size_t end = first + 1;
+        while (end < m_Plan.Passes.size() && m_Plan.Passes[end].ParallelRecording)
+        {
+            const auto& dependencies = m_Plan.Submissions.Batches[end].Predecessors;
+            if (std::any_of(dependencies.begin(), dependencies.end(), [first](size_t producer) { return producer >= first; }))
+                break;
+            ++end;
+        }
+        return end;
     }
 
     void RenderGraph::ReleaseTransientHandles(size_t passIndex)
@@ -596,7 +643,7 @@ namespace Mixture
         }
     }
 
-    void RenderGraph::RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
+    void RenderGraph::RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList) const
     {
 		// Run Logic
 		if (pass.Execute)
@@ -612,12 +659,6 @@ namespace Mixture
 					renderingInfo.RenderAreaWidth = firstTex->GetWidth();
 					renderingInfo.RenderAreaHeight = firstTex->GetHeight();
 				}
-			}
-			else
-			{
-				// Fallback
-				renderingInfo.RenderAreaWidth = context->GetSwapchainWidth();
-				renderingInfo.RenderAreaHeight = context->GetSwapchainHeight();
 			}
 
 			// Populate Attachments
@@ -680,13 +721,17 @@ namespace Mixture
 		}
     }
 
-    void RenderGraph::RecordBarriers(RHI::ICommandList* list, std::span<const RGBarrier> barriers, bool release)
+    void RenderGraph::RecordBarriers(RHI::ICommandList* list, std::span<const RGBarrier> barriers, bool release) const
     {
         if (barriers.empty())
             return;
         if (!list)
             throw std::invalid_argument("RenderGraph pass barriers require a command list");
-        Vector<RHI::Barrier> resolved;
+        // Native barriers are copied during encoding. Each invocation owns a
+        // small linear arena and spills to the heap only for large batches.
+        std::array<std::byte, 8 * sizeof(RHI::Barrier)> scratch;
+        std::pmr::monotonic_buffer_resource arena(scratch.data(), scratch.size());
+        std::pmr::vector<RHI::Barrier> resolved(&arena);
         resolved.reserve(barriers.size());
         for (const auto& barrier : barriers)
         {
@@ -769,12 +814,12 @@ namespace Mixture
                 return (use.Stages | RGStage::Compute) == use.Stages;
             });
             commands.push_back({m_Plan.Passes[i].Queue, batch.PhysicalQueue, compute, std::move(waits[i]),
-                [this, i, &context, &incoming](RHI::ICommandList& list)
+                [this, i, &incoming](RHI::ICommandList& list)
                 {
                     const auto& pass = m_Plan.Passes[i];
                     list.Stats().RecordRenderPass();
                     RecordBarriers(&list, incoming[i]);
-                    RecordPass(pass, &list, &context);
+                    RecordPass(pass, &list);
                     RecordBarriers(&list, m_Plan.Submissions.Batches[i].Releases, true);
                     ReleaseTransientHandles(i);
                 },

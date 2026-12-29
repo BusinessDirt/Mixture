@@ -45,7 +45,20 @@ namespace Mixture::Metal
 		}
 	}
 
-	void CommandList::BeginRendering(const RHI::RenderingInfo& info)
+    void CommandList::ContinueWith(MTL::CommandBuffer& next)
+    {
+        RequireRecording();
+        if (m_Encoder || m_Device)
+            throw std::logic_error("Parallel recording requires a frame between encoders");
+        m_CommandBuffer = &next;
+        m_BoundPipeline = nullptr;
+        m_IndexBuffer = nullptr;
+        m_Material.reset();
+        m_Storage.clear();
+        m_Compute = nullptr;
+    }
+
+    void CommandList::BeginRendering(const RHI::RenderingInfo& info)
     {
         RequireRecording();
 		if (!RHI::ValidAttachments(info))

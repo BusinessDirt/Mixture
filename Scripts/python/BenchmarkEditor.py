@@ -27,7 +27,7 @@ def parse_timestamp(output: str, marker: str) -> float:
         raise RuntimeError(f"Benchmark output has an invalid timing marker {marker}") from error
 
 
-def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False, workload=None) -> dict:
+def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False, workload=None, parallel=False) -> dict:
     with editor.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data.find(b"MIX_BENCHMARK_V3") < 0:
             raise RuntimeError("Rebuild the Release Editor target before running the benchmark")
@@ -38,6 +38,8 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
         if disable_reuse:
             env["MIXTURE_DISABLE_PLAN_REUSE"] = "1"
         args = [editor.resolve(), "--benchmark"]
+        if parallel:
+            args.append("--parallel-recording")
         if workload:
             args.append("--no-ui")
             if workload != "small":
@@ -49,10 +51,10 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
             env["MIXTURE_FORCE_MATERIAL_BIND"] = "1"
         run = subprocess.run(args, cwd=root, text=True, env=env,
                              stdout=subprocess.PIPE, timeout=90, check=True)
-    return summarize(run.stdout, workload, grid)
+    return summarize(run.stdout, workload, grid, parallel)
 
 
-def summarize(output: str, workload=None, grid=None) -> dict:
+def summarize(output: str, workload=None, grid=None, parallel=False) -> dict:
     """Validate the observed workload before publishing any distributions."""
     rows = [list(map(float, line.split()[1:])) for line in output.splitlines()
             if line.startswith("MIX_FRAME ")]
@@ -68,6 +70,11 @@ def summarize(output: str, workload=None, grid=None) -> dict:
         expected = {"small": (1, 1), "single-pass": (4096, 1), "many-pass": (4096, 64)}
         if set(zip(draws, passes)) != {expected[workload]}:
             raise RuntimeError(f"Unexpected draws or passes for {workload}: {set(zip(draws, passes))}")
+    workers = [int(line.split()[1]) for line in output.splitlines() if line.startswith("MIX_WORKER_PASSES ")]
+    if parallel or workers:
+        expected_workers = 64 if parallel and workload == "many-pass" else 0
+        if len(workers) != len(rows) or set(workers) != {expected_workers}:
+            raise RuntimeError(f"Unexpected parallel pass counts for {workload}: {set(workers)}")
     if grid and min(draws) < 257:
         raise RuntimeError("Missing material grid")
     if min(draws) < 1 or (not workload and min(passes) < 2) or max(graph) == 0:
@@ -77,6 +84,7 @@ def summarize(output: str, workload=None, grid=None) -> dict:
         return {"median": statistics.median(samples), "p95": sorted(samples)[569]}
 
     return {"backend": backend, "scene": workload or grid or "default",
+            "worker_passes": workers[0] if workers else None,
             "recording_ms": summary(recording), "submission_ms": summary(submission),
             "descriptor_allocations": summary(descriptors), "staging_bytes": summary(staging),
             "barrier_calls": summary(barriers), "frame_wait_ms": summary(waits),
@@ -94,14 +102,17 @@ if __name__ == "__main__":
     modes.add_argument("--compare-plans", action="store_true")
     modes.add_argument("--compare-materials", action="store_true")
     modes.add_argument("--rhi", action="store_true", help="Compare three UI-free RHI workloads")
+    parser.add_argument("--parallel-recording", action="store_true", help="Opt into parallel RHI graphics recording")
     args = parser.parse_args()
+    if args.parallel_recording and not args.rhi:
+        parser.error("--parallel-recording requires --rhi")
     if args.rhi:
         workloads = ("small", "single-pass", "many-pass")
         results = {"host": platform.platform(), "warmup": 120, "samples": 600,
                    "runs": {scene: [] for scene in workloads}}
         for _ in range(3):
             for scene in workloads:
-                results["runs"][scene].append(measure(args.editor, workload=scene))
+                results["runs"][scene].append(measure(args.editor, workload=scene, parallel=args.parallel_recording))
         print(json.dumps(results, indent=2))
         raise SystemExit(0)
     if args.compare_materials:

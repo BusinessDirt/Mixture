@@ -52,7 +52,10 @@ namespace Mixture
 		 */
 		void Clear();
 
-		size_t FrameAllocations() const
+        /** Drop pins after the current unsubmitted list has been invalidated. */
+        void DiscardRecordingPins() { m_Retained.erase(m_CurrentFrameIndex); }
+
+        size_t FrameAllocations() const
 		{
 			return m_FrameAllocations;
 		}

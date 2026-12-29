@@ -34,6 +34,7 @@ namespace Mixture
     {
         uint32_t Passes;
         uint32_t Draws;
+        bool Parallel = false;
 
         static constexpr BenchmarkWorkload Small() { return {1, 1}; }
         static constexpr BenchmarkWorkload Single() { return {1, 4096}; }

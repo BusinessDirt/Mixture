@@ -74,6 +74,9 @@ namespace Mixture::Metal
 		}
 
     private:
+        friend class Context;
+        /** Resume the frame after a group of independent buffers. */
+        void ContinueWith(MTL::CommandBuffer& next);
         class ComputePipeline* m_Compute = nullptr;
         std::map<uint32_t, RHI::IBuffer*> m_Storage;
 	private:

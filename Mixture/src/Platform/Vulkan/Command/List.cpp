@@ -49,22 +49,41 @@ namespace Mixture::Vulkan
 		} // namespace Utils
 	} // namespace
 
-	void CommandList::Begin()
+    void CommandList::InvalidateBindings()
     {
-        BeginRecording();
-		m_IsPipelineBound = false;
-		m_CurrentPipeline = nullptr;
-		m_Bindings.clear();
+        m_IsPipelineBound = false;
+        m_CurrentPipeline = nullptr;
+        m_CurrentPipelineLayout = nullptr;
+        m_Bindings.clear();
         m_MaterialSets.clear();
         m_MaterialSet = nullptr;
-		m_DescriptorsDirty = false;
+        m_DescriptorsDirty = false;
+        m_Compute = nullptr;
+        m_Storage.clear();
+    }
+
+    void CommandList::AppendWorkers(std::span<const vk::CommandBuffer> buffers)
+    {
+        RequireRecording();
+        if (m_Rendering)
+            throw std::logic_error("Parallel recording requires complete rendering scopes");
+        m_CommandContext.graphicsCommandBuffer.executeCommands(static_cast<uint32_t>(buffers.size()), buffers.data());
+        // Vulkan leaves primary binding state undefined after secondary execution.
+        InvalidateBindings();
+    }
+
+    void CommandList::Begin()
+    {
+        BeginRecording();
+        InvalidateBindings();
 		if (m_CommandContext.Activity)
 			m_CommandContext.Activity->Graphics = true;
 
 		vk::CommandBufferBeginInfo beginInfo;
 		beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit; // Reset every frame
-        m_Compute = nullptr;
-        m_Storage.clear();
+        vk::CommandBufferInheritanceInfo inheritance;
+        if (m_CommandContext.WorkerDescriptors)
+            beginInfo.pInheritanceInfo = &inheritance;
         if (!m_CommandContext.PhysicalQueue)
         {
             m_CommandContext.transferCommandBuffer.begin(beginInfo);
@@ -271,7 +290,7 @@ namespace Mixture::Vulkan
         if (!m_Storage.empty())
         {
             vk::DescriptorSet set;
-            if (!Context::Get().GetCurrentDescriptorAllocator()->Allocate(*m_Compute->Set, set))
+            if (!Descriptors()->Allocate(*m_Compute->Set, set))
                 throw std::runtime_error("Failed to allocate compute descriptors");
             Stats().RecordDescriptorAllocation();
             Vector<vk::DescriptorBufferInfo> descriptors;
@@ -507,7 +526,7 @@ namespace Mixture::Vulkan
         if (found == m_MaterialSets.end())
         {
             const uint32_t count = mode == RHI::MaterialMode::Indexed ? RHI::MaterialPageSize : 1;
-            auto* allocator = Context::Get().GetCurrentDescriptorAllocator();
+            auto* allocator = Descriptors();
             const auto layout = m_CurrentPipeline->GetDescriptorSetLayout(3);
             std::array<vk::DescriptorImageInfo, RHI::MaterialPageSize> images;
             for (uint32_t i = 0; i < count; ++i)
@@ -571,7 +590,13 @@ namespace Mixture::Vulkan
 		m_CommandContext.graphicsCommandBuffer.drawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 	}
 
-	bool CommandList::FlushDescriptors()
+    DescriptorAllocator* CommandList::Descriptors() const
+    {
+        return m_CommandContext.WorkerDescriptors ? m_CommandContext.WorkerDescriptors
+                                                  : Context::Get().GetCurrentDescriptorAllocator();
+    }
+
+    bool CommandList::FlushDescriptors()
 	{
 		if (m_CurrentPipeline->Material().Mode != RHI::MaterialMode::None && !m_MaterialSet)
             throw std::logic_error("Missing Vulkan material binding");
@@ -580,7 +605,7 @@ namespace Mixture::Vulkan
 
 		auto& context = Context::Get();
 
-		auto* allocator = context.GetCurrentDescriptorAllocator();
+		auto* allocator = Descriptors();
 		auto* cache = context.GetDescriptorLayoutCache();
 
 		std::set<uint32_t> usedSets;

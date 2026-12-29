@@ -17,6 +17,7 @@ namespace Mixture
 		uint32_t VertexCount = 0;
 		uint32_t TriangleCount = 0;
 		uint32_t RenderPassCount = 0;
+        uint32_t ParallelPassCount = 0;
 
         double RecordingMs = 0;
         double SubmissionMs = 0;
@@ -61,6 +62,19 @@ namespace Mixture
 
         /** Clear graph-local counters without losing command-list prologue barriers. */
         void ResetGraphStats();
+
+        /** Fold one joined recording into this frame on the application thread. */
+        void MergeRecording(const RenderStats& worker)
+        {
+            const auto& data = worker.GetStats();
+            m_FrameStats.DrawCalls += data.DrawCalls;
+            m_FrameStats.VertexCount += data.VertexCount;
+            m_FrameStats.TriangleCount += data.TriangleCount;
+            m_FrameStats.RenderPassCount += data.RenderPassCount;
+            m_FrameStats.ParallelPassCount += data.RenderPassCount;
+            m_FrameStats.BarrierCalls += data.BarrierCalls;
+            m_FrameStats.DescriptorAllocations += data.DescriptorAllocations;
+        }
 
         /** Record CPU submit time and the most recently completed GPU duration, if available. */
         void RecordSubmission(double cpuMs, std::optional<double> gpuMs);
@@ -111,6 +125,7 @@ namespace Mixture
 		}
 
 #else
+        void MergeRecording(const RenderStats&) {}
 		// Compiled out in OPAL_DIST builds for zero performance cost
         void RecordSubmission(double, std::optional<double>) {}
         void RecordDescriptorAllocation() {}

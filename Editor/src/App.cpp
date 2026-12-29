@@ -47,6 +47,8 @@ namespace Mixture
                 return;
             std::printf("MIX_API %s\n", stats.GraphicsAPI.c_str());
             for (const auto& sample : m_Samples)
+                std::printf("MIX_WORKER_PASSES %u\n", sample.ParallelPassCount);
+            for (const auto& sample : m_Samples)
                 std::printf("MIX_FRAME %.6f %.6f %.3f %u %u %.6f %.6f %zu %.6f %.6f %zu %zu %zu %.6f\n",
                             sample.FrameTimeMs, sample.GraphCompileMs,
                             sample.HasSystemRAMUsage ? sample.SystemRAMUsageMB : -1.0f,
@@ -91,6 +93,7 @@ namespace Mixture
 			bool smokeTest = false, benchmark = false, stress = false;
 			bool grid = false, distinct = false;
             auto workload = BenchmarkWorkload::Small();
+            bool parallel = false;
 			for (int i = 1; i < appDescription.Args.Count; ++i)
 			{
 				const std::string_view arg(appDescription.Args[i]);
@@ -102,14 +105,17 @@ namespace Mixture
 					grid = true;
 				if (arg == "--distinct-grid")
 					grid = distinct = true;
-				if (arg == "--single-pass")
+				if (arg == "--parallel-recording")
+                    parallel = true;
+                if (arg == "--single-pass")
                     workload = BenchmarkWorkload::Single();
                 if (arg == "--many-pass")
                     workload = BenchmarkWorkload::Many();
                 if (arg == "--benchmark")
 					benchmark = true;
 			}
-			auto& scene = PushLayer<MainLayer>(smokeTest, benchmark ? workload : BenchmarkWorkload::Small());
+            workload.Parallel = parallel;
+            auto& scene = PushLayer<MainLayer>(smokeTest, benchmark ? workload : BenchmarkWorkload::Small());
 			const bool runBenchmark = ShouldRunBenchmark(benchmark, grid);
 			if (runBenchmark && grid)
 				PopulateMaterialGrid(*scene.GetScene(), distinct);

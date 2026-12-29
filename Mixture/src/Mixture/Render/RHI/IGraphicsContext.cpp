@@ -1,5 +1,10 @@
 #include "mxpch.hpp"
 #include <stdexcept>
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <future>
+#include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
 
 #include "Mixture/Core/Application.hpp"
@@ -113,6 +118,76 @@ namespace Mixture::RHI
         m_List->m_Owner = this;
         m_List->m_State = ICommandList::State::Ready;
         return list;
+    }
+
+    bool IGraphicsContext::RecordParallel(ICommandList& primary, size_t passes,
+                                          const std::function<void(ICommandList&, size_t, size_t)>& record)
+    {
+        if (passes < 2 || &primary != m_List || !TaskSystem::IsInitialized())
+            return false;
+        constexpr size_t MaxWorkers = 4;
+        const size_t count = std::min(passes, MaxWorkers);
+        try
+        {
+            primary.RequireRecording();
+            auto group = PrepareParallel(count);
+            if (!group.Record)
+                return false;
+
+            std::array<RenderStats, MaxWorkers> counters;
+            std::array<std::future<void>, MaxWorkers> jobs;
+            std::exception_ptr failure;
+            try
+            {
+                for (size_t lane = 0; lane < count; ++lane)
+                {
+                    jobs[lane] = TaskSystem::SubmitFuture([&, lane]
+                    {
+                        group.Record(lane, [&](ICommandList& list)
+                        {
+                            list.SetStats(counters[lane]);
+                            list.Begin();
+                            const size_t width = passes / count;
+                            const size_t extra = passes % count;
+                            const size_t begin = width * lane + std::min(lane, extra);
+                            record(list, begin, begin + width + (lane < extra));
+                            list.End();
+                        });
+                    });
+                }
+            }
+            catch (...)
+            {
+                // Scheduling itself may fail after earlier workers have started.
+                failure = std::current_exception();
+            }
+            for (auto& job : jobs)
+            {
+                if (!job.valid())
+                    continue;
+                try
+                {
+                    job.get();
+                }
+                catch (...)
+                {
+                    if (!failure)
+                        failure = std::current_exception();
+                }
+            }
+            if (failure)
+                std::rethrow_exception(failure);
+
+            group.Append();
+            for (size_t lane = 0; lane < count; ++lane)
+                primary.Stats().MergeRecording(counters[lane]);
+            return true;
+        }
+        catch (...)
+        {
+            Release();
+            throw;
+        }
     }
 
     QueueToken IGraphicsContext::Submit(ICommandList& commands)

@@ -167,6 +167,7 @@ namespace Mixture
 
 		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data)
 									 {
+                builder.AllowParallelRecording();
                 RGAttachmentInfo colorInfo;
                 colorInfo.Handle = output;
                 colorInfo.LoadOp = RHI::LoadOp::Clear;
@@ -232,8 +233,9 @@ namespace Mixture
                     }
                     cmd->PushConstants(pipeline, RHI::ShaderStage::Vertex, &draw.Model, sizeof(draw.Model));
                     cmd->Draw(count, 1, 0, 0);
-                    m_DrewScene = true;
-                } });
+                }
+                if (pipeline)
+                    m_DrewScene.store(true, std::memory_order_relaxed); });
 		return true;
 	}
 } // namespace Mixture

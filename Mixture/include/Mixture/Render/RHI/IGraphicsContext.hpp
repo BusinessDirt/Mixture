@@ -6,6 +6,7 @@
  */
 
 #include "Mixture/Core/Base.hpp"
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -108,6 +109,14 @@ namespace Mixture::RHI
          */
         Scope<ICommandList> GetCommandBuffer();
 
+        /**
+         * Record disjoint graphics pass ranges on isolated lists. The application
+         * thread joins every worker before appending in lane order. Returns false
+         * for serial fallback. Worker exceptions abandon the unsubmitted frame.
+         */
+        bool RecordParallel(ICommandList& primary, size_t passes,
+                            const std::function<void(ICommandList&, size_t, size_t)>& record);
+
         /** Submit this context's ended list once. Throws on failure. */
         QueueToken Submit(ICommandList& commands);
 
@@ -172,6 +181,19 @@ namespace Mixture::RHI
 		 */
 		static Scope<IGraphicsContext> Create(const ApplicationDescription& appDescription, void* windowHandle);
     protected:
+        using RecordCommands = std::function<void(ICommandList&)>;
+        struct RecordingGroup
+        {
+            // Record is concurrent for different lanes. Append runs once after all lanes finish.
+            std::function<void(size_t, const RecordCommands&)> Record;
+            std::function<void()> Append;
+        };
+        /** Allocate one native recording per lane on the application thread.
+         * Returning an empty group opts out without modifying the primary list.
+         */
+        virtual RecordingGroup PrepareParallel(size_t) { return {}; }
+        ICommandList& PrimaryList() const { return *m_List; }
+
         /** Accepted tokens are indexed by the recording order of the producers. */
         virtual QueueToken SubmitBatch(std::span<const CommandBatch>, std::span<const QueueToken>)
         {

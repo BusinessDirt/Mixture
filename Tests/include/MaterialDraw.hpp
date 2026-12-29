@@ -1,6 +1,8 @@
 #pragma once
 
 #include "MaskedDraw.hpp"
+#include "Mixture/Core/Threading/TaskSystem.hpp"
+#include "Mixture/Render/RHI/IGraphicsContext.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
 #include <fstream>
 #include <iterator>
@@ -11,8 +13,12 @@ namespace Mixture::Tests
 {
     /** The same draw uses the second declared image before and after replacing the page. */
     template<typename Submit>
-    void CheckMaterialDraw(RHI::IGraphicsDevice& device, RHI::GraphicsAPI api, Submit submit)
+    void CheckMaterialDraw(RHI::IGraphicsContext& context, Submit submit)
     {
+        auto& device = context.GetDevice();
+        const auto api = context.GetAPI();
+        TaskSystem::Init(2);
+        struct Stop { ~Stop() { TaskSystem::Shutdown(); } } stop;
         std::ifstream file("Assets/Shader/Default.slang");
         ASSERT_TRUE(file.is_open());
         const std::string source(std::istreambuf_iterator<char>{file}, {});
@@ -128,6 +134,48 @@ namespace Mixture::Tests
             });
             for (size_t i = 0; i < pixels.size(); ++i)
                 EXPECT_EQ(pixels[i], (i % 4 == 0 ? Pixel{0, 20, 0, 255} : Pixel{20, 0, 0, 255}));
+
+            // Independent rendering scopes share pipelines and descriptors' inputs.
+            // Read back worker output after returning to the primary list.
+            RenderGraph graph(device);
+            graph.SetParallelRecording(true);
+            auto output = graph.ImportResource("Output", target.get());
+            auto scratch = graph.CreateResource("Scratch", color);
+            for (auto attachment : {output, scratch})
+            {
+                graph.AddPass<int>("Material", [attachment, &a, &b](RenderGraphBuilder& builder, int&)
+                {
+                    builder.AllowParallelRecording();
+                    builder.SetSideEffect();
+                    builder.Write(attachment);
+                    builder.ReadSampled(*a);
+                    builder.ReadSampled(*b);
+                }, [&](const RenderGraphRegistry&, const int&, RHI::ICommandList* list)
+                {
+                    list->BindPipeline(pipeline.get());
+                    list->BindVertexBuffer(geometry.get());
+                    list->SetUniformBuffer(0, cameraBuffer.get(), 0);
+                    list->SetUniformBuffer(0, lightBuffer.get(), 2);
+                    list->SetUniformBuffer(0, uniform.get(), 1);
+                    const glm::mat4 model(1.0f);
+                    list->PushConstants(pipeline.get(), RHI::ShaderStage::Vertex, &model, sizeof(model));
+                    list->BindMaterial(original);
+                    list->Draw(3, 1, 0, 0);
+                });
+            }
+            graph.Compile();
+            for (unsigned frame = 0; frame < 3; ++frame)
+            {
+                submit(pass, *target, pixels, [&](RHI::ICommandList& list)
+                {
+                    graph.Execute(&list, &context);
+#if !defined(OPAL_DIST)
+                    EXPECT_EQ(list.Stats().GetStats().ParallelPassCount, 2u);
+#endif
+                }, true);
+                for (const auto& pixel : pixels)
+                    EXPECT_EQ(pixel, (Pixel{0, 20, 0, 255}));
+            }
         }
     }
 }

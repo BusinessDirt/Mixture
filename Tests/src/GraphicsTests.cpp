@@ -351,9 +351,11 @@ namespace Mixture::Tests
 	TEST(MetalGraphicsTestsAdvanced, SeparateStreamsStencilAndResolve)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-		auto device = CreateRef<Metal::Device>();
-		if (!device->GetHandle())
-			GTEST_SKIP() << "Metal unavailable";
+		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        auto* device = &context.GetMetalDevice();
 		constexpr std::string_view code = R"(
             #include <metal_stdlib>
             using namespace metal;
@@ -381,22 +383,23 @@ namespace Mixture::Tests
 		invalid.DepthStencil.stencilTest = true;
 		EXPECT_FALSE(device->CreatePipeline(invalid));
 
-		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode)
+		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode, bool graph = false)
 						{
             RenderStats stats;
-            Metal::CommandList commands(*device);
-            commands.SetStats(stats);
-            commands.Begin();
-            encode(commands);
-            commands.EndRendering();
-            commands.End();
-            commands.GetCommandBuffer()->waitUntilCompleted();
-            ASSERT_EQ(commands.GetCommandBuffer()->status(), MTL::CommandBufferStatusCompleted);
+            auto commands = context.GetCommandBuffer();
+            commands->SetStats(stats);
+            commands->Begin();
+            encode(*commands);
+            if (!graph)
+                commands->EndRendering();
+            commands->End();
+            context.Submit(*commands);
+            device->WaitForIdle();
             auto* texture = static_cast<Metal::Texture*>(&target)->GetHandle();
             texture->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0);
         };
         CheckMaskedDraw(*device, vertex, fragment, draw);
-        CheckMaterialDraw(*device, RHI::GraphicsAPI::Metal, draw);
+        CheckMaterialDraw(context, draw);
 	}
 
 	TEST_P(MetalGraphicsTests, SampleWithDepthTest)

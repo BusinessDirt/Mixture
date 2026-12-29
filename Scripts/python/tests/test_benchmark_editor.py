@@ -23,6 +23,11 @@ class BenchmarkTimestampTests(unittest.TestCase):
             self.assertEqual(result["recording_ms"], {"median": 299.5, "p95": 569})
             self.assertEqual(result["submission_ms"]["median"], 6)
             self.assertEqual(result["frame_wait_ms"]["median"], 10)
+        worker = "MIX_WORKER_PASSES 64\n"
+        parallel = summarize(header + rows + worker * 600, "many-pass", parallel=True)
+        self.assertEqual(parallel["worker_passes"], 64)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected parallel pass counts"):
+            summarize(header + rows + worker * 599 + "MIX_WORKER_PASSES 0\n", "many-pass", parallel=True)
         with self.assertRaisesRegex(RuntimeError, "Unexpected draws"):
             summarize(header + rows, "single-pass")
 

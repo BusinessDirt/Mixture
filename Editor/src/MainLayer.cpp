@@ -167,6 +167,8 @@ namespace Mixture
 		if (!target.Width || !target.Height)
 			return;
 		auto view = SceneView::Extract(*m_Scene, static_cast<float>(target.Width) / target.Height);
+        if (m_Workload.Parallel)
+            graph.SetParallelRecording(true);
         const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
         if (m_Workload.Draws == 1 || view.Draws.empty())
         {

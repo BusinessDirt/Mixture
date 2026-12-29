@@ -14,6 +14,7 @@
 namespace Mixture::Vulkan
 {
 	class Pipeline;
+    class DescriptorAllocator;
 
 	struct FrameCommandContext
 	{
@@ -22,6 +23,7 @@ namespace Mixture::Vulkan
 		vk::CommandBuffer computeCommandBuffer;
 		FrameQueueActivity* Activity = nullptr;
         std::optional<uint32_t> PhysicalQueue;
+        DescriptorAllocator* WorkerDescriptors = nullptr;
 	};
 
 	/**
@@ -97,6 +99,10 @@ namespace Mixture::Vulkan
 	private:
 		/** Failed sets stay dirty. Callers must skip the draw until every set binds. */
 		bool FlushDescriptors();
+        DescriptorAllocator* Descriptors() const;
+        friend class Context;
+        void AppendWorkers(std::span<const vk::CommandBuffer> buffers);
+        void InvalidateBindings();
 
 	private:
 		// Staging area for bindings

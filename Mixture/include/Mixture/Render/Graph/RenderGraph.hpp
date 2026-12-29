@@ -66,7 +66,7 @@ namespace Mixture
 				throw;
 			}
 
-			pass.Execute = [data](RenderGraphRegistry& registry, RHI::ICommandList* commandList)
+			pass.Execute = [data](const RenderGraphRegistry& registry, RHI::ICommandList* commandList)
 			{
 				data->Execute(registry, commandList);
 			};
@@ -98,7 +98,7 @@ namespace Mixture
 			RenderGraphBuilder builder(*this, pass);
 			setup(builder, *data);
 
-			pass.Execute = [=](RenderGraphRegistry& registry, RHI::ICommandList* cmdList)
+			pass.Execute = [=](const RenderGraphRegistry& registry, RHI::ICommandList* cmdList)
 			{
 				execute(registry, *data, cmdList);
 			};
@@ -109,6 +109,11 @@ namespace Mixture
 		 * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
 		 */
 		void Compile(QueueMapping queues = {});
+
+        /** Opt in for this graph. Defaults to serial and persists across Clear().
+         * Explicit offscreen ExecuteBatches submissions remain serial.
+         */
+        void SetParallelRecording(bool enabled) { m_ParallelRecording = enabled; }
 
 		/** Keep a resource alive until this frame slot is safe to reuse. */
 		void Retain(Ref<void> resource)
@@ -257,8 +262,9 @@ namespace Mixture
 
     private:
         void ReleaseTransientHandles(size_t passIndex);
-        void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
-        void RecordBarriers(RHI::ICommandList* cmdList, std::span<const RGBarrier> barriers, bool release = false);
+        size_t IndependentEnd(size_t first) const;
+        void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList) const;
+        void RecordBarriers(RHI::ICommandList* cmdList, std::span<const RGBarrier> barriers, bool release = false) const;
 		RGResourceHandle NextResourceHandle() const;
 
 	private:
@@ -292,6 +298,7 @@ namespace Mixture
 		CompiledLayout m_Layout;
 		Vector<uint64_t> m_Key;
 		bool m_ReusedPlan = false;
+        bool m_ParallelRecording = false;
 		RGExecutionPlan m_Plan;
 		std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
 		std::unordered_map<std::string, std::string> m_Aliases;

@@ -30,6 +30,12 @@ Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor
 | single-pass | 1 | 4096 | Repeated scaled cube on the backbuffer |
 | many-pass | 64 | 64 | Same scaled cube on the backbuffer and 63 independent offscreen targets at one eighth width and height |
 
+Run `BenchmarkEditor.py <editor> --rhi --parallel-recording` to opt into
+worker recording. The script verifies 64 worker-recorded passes in every
+many-pass sample and serial fallback for each one-pass workload. Metal GPU
+timing spans the first and last ordered frame buffers. The hardware material
+fixture reads back worker-rendered pixels across reuse of a frame slot.
+
 Compare each workload against itself on the same hardware. The many-pass workload uses more attachment bandwidth. Recording includes command-list acquisition, resource realization, graph execution and command-list end. Submission covers Vulkan queue setup and submission or Metal commit, excluding explicit presentation calls. Frame wait measures CPU time waiting for the frame slot before drawable acquisition. GPU samples are the most recently completed frame-slot timings and may lag CPU samples. If any timing is unavailable the GPU distribution is null.
 
 Descriptor allocations count successful command-list descriptor sets, barriers count explicit native command-list barrier calls, and staging bytes count upload payloads staged on the application thread since the previous submission. Native Metal bindings, implicit hazards and direct mapped writes do not increase those counters.

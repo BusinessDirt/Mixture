@@ -3,6 +3,7 @@
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/Material.hpp"
 #include <array>
+#include <atomic>
 #include <map>
 
 namespace Mixture
@@ -79,6 +80,6 @@ namespace Mixture
 
 		RHI::IGraphicsDevice& m_Device;
 		Vector<Frame> m_Frames;
-		bool m_DrewScene = false;
+		std::atomic_bool m_DrewScene = false;
 	};
 } // namespace Mixture

@@ -71,7 +71,22 @@ namespace Mixture::Vulkan
 		return *s_Instance;
 	}
 
-	Context::Context(const ApplicationDescription& appDescription, void* windowHandle)
+    struct Context::WorkerStorage
+    {
+        vk::UniqueCommandPool Pool;
+        vk::CommandBuffer Secondary;
+        DescriptorAllocator Descriptors;
+
+        WorkerStorage(Device& device, uint32_t family)
+            : Pool(device.GetHandle().createCommandPoolUnique(vk::CommandPoolCreateInfo({}, family))),
+              Secondary(device.GetHandle().allocateCommandBuffers(
+                  vk::CommandBufferAllocateInfo(*Pool, vk::CommandBufferLevel::eSecondary, 1)).front()),
+              Descriptors(device, 128, {})
+        {
+        }
+    };
+
+    Context::Context(const ApplicationDescription& appDescription, void* windowHandle)
 	{
 		m_WindowHandle = windowHandle;
         s_Instance = this;
@@ -285,6 +300,7 @@ namespace Mixture::Vulkan
             if (auto value = batch.Pending.Value(i))
                 m_Device->Wait({i, value});
         batch = {};
+        m_NextWorker = 0;
 		m_FrameWaitMs = waitTimer.ElapsedMillis();
         m_TransferLifetimes[m_CurrentFrame].clear();
         m_UploadArena.Collect(*m_Device);
@@ -463,6 +479,44 @@ namespace Mixture::Vulkan
         m_IsFrameStarted = false;
         m_RecordedUploadCount = 0;
         EndTransferUploads();
+    }
+
+    Context::RecordingGroup Context::PrepareParallel(size_t count)
+    {
+        // Each secondary contains whole rendering scopes. No worker inherits an
+        // active render pass or touches the primary descriptor allocator.
+        // Bound the per-slot high water mark even on heavily interleaved graphs.
+        if (m_NextWorker + count > 32)
+            return {};
+        auto& workers = m_Workers[m_CurrentFrame];
+        const auto first = m_NextWorker;
+        const auto graphics = Queues().Graphics;
+        Vector<vk::CommandBuffer> buffers;
+        buffers.reserve(count);
+        for (size_t lane = 0; lane < count; ++lane)
+        {
+            if (m_NextWorker == workers.size())
+                workers.push_back(CreateScope<WorkerStorage>(*m_Device, m_GraphicsQueue->GetFamilyIndex()));
+            auto& storage = *workers.at(m_NextWorker++);
+            m_Device->GetHandle().resetCommandPool(*storage.Pool);
+            storage.Descriptors.ResetPools();
+            buffers.push_back(storage.Secondary);
+        }
+        return {
+            [&workers, first, graphics](size_t lane, const RecordCommands& record)
+            {
+                auto& storage = *workers.at(first + lane);
+                FrameCommandContext frame{};
+                frame.graphicsCommandBuffer = storage.Secondary;
+                frame.PhysicalQueue = graphics;
+                frame.WorkerDescriptors = &storage.Descriptors;
+                CommandList list(frame, {});
+                record(list);
+            },
+            [this, buffers = std::move(buffers)]
+            {
+                static_cast<CommandList&>(PrimaryList()).AppendWorkers(buffers);
+            }};
     }
 
     Scope<RHI::ICommandList> Context::CreateList()

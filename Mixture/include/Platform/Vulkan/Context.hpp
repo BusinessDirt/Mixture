@@ -213,6 +213,8 @@ namespace Mixture::Vulkan
         Queue& PhysicalQueue(uint32_t index) const;
         bool SupportsCompute(uint32_t queue) const override;
     private:
+        struct WorkerStorage;
+        RecordingGroup PrepareParallel(size_t count) override;
         RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
         void PrepareSlot() override;
         RHI::ITexture* AcquireImage() override;
@@ -259,6 +261,8 @@ namespace Mixture::Vulkan
             RHI::CompletionSet Pending;
         };
         std::array<BatchSlot, MAX_FRAMES_IN_FLIGHT> m_Batches;
+        std::array<Vector<Scope<WorkerStorage>>, MAX_FRAMES_IN_FLIGHT> m_Workers;
+        size_t m_NextWorker = 0;
         std::array<RHI::QueueToken, MAX_FRAMES_IN_FLIGHT> m_InFlight{};
 
 		Scope<DescriptorAllocators> m_DescriptorAllocators;

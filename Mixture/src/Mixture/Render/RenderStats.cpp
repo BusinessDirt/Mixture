@@ -39,6 +39,7 @@ namespace Mixture
 		m_FrameStats.VertexCount = 0;
 		m_FrameStats.TriangleCount = 0;
 		m_FrameStats.RenderPassCount = 0;
+        m_FrameStats.ParallelPassCount = 0;
 	}
 
 	void RenderStats::RecordDraw(uint32_t vertexCount, uint32_t instanceCount)

@@ -1,4 +1,8 @@
 #include <gtest/gtest.h>
+#include "Mixture/Core/Threading/TaskSystem.hpp"
+#include <array>
+#include <latch>
+#include <thread>
 
 #include "Mixture/Render/Material.hpp"
 
@@ -328,6 +332,157 @@ namespace Mixture::Tests
         const auto shared = Vulkan::ChooseCommandFamilies(families);
         EXPECT_EQ(shared.Graphics, shared.Compute);
         EXPECT_EQ(shared.Graphics, shared.Transfer);
+    }
+
+    TEST(RenderGraphTests, ReverseWorkerFinish)
+    {
+        struct List final : RHI::ICommandList
+        {
+            Vector<uint32_t> Draws;
+            void Begin() override { BeginRecording(); }
+            void End() override { FinishRecording(); }
+            void BeginRendering(const RHI::RenderingInfo&) override {}
+            void EndRendering() override {}
+            void SetViewport(float, float, float, float, float, float) override {}
+            void SetScissor(int32_t, int32_t, uint32_t, uint32_t) override {}
+            void BindPipeline(RHI::IPipeline*) override {}
+            void BindVertexBuffer(RHI::IBuffer*, uint32_t) override {}
+            void BindIndexBuffer(RHI::IBuffer*) override {}
+            void PipelineBarrier(RHI::ITexture*, RHI::ResourceState, RHI::ResourceState) override {}
+            void PipelineBarrier(RHI::IBuffer*, RHI::ResourceState, RHI::ResourceState) override {}
+            void PushConstants(RHI::IPipeline*, RHI::ShaderStage, const void*, uint32_t) override {}
+            void SetUniformBuffer(uint32_t, RHI::IBuffer*, uint32_t) override {}
+            void SetTexture(uint32_t, RHI::ITexture*, uint32_t) override {}
+            void Draw(uint32_t vertices, uint32_t count, uint32_t, uint32_t) override
+            {
+                Stats().RecordDraw(vertices, count);
+                Draws.push_back(vertices);
+            }
+            void DrawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {}
+        };
+
+        struct Context final : HeadlessGraphicsContext
+        {
+            List* Primary = nullptr;
+            Vector<uint32_t> Submitted;
+            std::latch* SecondFinished = nullptr;
+            Scope<RHI::ICommandList> CreateList() override
+            {
+                auto list = CreateScope<List>();
+                Primary = list.get();
+                return list;
+            }
+            RecordingGroup PrepareParallel(size_t count) override
+            {
+                auto parts = CreateRef<Vector<Vector<uint32_t>>>(count);
+                return {
+                    [this, parts](size_t lane, const RecordCommands& record)
+                    {
+                        List worker;
+                        record(worker);
+                        parts->at(lane) = std::move(worker.Draws);
+                        if (lane == 1 && SecondFinished)
+                            SecondFinished->count_down();
+                    },
+                    [this, parts]
+                    {
+                        for (const auto& draws : *parts)
+                            Primary->Draws.insert(Primary->Draws.end(), draws.begin(), draws.end());
+                    }};
+            }
+            RHI::QueueToken SubmitList(bool) override
+            {
+                Submitted = Primary->Draws;
+                return {0, 1};
+            }
+        } context;
+
+        TaskSystem::Init(2);
+        struct Stop { ~Stop() { TaskSystem::Shutdown(); } } stop;
+        const auto application = std::this_thread::get_id();
+        RenderGraph graph(context.GetDevice());
+        for (int mode : {0, 1, 2})
+        {
+            graph.Clear();
+            graph.SetParallelRecording(mode != 0);
+            context.Submitted.clear();
+            auto pin = CreateRef<int>(42);
+            std::weak_ptr<int> observed = pin;
+            graph.Retain(std::move(pin));
+            std::latch secondDone(1);
+            context.SecondFinished = &secondDone;
+            std::array<std::thread::id, 3> threads{};
+            for (uint32_t i = 0; i != 3; ++i)
+            {
+                graph.AddPass<int>(i == 2 ? "UI" : "Draw", [i](RenderGraphBuilder& builder, int&)
+                {
+                    builder.SetSideEffect();
+                    if (i < 2)
+                        builder.AllowParallelRecording();
+                }, [&, i](const RenderGraphRegistry&, const int&, RHI::ICommandList* commands)
+                {
+                    threads[i] = std::this_thread::get_id();
+                    if (mode == 1 && i == 0 && threads[i] != application)
+                        secondDone.wait();
+                    if (i == 0 && mode == 2)
+                        throw std::runtime_error("worker failure");
+                    commands->Draw(3 * (i + 1), 1, 0, 0);
+                });
+            }
+            graph.Compile();
+            auto list = context.GetCommandBuffer();
+            RenderStats stats;
+            list->SetStats(stats);
+            list->Begin();
+            if (mode == 2)
+            {
+                EXPECT_THROW(graph.Execute(list.get(), &context), std::runtime_error);
+                EXPECT_TRUE(secondDone.try_wait());
+                EXPECT_TRUE(observed.expired());
+                EXPECT_TRUE(context.Submitted.empty());
+                EXPECT_THROW(list->End(), std::logic_error);
+                continue;
+            }
+            graph.Execute(list.get(), &context);
+            list->End();
+            context.Submit(*list);
+            EXPECT_EQ(context.Submitted, (Vector<uint32_t>{3, 6, 9}));
+            EXPECT_EQ(threads[2], application);
+            EXPECT_EQ(threads[0] != application, mode != 0);
+            EXPECT_EQ(threads[1] != application, mode != 0);
+#if !defined(OPAL_DIST)
+            EXPECT_EQ(stats.GetStats().DrawCalls, 3u);
+            EXPECT_EQ(stats.GetStats().VertexCount, 18u);
+            EXPECT_EQ(stats.GetStats().RenderPassCount, 3u);
+            EXPECT_EQ(stats.GetStats().ParallelPassCount, mode ? 2u : 0u);
+#endif
+        }
+
+        // A worker-safe flag alone must not bypass a dependency or reuse the
+        // failed recording. Submit two writes to the same transient in order.
+        context.SecondFinished = nullptr;
+        graph.Clear();
+        const auto target = graph.CreateResource("Target", RHI::TextureDesc{});
+        for (int i : {0, 1})
+        {
+            graph.AddPass<int>("Dependent", [target](RenderGraphBuilder& builder, int&)
+            {
+                builder.AllowParallelRecording();
+                builder.SetSideEffect();
+                builder.Write(target);
+            }, [i, application](const RenderGraphRegistry&, const int&, RHI::ICommandList* commands)
+            {
+                EXPECT_EQ(std::this_thread::get_id(), application);
+                commands->Draw(i + 1, 1, 0, 0);
+            });
+        }
+        graph.Compile();
+        auto list = context.GetCommandBuffer();
+        list->Begin();
+        graph.Execute(list.get(), &context);
+        list->End();
+        context.Submit(*list);
+        EXPECT_EQ(context.Submitted, (Vector<uint32_t>{1, 2}));
     }
 
     TEST(RenderGraphTests, BatchFailureRetainsAcceptedWork)

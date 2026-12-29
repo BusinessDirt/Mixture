@@ -36,6 +36,11 @@ namespace Mixture
          * graphics texture. Its owner must be retained by the calling pass. */
         void ReadSampled(RHI::ITexture& texture);
 
+        /** Opt in to worker execution for the graphics frame path. Capture only
+         * immutable inputs, declare all resource uses and never submit or touch UI.
+         */
+        void AllowParallelRecording() { m_PassNode.ParallelRecording = true; }
+
         /** Select the logical queue for this pass. Defaults to graphics. */
         void SetQueue(QueueKind queue) { m_PassNode.Queue = queue; }
 

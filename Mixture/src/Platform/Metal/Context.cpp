@@ -79,10 +79,12 @@ namespace Mixture::Metal
 				OPAL_ERROR("Core/Metal", "Frame failed: {}",
 						   error ? error->localizedDescription()->utf8String() : "unknown error");
 			}
-			m_LastGpuMs = pending->status() == MTL::CommandBufferStatusCompleted
-							  ? (pending->GPUEndTime() - pending->GPUStartTime()) * 1000.0
-							  : 0;
-			pending.reset();
+			auto& first = m_FirstInFlight[m_CurrentFrame];
+            const auto start = first ? first->GPUStartTime() : pending->GPUStartTime();
+            if (pending->status() == MTL::CommandBufferStatusCompleted && start > 0 && pending->GPUEndTime() > start)
+                m_LastGpuMs = (pending->GPUEndTime() - start) * 1000.0;
+            first.reset();
+            pending.reset();
 		}
 
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
@@ -138,10 +140,62 @@ namespace Mixture::Metal
         return SubmitList(false);
     }
 
+    Context::RecordingGroup Context::PrepareParallel(size_t count)
+    {
+        // Keep outstanding uncommitted buffers bounded. Further groups can
+        // record serially instead of blocking on a full Metal command queue.
+        if (m_Prefix.size() + count + 1 > 32)
+            return {};
+        const auto first = m_Prefix.size() + 1;
+        m_Prefix.push_back(m_Recording);
+        for (size_t i = 0; i < count; ++i)
+        {
+            auto* buffer = m_Device->GetCommandQueue()->commandBuffer();
+            if (!buffer)
+                throw std::runtime_error("Metal worker command buffer unavailable");
+            m_Prefix.push_back(NS::RetainPtr(buffer));
+        }
+        return {
+            [this, first](size_t lane, const RecordCommands& record)
+            {
+                auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+                CommandList list(*m_Prefix.at(first + lane).get());
+                record(list);
+            },
+            [this]
+            {
+                auto* next = m_Device->GetCommandQueue()->commandBuffer();
+                if (!next)
+                    throw std::runtime_error("Metal continuation command buffer unavailable");
+                static_cast<CommandList&>(PrimaryList()).ContinueWith(*next);
+                m_Recording = NS::RetainPtr(next);
+            }};
+    }
+
     RHI::QueueToken Context::SubmitList(bool)
     {
         Timer submitTimer;
-        const auto token = m_Device->Submit(*m_Recording.get());
+        MTL::CommandBuffer* accepted = nullptr;
+        RHI::QueueToken token;
+        try
+        {
+            for (const auto& buffer : m_Prefix)
+            {
+                m_Device->Submit(*buffer.get());
+                accepted = buffer.get();
+            }
+            token = m_Device->Submit(*m_Recording.get());
+        }
+        catch (...)
+        {
+            // The frame will be abandoned and its slot reused. Drain any
+            // accepted prefix independently of failed token publication.
+            if (accepted)
+                accepted->waitUntilCompleted();
+            throw;
+        }
+        if (!m_Prefix.empty())
+            m_FirstInFlight[m_CurrentFrame] = m_Prefix.front();
         m_SubmissionMs = submitTimer.ElapsedMillis();
         m_InFlight[m_CurrentFrame] = std::move(m_Recording);
         return token;
@@ -169,6 +223,7 @@ namespace Mixture::Metal
             m_Swapchain->ReleaseDrawable();
         if (WasSubmitted())
             m_CurrentFrame = (m_CurrentFrame + 1) % m_InFlight.size();
+        m_Prefix.clear();
         m_Recording.reset();
         m_FramePool.reset();
     }

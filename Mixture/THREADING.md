@@ -1,11 +1,23 @@
 # Thread ownership
 
 The application thread owns window polling, event delivery, the layer stack,
-scene mutation, UI, render graph recording and GPU submission. Event delivery
+scene mutation, UI, render graph orchestration and GPU submission. Event delivery
 uses the attachment order at dispatch start. Removed layers lose their turn.
 A newly attached layer starts receiving events on the next dispatch. Keep
 the currently executing layer alive until its callback returns. Change the
 stack outside update and render traversal.
+
+Graphics frame recording defaults to serial. With `SetParallelRecording(true)`,
+the application thread freezes the registry, resolves resources and groups
+contiguous independent passes marked `AllowParallelRecording()`. Only these
+callbacks may run on the task pool. Capture immutable data, pin GPU resources,
+declare all accesses, use the supplied list and its counters, and never submit
+work, wait on sibling tasks, mutate the graph or access UI from a callback.
+Each pass binds its own state. The application thread joins all jobs before
+appending their results in graph order and releasing logical handles. Worker
+failure invalidates the unsubmitted list and drops recording pins after the
+join. Native command storage remains slot-owned until completion. Legacy passes
+and explicit offscreen multi-queue batches continue to record serially.
 
 The watcher reports filesystem changes from its own thread. The asset executor
 reads files and decodes CPU data. Neither may call into layers or a graphics

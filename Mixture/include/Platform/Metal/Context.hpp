@@ -95,6 +95,7 @@ namespace Mixture::Metal
 
         bool SupportsCompute(uint32_t queue) const override;
     private:
+        RecordingGroup PrepareParallel(size_t count) override;
         RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
         void PrepareSlot() override;
         RHI::ITexture* AcquireImage() override;
@@ -107,7 +108,10 @@ namespace Mixture::Metal
 		Scope<Swapchain> m_Swapchain;
 		NS::SharedPtr<NS::AutoreleasePool> m_FramePool;
 		NS::SharedPtr<MTL::CommandBuffer> m_Recording;
-		std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> m_InFlight;
+        using NativeBuffer = NS::SharedPtr<MTL::CommandBuffer>;
+        Vector<NativeBuffer> m_Prefix;
+        std::array<NativeBuffer, 2> m_FirstInFlight;
+        std::array<NativeBuffer, 2> m_InFlight;
 		uint32_t m_CaptureCountdown = 0;
 		bool m_Capturing = false;
 		double m_LastGpuMs = 0;
