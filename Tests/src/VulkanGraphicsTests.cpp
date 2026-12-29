@@ -1,5 +1,6 @@
 #include "MaskedDraw.hpp"
 #include "FrameRecovery.hpp"
+#include "ComputeCopyChain.hpp"
 #include "Mixture/Core/Application.hpp"
 #include "Mixture/Util/FileStreamReader.hpp"
 #include "Platform/Vulkan/Command/List.hpp"
@@ -17,29 +18,56 @@
 
 namespace Mixture::Tests
 {
-	TEST(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
-	{
-		const auto* directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
-		if (!directory)
-			GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
-		ASSERT_TRUE(glfwInit());
+    class VulkanGraphicsTests : public ::testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
+            if (!directory)
+                GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
+            ASSERT_TRUE(glfwInit());
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            window.reset(glfwCreateWindow(64, 64, "Vulkan hardware test", nullptr, nullptr));
+            ASSERT_TRUE(window);
+            app.Width = app.Height = 64;
+        }
 
-		struct Terminate
-		{
-			~Terminate()
-			{
-				glfwTerminate();
-			}
-		} terminate;
+        void TearDown() override
+        {
+            if (directory)
+            {
+                window.reset();
+                glfwTerminate();
+            }
+        }
 
-		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-		std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-			glfwCreateWindow(64, 64, "Vulkan attachment test", nullptr, nullptr), glfwDestroyWindow);
-		ASSERT_TRUE(window);
-		ApplicationDescription app;
-		app.Width = app.Height = 64;
-		Vulkan::Context context(app, window.get());
+        const char* directory = nullptr;
+        std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window{nullptr, glfwDestroyWindow};
+        ApplicationDescription app;
+    };
+
+    TEST_F(VulkanGraphicsTests, ComputeCopyChain)
+    {
+        Vulkan::Context context(app, window.get());
+        FileStreamReader file(std::filesystem::path(directory) / "comp.spv");
+        const auto bytes = file.GetFileSize();
+        ASSERT_TRUE(bytes && bytes <= 65536 && bytes % 4 == 0);
+        Vector<uint32_t> words(bytes / 4);
+        ASSERT_TRUE(file.ReadRaw(words.data(), bytes));
+        const auto queues = context.Queues();
+        RecordProperty("graphicsQueue", static_cast<int>(queues.Graphics));
+        RecordProperty("computeQueue", static_cast<int>(queues.Compute));
+        RecordProperty("transferQueue", static_cast<int>(queues.Transfer));
+        ComputeCopyChain(context, words.data(), bytes, "main", queues);
+        if (context.SupportsCompute(queues.Graphics) && (queues.Transfer != queues.Graphics || queues.Compute != queues.Graphics))
+            ComputeCopyChain(context, words.data(), bytes, "main", {queues.Graphics, queues.Graphics, queues.Graphics});
+    }
+
+    TEST_F(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
+    {
+        Vulkan::Context context(app, window.get());
 		auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
         const auto graphics = context.GetGraphicsQueue().GetHandle();
         const auto transfer = context.GetTransferQueue().GetHandle();

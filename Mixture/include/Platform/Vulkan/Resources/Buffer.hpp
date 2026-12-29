@@ -54,6 +54,9 @@ namespace Mixture::Vulkan
 			return m_Buffer;
 		}
 
+        Device& Owner() const { return *m_Device; }
+        void Readback(std::span<std::byte> output) const override;
+
 	private:
 		Ref<Device> m_Device;
 		RHI::BufferDesc m_Desc;

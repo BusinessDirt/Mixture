@@ -3,12 +3,15 @@
 #include "Platform/Vulkan/Command/List.hpp"
 #include "Mixture/Render/RenderStats.hpp"
 
+#include "Platform/Vulkan/Descriptors/Allocator.hpp"
+#include "Platform/Vulkan/Queue.hpp"
 #include "Platform/Vulkan/Context.hpp"
 #include "Platform/Vulkan/Resources/Texture.hpp"
 #include "Platform/Vulkan/Resources/Buffer.hpp"
 #include "Platform/Vulkan/Descriptors/Builder.hpp"
 
 #include <set>
+#include "Platform/Vulkan/Pipeline/ComputePipeline.hpp"
 #include "Platform/Vulkan/Pipeline/Pipeline.hpp"
 #include "Platform/Vulkan/ResourcePolicy.hpp"
 
@@ -58,9 +61,14 @@ namespace Mixture::Vulkan
 
 		vk::CommandBufferBeginInfo beginInfo;
 		beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit; // Reset every frame
-		m_CommandContext.transferCommandBuffer.begin(beginInfo);
-		Context::Get().BeginTransferUploads(m_CommandContext.transferCommandBuffer);
-		m_CommandContext.computeCommandBuffer.begin(beginInfo);
+        m_Compute = nullptr;
+        m_Storage.clear();
+        if (!m_CommandContext.PhysicalQueue)
+        {
+            m_CommandContext.transferCommandBuffer.begin(beginInfo);
+            Context::Get().BeginTransferUploads(m_CommandContext.transferCommandBuffer);
+            m_CommandContext.computeCommandBuffer.begin(beginInfo);
+        }
 		m_CommandContext.graphicsCommandBuffer.begin(beginInfo);
 
         if (m_SwapchainImage)
@@ -80,6 +88,8 @@ namespace Mixture::Vulkan
 	void CommandList::End()
     {
         RequireRecording();
+        if (m_Rendering)
+            throw std::logic_error("EndRendering required before End");
         if (m_SwapchainImage)
         {
             Stats().RecordBarrier();
@@ -94,9 +104,12 @@ namespace Mixture::Vulkan
             );
         }
 
-		Context::Get().EndTransferUploads();
-		m_CommandContext.transferCommandBuffer.end();
-		m_CommandContext.computeCommandBuffer.end();
+        if (!m_CommandContext.PhysicalQueue)
+        {
+            Context::Get().EndTransferUploads();
+            m_CommandContext.transferCommandBuffer.end();
+            m_CommandContext.computeCommandBuffer.end();
+        }
 		m_CommandContext.graphicsCommandBuffer.end();
         FinishRecording();
 	}
@@ -104,7 +117,9 @@ namespace Mixture::Vulkan
 	void CommandList::BeginRendering(const RHI::RenderingInfo& info)
     {
         RequireRecording();
-		if (!RHI::ValidAttachments(info))
+        if (m_CommandContext.PhysicalQueue && *m_CommandContext.PhysicalQueue != Context::Get().Queues().Graphics)
+            throw std::logic_error("Graphics rendering requires a graphics batch");
+        if (!RHI::ValidAttachments(info))
 			throw std::invalid_argument("Invalid depth, sample count or color resolve attachment");
 		if (info.ColorAttachments.empty())
 		{
@@ -191,12 +206,14 @@ namespace Mixture::Vulkan
 		}
 
 		m_CommandContext.graphicsCommandBuffer.beginRendering(vkInfo);
+        m_Rendering = true;
 	}
 
 	void CommandList::EndRendering()
     {
         RequireRecording();
 		m_CommandContext.graphicsCommandBuffer.endRendering();
+        m_Rendering = false;
 	}
 
 	void CommandList::SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth)
@@ -214,6 +231,122 @@ namespace Mixture::Vulkan
 		m_CommandContext.graphicsCommandBuffer.setScissor(0, 1, &scissor);
 	}
 
+    void CommandList::BindComputePipeline(RHI::IPipeline& pipeline)
+    {
+        RequireRecording();
+        auto& context = Context::Get();
+        auto* compute = dynamic_cast<ComputePipeline*>(&pipeline);
+        if (m_Rendering || !compute || !compute->IsValid() || compute->Owner.get() != &context.GetLogicalDevice() ||
+            !context.SupportsCompute(m_CommandContext.PhysicalQueue.value_or(context.Queues().Graphics)))
+            throw std::invalid_argument("Invalid compute pipeline, queue or rendering scope");
+        m_Compute = compute;
+        m_Storage.clear();
+        m_CommandContext.graphicsCommandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *compute->Handle);
+    }
+
+    void CommandList::SetStorageBuffer(uint32_t binding, RHI::IBuffer& resource)
+    {
+        RequireRecording();
+        auto* buffer = dynamic_cast<Buffer*>(&resource);
+        if (!m_Compute || !buffer || &buffer->Owner() != m_Compute->Owner.get() ||
+            resource.GetUsage() != RHI::BufferUsage::Storage ||
+            resource.GetSize() > m_Compute->Owner->GetPhysicalDevice().GetProperties().limits.maxStorageBufferRange)
+            throw std::invalid_argument("Invalid Vulkan compute storage buffer or range");
+        m_Storage[binding] = buffer;
+    }
+
+    void CommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
+    {
+        RequireRecording();
+        ValidateDispatch(m_Compute, m_Storage, x, y, z);
+        const auto limits = m_Compute->Owner->GetPhysicalDevice().GetProperties().limits;
+        if (m_Rendering || x > limits.maxComputeWorkGroupCount[0] || y > limits.maxComputeWorkGroupCount[1] ||
+            z > limits.maxComputeWorkGroupCount[2])
+            throw std::invalid_argument("Vulkan dispatch exceeds limits or is inside rendering");
+
+        auto command = m_CommandContext.graphicsCommandBuffer;
+        if (!m_Storage.empty())
+        {
+            vk::DescriptorSet set;
+            if (!Context::Get().GetCurrentDescriptorAllocator()->Allocate(*m_Compute->Set, set))
+                throw std::runtime_error("Failed to allocate compute descriptors");
+            Stats().RecordDescriptorAllocation();
+            Vector<vk::DescriptorBufferInfo> descriptors;
+            Vector<vk::WriteDescriptorSet> writes;
+            descriptors.reserve(m_Storage.size());
+            for (const auto& [binding, resource] : m_Storage)
+            {
+                auto& info = descriptors.emplace_back(static_cast<Buffer*>(resource)->GetHandle(), 0, resource->GetSize());
+                writes.emplace_back(set, binding, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &info);
+            }
+            m_Compute->Owner->GetHandle().updateDescriptorSets(writes, {});
+            command.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *m_Compute->Layout, 0, set, {});
+        }
+        command.dispatch(x, y, z);
+    }
+
+    void CommandList::CopyBuffer(RHI::IBuffer& source, RHI::IBuffer& destination, size_t bytes)
+    {
+        RequireRecording();
+        ValidateCopy(source, destination, bytes);
+        auto* from = dynamic_cast<Buffer*>(&source);
+        auto* to = dynamic_cast<Buffer*>(&destination);
+        if (m_Rendering || !from || !to || &from->Owner() != &to->Owner() || &from->Owner() != &Context::Get().GetLogicalDevice())
+            throw std::invalid_argument("Invalid Vulkan copy device or rendering scope");
+        auto command = m_CommandContext.graphicsCommandBuffer;
+        command.copyBuffer(from->GetHandle(), to->GetHandle(), vk::BufferCopy(0, 0, bytes));
+        if (destination.GetUsage() == RHI::BufferUsage::TransferDst)
+        {
+            vk::BufferMemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead,
+                                         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to->GetHandle(), 0, bytes);
+            command.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, {}, host, {});
+            Stats().RecordBarrier();
+        }
+    }
+
+    void CommandList::Barriers(std::span<const RHI::Barrier> barriers)
+    {
+        RequireRecording();
+        if (barriers.empty())
+            return;
+        if (m_Rendering)
+            throw std::logic_error("Batch barriers must be outside rendering");
+        Vector<vk::BufferMemoryBarrier> buffers;
+        Vector<vk::ImageMemoryBarrier> images;
+        vk::PipelineStageFlags sources, destinations;
+        auto& context = Context::Get();
+        for (const auto& barrier : barriers)
+        {
+            const bool transfer = barrier.SourceQueue != barrier.DestinationQueue;
+            const bool acquire = transfer && !barrier.Release;
+            const auto before = MapResourceState(barrier.Before);
+            const auto after = MapResourceState(barrier.After);
+            const auto srcFamily = transfer ? context.PhysicalQueue(barrier.SourceQueue).GetFamilyIndex() : VK_QUEUE_FAMILY_IGNORED;
+            const auto dstFamily = transfer ? context.PhysicalQueue(barrier.DestinationQueue).GetFamilyIndex() : VK_QUEUE_FAMILY_IGNORED;
+            const bool initial = barrier.SourceStages == RGStage::None;
+            sources |= acquire || initial ? vk::PipelineStageFlagBits::eTopOfPipe : BatchStages(barrier.SourceStages);
+            destinations |= barrier.Release ? vk::PipelineStageFlagBits::eBottomOfPipe : BatchStages(barrier.DestinationStages);
+            auto access = [](ResourceStateMapping mapping, RHI::ResourceState state, RGStage stages)
+            {
+                if (state == RHI::ResourceState::VertexAndConstantBuffer)
+                    return vk::AccessFlags(stages == RGStage::VertexInput ? vk::AccessFlagBits::eVertexAttributeRead : vk::AccessFlagBits::eUniformRead);
+                return mapping.Access;
+            };
+            const auto srcAccess = (acquire || initial) ? vk::AccessFlags{} : access(before, barrier.Before, barrier.SourceStages);
+            const auto dstAccess = barrier.Release ? vk::AccessFlags{} : access(after, barrier.After, barrier.DestinationStages);
+            // A same-state write still needs visibility. Never elide it based on layout alone.
+            if (auto* buffer = dynamic_cast<Buffer*>(barrier.Buffer))
+                buffers.emplace_back(srcAccess, dstAccess, srcFamily, dstFamily, buffer->GetHandle(), 0, VK_WHOLE_SIZE);
+            else if (auto* texture = dynamic_cast<Texture*>(barrier.Texture))
+                images.emplace_back(srcAccess, dstAccess, before.Layout, after.Layout, srcFamily, dstFamily, texture->GetImage(),
+                                    vk::ImageSubresourceRange(GetImageAspect(texture->GetFormat()), 0, 1, 0, 1));
+            else
+                throw std::invalid_argument("Missing Vulkan batch barrier resource");
+        }
+        Stats().RecordBarrier();
+        m_CommandContext.graphicsCommandBuffer.pipelineBarrier(sources, destinations, {}, {}, buffers, images);
+    }
+
 	void CommandList::BindPipeline(RHI::IPipeline* pipeline)
     {
         RequireRecording();
@@ -224,8 +357,10 @@ namespace Mixture::Vulkan
 			return;
 		}
 
-		m_IsPipelineBound = true;
-		auto* vkPipeline = static_cast<Pipeline*>(pipeline);
+        auto* vkPipeline = dynamic_cast<Pipeline*>(pipeline);
+        if (!vkPipeline)
+            throw std::invalid_argument("Expected a Vulkan graphics pipeline");
+        m_IsPipelineBound = true;
 		if (m_CurrentPipeline != vkPipeline)
 			m_DescriptorsDirty = !m_Bindings.empty();
 		m_CurrentPipeline = vkPipeline;
@@ -318,7 +453,9 @@ namespace Mixture::Vulkan
         RequireRecording();
 		if (!pipeline || !data || size == 0)
 			return;
-		auto* vulkanPipeline = static_cast<Pipeline*>(pipeline);
+		auto* vulkanPipeline = dynamic_cast<Pipeline*>(pipeline);
+        if (!vulkanPipeline)
+            throw std::invalid_argument("Expected a Vulkan graphics pipeline");
 		const vk::ShaderStageFlags stages = EnumMapper::MapShaderStage(stage);
 		const auto* range = vulkanPipeline->FindPushConstantRange(stages, size);
 		if (!range)

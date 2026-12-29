@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixture/Render/RHI/Completion.hpp"
+#include <stdexcept>
 #include <bit>
 
 /**
@@ -127,6 +128,12 @@ namespace Mixture::RHI
 		 * @return A reference to the created pipeline.
 		 */
 		virtual Ref<IPipeline> CreatePipeline(const PipelineDesc& desc) = 0;
+
+        /** Build a compute pipeline from a borrowed compute shader and its reflected storage bindings. */
+        virtual Ref<IPipeline> CreateComputePipeline(IShader&)
+        {
+            throw std::logic_error("Compute pipelines are unavailable on this device");
+        }
 
 		// ---------------------------------------------------------------------
 		// Frame Management

@@ -93,7 +93,9 @@ namespace Mixture::Metal
 		 */
 		static Context& Get();
 
+        bool SupportsCompute(uint32_t queue) const override;
     private:
+        RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
         void PrepareSlot() override;
         RHI::ITexture* AcquireImage() override;
         Scope<RHI::ICommandList> CreateList() override;

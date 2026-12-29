@@ -1,10 +1,28 @@
 #pragma once
 
 #include "Platform/Vulkan/Definitions.hpp"
+#include "Mixture/Render/RHI/CommandBatch.hpp"
 #include "Mixture/Render/RHI/ITexture.hpp"
 
 namespace Mixture::Vulkan
 {
+    inline vk::PipelineStageFlags BatchStages(RGStage stages)
+    {
+        using Stage = vk::PipelineStageFlagBits;
+        vk::PipelineStageFlags result;
+        auto includes = [stages](RGStage bit) { return (stages | bit) == stages; };
+        if (includes(RGStage::Transfer)) result |= Stage::eTransfer;
+        if (includes(RGStage::Compute)) result |= Stage::eComputeShader;
+        if (includes(RGStage::VertexInput)) result |= Stage::eVertexInput;
+        if (includes(RGStage::Vertex)) result |= Stage::eVertexShader;
+        if (includes(RGStage::Fragment)) result |= Stage::eFragmentShader;
+        if (includes(RGStage::ColorOutput)) result |= Stage::eColorAttachmentOutput;
+        if (includes(RGStage::DepthStencil)) result |= Stage::eEarlyFragmentTests | Stage::eLateFragmentTests;
+        if (!result)
+            throw std::invalid_argument("Empty batch pipeline stage mask");
+        return result;
+    }
+
 	struct ResourceStateMapping
 	{
 		vk::PipelineStageFlags Stages;

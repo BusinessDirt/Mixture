@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include "Platform/Metal/Device.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
+#include "Platform/Metal/Pipeline/ComputePipeline.hpp"
 #include "Platform/Metal/Pipeline/Pipeline.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
 #include "Platform/Metal/Resources/Texture.hpp"
@@ -23,6 +24,8 @@ namespace Mixture::Metal
 	void CommandList::Begin()
     {
         BeginRecording();
+        m_Compute = nullptr;
+        m_Storage.clear();
 		if (m_Device)
 		{
 			m_CommandBuffer = m_Device->GetCommandQueue()->commandBuffer();
@@ -132,12 +135,82 @@ namespace Mixture::Metal
 		}
 	}
 
+    void CommandList::BindComputePipeline(RHI::IPipeline& pipeline)
+    {
+        RequireRecording();
+        auto* compute = dynamic_cast<ComputePipeline*>(&pipeline);
+        if (!m_CommandBuffer || m_Encoder || !compute || !compute->IsValid() ||
+            compute->Owner->GetHandle() != m_CommandBuffer->device())
+            throw std::invalid_argument("Invalid Metal compute binding or active render encoder");
+        m_Compute = compute;
+        m_Storage.clear();
+    }
+
+    void CommandList::SetStorageBuffer(uint32_t binding, RHI::IBuffer& resource)
+    {
+        RequireRecording();
+        auto* buffer = dynamic_cast<Buffer*>(&resource);
+        if (!m_Compute || !buffer || &buffer->Owner() != m_Compute->Owner.get() ||
+            resource.GetUsage() != RHI::BufferUsage::Storage)
+            throw std::invalid_argument("Expected a Metal storage buffer on the compute device");
+        m_Storage[binding] = buffer;
+    }
+
+    void CommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
+    {
+        RequireRecording();
+        ValidateDispatch(m_Compute, m_Storage, x, y, z);
+        if (m_Encoder || !m_CommandBuffer)
+            throw std::logic_error("Dispatch requires an active command buffer outside rendering");
+        auto* encoder = m_CommandBuffer->computeCommandEncoder();
+        if (!encoder)
+            throw std::runtime_error("Unable to create a Metal compute encoder");
+        encoder->setComputePipelineState(m_Compute->Handle.get());
+        for (const auto& binding : m_Compute->Reflection.StorageBuffers)
+        {
+            auto* buffer = static_cast<Buffer*>(m_Storage.at(binding.Binding));
+            encoder->setBuffer(buffer->GetHandle(), 0, binding.NativeBinding.value_or(binding.Binding));
+        }
+        encoder->dispatchThreadgroups(MTL::Size(x, y, z), MTL::Size(1, 1, 1));
+        encoder->endEncoding();
+    }
+
+    void CommandList::CopyBuffer(RHI::IBuffer& source, RHI::IBuffer& destination, size_t bytes)
+    {
+        RequireRecording();
+        ValidateCopy(source, destination, bytes);
+        auto* from = dynamic_cast<Buffer*>(&source);
+        auto* to = dynamic_cast<Buffer*>(&destination);
+        if (!m_CommandBuffer || m_Encoder || !from || !to || &from->Owner() != &to->Owner() ||
+            from->Owner().GetHandle() != m_CommandBuffer->device())
+            throw std::invalid_argument("Invalid Metal copy resources or active render encoder");
+        auto* encoder = m_CommandBuffer->blitCommandEncoder();
+        if (!encoder)
+            throw std::runtime_error("Unable to create a Metal copy encoder");
+        encoder->copyFromBuffer(from->GetHandle(), 0, to->GetHandle(), 0, bytes);
+        encoder->endEncoding();
+    }
+
+    void CommandList::Barriers(std::span<const RHI::Barrier> barriers)
+    {
+        RequireRecording();
+        if (m_Encoder)
+            throw std::logic_error("Metal graph barriers must be between encoders");
+        // No untracked heaps are exposed. Serial compute/blit/render encoders
+        // on one ordered queue provide tracked-resource visibility.
+        for (const auto& barrier : barriers)
+            if (barrier.SourceQueue || barrier.DestinationQueue || barrier.Release)
+                throw std::invalid_argument("Metal currently requires collapsed queue mapping");
+    }
+
 	void CommandList::BindPipeline(RHI::IPipeline* pipeline)
     {
         RequireRecording();
 		if (m_Encoder && pipeline)
 		{
-			m_BoundPipeline = static_cast<Pipeline*>(pipeline);
+			m_BoundPipeline = dynamic_cast<Pipeline*>(pipeline);
+            if (!m_BoundPipeline)
+                throw std::invalid_argument("Expected a Metal graphics pipeline");
 			m_Encoder->setRenderPipelineState(m_BoundPipeline->GetPipelineState());
 			m_Encoder->setCullMode(m_BoundPipeline->GetCullMode());
 			m_Encoder->setFrontFacingWinding(m_BoundPipeline->GetWinding());
@@ -181,7 +254,9 @@ namespace Mixture::Metal
 		if (!pipeline || !m_Encoder || !data || size == 0)
 			return;
 
-		auto* mtlPipeline = static_cast<Pipeline*>(pipeline);
+		auto* mtlPipeline = dynamic_cast<Pipeline*>(pipeline);
+        if (!mtlPipeline)
+            throw std::invalid_argument("Expected a Metal graphics pipeline");
 		const auto* pc = mtlPipeline->FindPushConstant(stage, size);
 		if (!pc || mtlPipeline != m_BoundPipeline)
 		{

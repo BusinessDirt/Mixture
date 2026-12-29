@@ -38,12 +38,12 @@ namespace Mixture
 
             const bool texture = IsTexture(node);
             const auto usage = node.BufferDesc.Usage;
-            // Every engine buffer accepts uploads. Only a transfer source can be copied out.
+            // Every engine buffer accepts uploads. Storage buffers also permit readback copies.
             if (use.State == State::CopyDest)
                 return use.Stages == RGStage::Transfer && use.Access == RGAccess::Write;
             if (use.State == State::CopySource)
                 return use.Stages == RGStage::Transfer && use.Access == RGAccess::Read &&
-                       (texture || usage == RHI::BufferUsage::TransferSrc);
+                       (texture || usage == RHI::BufferUsage::TransferSrc || usage == RHI::BufferUsage::Storage);
 
             if (queue == QueueKind::Transfer)
                 return false;

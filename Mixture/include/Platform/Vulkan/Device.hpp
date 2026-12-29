@@ -108,6 +108,7 @@ namespace Mixture::Vulkan
 		 * @return Ref<RHI::IPipeline> The created pipeline.
 		 */
 		Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
+        Ref<RHI::IPipeline> CreateComputePipeline(RHI::IShader& shader) override;
 
         void WaitForIdle() override;
 

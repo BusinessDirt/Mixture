@@ -533,7 +533,7 @@ namespace Mixture
                 return use.Stages == RGStage::Transfer || (use.Stages | RGStage::Compute) == use.Stages;
             });
             if (pass.Queue != QueueKind::Graphics || needsNativeBatch)
-                throw std::logic_error("Native queue execution is unavailable for pass " + pass.Name);
+                throw std::logic_error("Use ExecuteBatches for explicit queue pass " + pass.Name);
         }
         auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
         stats.ResetGraphStats();
@@ -573,121 +573,196 @@ namespace Mixture
 			const auto& pass = m_Plan.Passes[passIndex];
 			stats.RecordRenderPass();
 
-			// Execute Barriers
-			for (const auto& barrier : pass.Barriers)
+            RecordBarriers(cmdList, pass.Barriers);
+            RecordPass(pass, cmdList, context);
+
+            ReleaseTransientHandles(passIndex);
+        }
+    }
+
+    void RenderGraph::ReleaseTransientHandles(size_t passIndex)
+    {
+        // Logical lifetimes end here. The synchronized slot owns the native objects.
+        for (const auto handle : m_Plan.Releases[passIndex])
+        {
+            if (m_Plan.Resources[handle.ID].Type == RGResourceType::Texture)
+                m_Registry.UnregisterTexture(handle);
+            else
+                m_Registry.UnregisterBuffer(handle);
+        }
+    }
+
+    void RenderGraph::RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
+    {
+		// Run Logic
+		if (pass.Execute)
+		{
+			RHI::RenderingInfo renderingInfo;
+
+			// Setup Render Area from Attachment Writes
+			if (!pass.Writes.empty())
+			{
+				RHI::ITexture* firstTex = m_Registry.GetTexture(pass.Writes[0].Handle);
+				if (firstTex)
+				{
+					renderingInfo.RenderAreaWidth = firstTex->GetWidth();
+					renderingInfo.RenderAreaHeight = firstTex->GetHeight();
+				}
+			}
+			else
+			{
+				// Fallback
+				renderingInfo.RenderAreaWidth = context->GetSwapchainWidth();
+				renderingInfo.RenderAreaHeight = context->GetSwapchainHeight();
+			}
+
+			// Populate Attachments
+			RHI::RenderingAttachment depthAttachmentTemp;
+			renderingInfo.DepthAttachment = nullptr;
+
+			for (const auto& write : pass.Writes)
+			{
+				if (write.ResolveOnly)
+					continue;
+				// Look up the actual RHI Texture from the handle
+				auto texture = m_Registry.GetTexture(write.Handle);
+
+				// Create the attachment struct
+				RHI::RenderingAttachment attachment;
+				attachment.Image = texture;
+				attachment.LoadOp = write.LoadOp;
+				attachment.StoreOp = write.StoreOp;
+
+				// Copy Clear Color
+				memcpy(attachment.ClearColor, write.ClearColor, sizeof(float) * 4);
+				attachment.DepthClearValue = write.DepthClearValue;
+				attachment.StencilClearValue = write.StencilClearValue;
+				if (write.Resolve.IsValid())
+					attachment.Resolve = m_Registry.GetTexture(write.Resolve);
+
+				// Sort into Color vs Depth
+				if (IsDepthFormat(texture->GetFormat()))
+				{
+					depthAttachmentTemp = attachment;
+					renderingInfo.DepthAttachment = &depthAttachmentTemp;
+				}
+				else
+				{
+					renderingInfo.ColorAttachments.push_back(attachment);
+				}
+			}
+
+			// Only call BeginRendering if we have attachments
+			if (!renderingInfo.ColorAttachments.empty() || renderingInfo.DepthAttachment)
 			{
 				if (!cmdList)
-					throw std::invalid_argument("RenderGraph pass barriers require a command list");
-				auto& resNode = m_Plan.Resources[barrier.Resource.ID];
-				if (resNode.Type == RGResourceType::Texture || resNode.Type == RGResourceType::ImportedTexture)
-				{
-					cmdList->PipelineBarrier(
-						m_Registry.GetTexture(barrier.Resource),
-						barrier.Before,
-						barrier.After);
-				}
-				else
-				{
-					cmdList->PipelineBarrier(
-						m_Registry.GetBuffer(barrier.Resource),
-						barrier.Before,
-						barrier.After);
-				}
+					throw std::invalid_argument("RenderGraph attachments require a command list");
+				uint32_t width = renderingInfo.RenderAreaWidth;
+				uint32_t height = renderingInfo.RenderAreaHeight;
+
+				cmdList->BeginRendering(renderingInfo);
+				cmdList->SetViewport(0, 0, (float)width, (float)height);
+				cmdList->SetScissor(0, 0, width, height);
+
+				pass.Execute(m_Registry, cmdList); // Draw commands happen here
+
+				cmdList->EndRendering();
 			}
-
-			// Run Logic
-			if (pass.Execute)
+			else
 			{
-				RHI::RenderingInfo renderingInfo;
-
-				// Setup Render Area from Attachment Writes
-				if (!pass.Writes.empty())
-				{
-					RHI::ITexture* firstTex = m_Registry.GetTexture(pass.Writes[0].Handle);
-					if (firstTex)
-					{
-						renderingInfo.RenderAreaWidth = firstTex->GetWidth();
-						renderingInfo.RenderAreaHeight = firstTex->GetHeight();
-					}
-				}
-				else
-				{
-					// Fallback
-					renderingInfo.RenderAreaWidth = context->GetSwapchainWidth();
-					renderingInfo.RenderAreaHeight = context->GetSwapchainHeight();
-				}
-
-				// Populate Attachments
-				RHI::RenderingAttachment depthAttachmentTemp;
-				renderingInfo.DepthAttachment = nullptr;
-
-				for (const auto& write : pass.Writes)
-				{
-					if (write.ResolveOnly)
-						continue;
-					// Look up the actual RHI Texture from the handle
-					auto texture = m_Registry.GetTexture(write.Handle);
-
-					// Create the attachment struct
-					RHI::RenderingAttachment attachment;
-					attachment.Image = texture;
-					attachment.LoadOp = write.LoadOp;
-					attachment.StoreOp = write.StoreOp;
-
-					// Copy Clear Color
-					memcpy(attachment.ClearColor, write.ClearColor, sizeof(float) * 4);
-					attachment.DepthClearValue = write.DepthClearValue;
-					attachment.StencilClearValue = write.StencilClearValue;
-					if (write.Resolve.IsValid())
-						attachment.Resolve = m_Registry.GetTexture(write.Resolve);
-
-					// Sort into Color vs Depth
-					if (IsDepthFormat(texture->GetFormat()))
-					{
-						depthAttachmentTemp = attachment;
-						renderingInfo.DepthAttachment = &depthAttachmentTemp;
-					}
-					else
-					{
-						renderingInfo.ColorAttachments.push_back(attachment);
-					}
-				}
-
-				// Only call BeginRendering if we have attachments
-				if (!renderingInfo.ColorAttachments.empty() || renderingInfo.DepthAttachment)
-				{
-					if (!cmdList)
-						throw std::invalid_argument("RenderGraph attachments require a command list");
-					uint32_t width = renderingInfo.RenderAreaWidth;
-					uint32_t height = renderingInfo.RenderAreaHeight;
-
-					cmdList->BeginRendering(renderingInfo);
-					cmdList->SetViewport(0, 0, (float)width, (float)height);
-					cmdList->SetScissor(0, 0, width, height);
-
-					pass.Execute(m_Registry, cmdList); // Draw commands happen here
-
-					cmdList->EndRendering();
-				}
-				else
-				{
-					// Just execute without dynamic rendering scope (Compute, Copy, etc.)
-					pass.Execute(m_Registry, cmdList);
-				}
-			}
-
-			// Virtual handles are valid only through their calculated lifetime.
-			// The frame-slot cache retains physical ownership until GPU-safe reuse.
-			for (const RGResourceHandle handle : m_Plan.Releases[passIndex])
-			{
-				const auto& resource = m_Plan.Resources[handle.ID];
-				if (resource.Type == RGResourceType::Texture)
-					m_Registry.UnregisterTexture(handle);
-				else
-					m_Registry.UnregisterBuffer(handle);
+				// Just execute without dynamic rendering scope (Compute, Copy, etc.)
+				pass.Execute(m_Registry, cmdList);
 			}
 		}
-	}
+    }
+
+    void RenderGraph::RecordBarriers(RHI::ICommandList* list, std::span<const RGBarrier> barriers, bool release)
+    {
+        if (barriers.empty())
+            return;
+        if (!list)
+            throw std::invalid_argument("RenderGraph pass barriers require a command list");
+        Vector<RHI::Barrier> resolved;
+        resolved.reserve(barriers.size());
+        for (const auto& barrier : barriers)
+        {
+            const auto type = m_Plan.Resources.at(barrier.Resource.ID).Type;
+            const bool texture = type == RGResourceType::Texture || type == RGResourceType::ImportedTexture;
+            resolved.push_back({texture ? nullptr : m_Registry.GetBuffer(barrier.Resource),
+                                texture ? m_Registry.GetTexture(barrier.Resource) : nullptr,
+                                barrier.Before, barrier.After, barrier.SourceStages, barrier.DestinationStages,
+                                barrier.SourceQueue, barrier.DestinationQueue, release});
+        }
+        list->Barriers(resolved);
+    }
+
+    Vector<RHI::QueueToken> RenderGraph::ExecuteBatches(RHI::IGraphicsContext& context)
+    {
+        const auto& batches = m_Plan.Submissions.Batches;
+        if (batches.size() != m_Plan.Passes.size() || batches.size() != m_Plan.Releases.size())
+            throw std::logic_error("Compile before submitting batches");
+
+        Vector<RHI::CommandBatch> commands;
+        commands.reserve(batches.size());
+        std::unordered_map<RHI::IBuffer*, uint32_t> owners;
+        for (size_t i = 0; i < batches.size(); ++i)
+        {
+            const auto& batch = batches[i];
+            bool compute = false;
+            for (const auto& use : batch.Uses)
+            {
+                compute |= (use.Stages | RGStage::Compute) == use.Stages;
+                const auto& node = m_Plan.Resources.at(use.Resource.ID);
+                if (node.Type == RGResourceType::ImportedTexture)
+                    throw std::logic_error("Imported textures require external batch state tracking");
+                if (node.Type != RGResourceType::ImportedBuffer)
+                    continue;
+                const auto usage = node.BufferDesc.Usage;
+                if ((usage != RHI::BufferUsage::TransferSrc && usage != RHI::BufferUsage::TransferDst) ||
+                    !std::any_of(m_FrameResources.begin(), m_FrameResources.end(),
+                                 [&](const Ref<void>& pin) { return pin.get() == node.ExternalBuffer; }) ||
+                    owners.try_emplace(node.ExternalBuffer, batch.PhysicalQueue).first->second != batch.PhysicalQueue)
+                    throw std::logic_error("Offscreen import must be a retained, ready, single-queue host buffer");
+            }
+            commands.push_back({m_Plan.Passes[i].Queue, batch.PhysicalQueue, compute, batch.Waits,
+                [this, i, &context](RHI::ICommandList& list)
+                {
+                    const auto& pass = m_Plan.Passes[i];
+                    list.Stats().RecordRenderPass();
+                    RecordBarriers(&list, pass.Barriers);
+                    RecordPass(pass, &list, &context);
+                    RecordBarriers(&list, m_Plan.Submissions.Batches[i].Releases, true);
+                    ReleaseTransientHandles(i);
+                }});
+        }
+
+        // Allocate independent transient storage for the batch set. Reusing
+        // a different graph's cached slot can inherit the wrong queue owner.
+        auto retained = m_FrameResources;
+        for (const auto& node : m_Plan.Resources)
+        {
+            if (node.FirstPassIndex < 0)
+                continue;
+            if (node.Type == RGResourceType::Buffer)
+            {
+                auto buffer = context.GetDevice().CreateBuffer(node.BufferDesc);
+                if (!buffer)
+                    throw std::runtime_error("Cannot allocate batch buffer " + node.Name);
+                m_Registry.RegisterBuffer(node.Handle, buffer.get());
+                retained.push_back(std::move(buffer));
+            }
+            else if (node.Type == RGResourceType::Texture)
+            {
+                auto texture = context.GetDevice().CreateTexture(node.TextureDesc);
+                if (!texture)
+                    throw std::runtime_error("Cannot allocate batch texture " + node.Name);
+                m_Registry.RegisterTexture(node.Handle, texture.get());
+                retained.push_back(std::move(texture));
+            }
+        }
+        RenderStats::Get().ResetGraphStats();
+        return context.Submit(commands, std::move(retained));
+    }
 
 	RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource)
 	{

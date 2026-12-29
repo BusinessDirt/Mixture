@@ -143,6 +143,13 @@ namespace Mixture
 		 */
 		void Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
 
+        /**
+         * Submit self-contained offscreen passes in compiled order. Imported host buffers
+         * must be ready and retained, and may only be used on one physical queue.
+         * Throws before dependent passes if recording or submission fails.
+         */
+        Vector<RHI::QueueToken> ExecuteBatches(RHI::IGraphicsContext& context);
+
 		/**
 		 * @brief Imports an external texture resource (e.g., Swapchain Backbuffer) into the graph.
 		 * Returns a handle that passes can use to Write() to it.
@@ -231,7 +238,10 @@ namespace Mixture
 		const RGResourceNode& GetResourceNode(RGResourceHandle handle) const;
 		void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
 
-	private:
+    private:
+        void ReleaseTransientHandles(size_t passIndex);
+        void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
+        void RecordBarriers(RHI::ICommandList* cmdList, std::span<const RGBarrier> barriers, bool release = false);
 		RGResourceHandle NextResourceHandle() const;
 
 	private:

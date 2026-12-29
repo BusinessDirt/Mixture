@@ -201,7 +201,11 @@ namespace Mixture::Vulkan
 		 */
 		static Context& Get();
 
+        QueueMapping Queues() const override;
+        Queue& PhysicalQueue(uint32_t index) const;
+        bool SupportsCompute(uint32_t queue) const override;
     private:
+        RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
         void PrepareSlot() override;
         RHI::ITexture* AcquireImage() override;
         Scope<RHI::ICommandList> CreateList() override;
@@ -222,6 +226,9 @@ namespace Mixture::Vulkan
 		Scope<Swapchain> m_Swapchain;
 
 		Scope<Queue> m_GraphicsQueue;
+        // Legacy uploads lack explicit ownership transitions. Keep them on
+        // the graphics family using an independent recording pool.
+        Scope<Queue> m_UploadQueue;
 		Scope<Queue> m_TransferQueue;
 		Scope<Queue> m_PresentQueue;
 		Scope<Queue> m_ComputeQueue;
@@ -230,6 +237,20 @@ namespace Mixture::Vulkan
 		Scope<Semaphores> m_RenderFinishedSemaphores;
 		Scope<Semaphores> m_TransferFinishedSemaphores;
 		Scope<Semaphores> m_ComputeFinishedSemaphores;
+        struct BatchSlot
+        {
+            struct Edge
+            {
+                size_t Producer;
+                size_t Consumer;
+                vk::PipelineStageFlags Stages;
+                vk::UniqueSemaphore Semaphore;
+            };
+            Vector<Edge> Edges;
+            Vector<vk::UniqueCommandBuffer> Buffers;
+            RHI::CompletionSet Pending;
+        };
+        std::array<BatchSlot, MAX_FRAMES_IN_FLIGHT> m_Batches;
         std::array<RHI::QueueToken, MAX_FRAMES_IN_FLIGHT> m_InFlight{};
 
 		Scope<DescriptorAllocators> m_DescriptorAllocators;

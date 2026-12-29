@@ -83,6 +83,7 @@ namespace Mixture::Metal
 		 * @return Ref<RHI::IPipeline> The created pipeline.
 		 */
 		Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
+        Ref<RHI::IPipeline> CreateComputePipeline(RHI::IShader& shader) override;
 
         /** Commit an unsubmitted buffer from this device's queue on the application thread. */
         RHI::QueueToken Submit(MTL::CommandBuffer& buffer);

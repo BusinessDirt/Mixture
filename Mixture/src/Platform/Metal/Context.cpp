@@ -117,6 +117,27 @@ namespace Mixture::Metal
         return CreateScope<CommandList>(*m_Recording.get());
     }
 
+    bool Context::SupportsCompute(uint32_t queue) const
+    {
+        return queue == 0;
+    }
+
+    RHI::QueueToken Context::SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                         std::span<const RHI::QueueToken> accepted)
+    {
+        // One ordered queue with tracked resources. The last accepted buffer
+        // guards the entire frame slot, even if a later callback throws.
+        if (!accepted.empty())
+            m_Recording = NS::RetainPtr(m_Device->GetCommandQueue()->commandBuffer());
+        if (!m_Recording)
+            throw std::runtime_error("Metal batch command buffer unavailable");
+        CommandList commands(*m_Recording.get());
+        commands.Begin();
+        batches[accepted.size()].Record(commands);
+        commands.End();
+        return SubmitList(false);
+    }
+
     RHI::QueueToken Context::SubmitList(bool)
     {
         Timer submitTimer;

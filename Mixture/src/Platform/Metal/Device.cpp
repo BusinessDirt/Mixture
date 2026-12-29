@@ -3,6 +3,7 @@
 #include "Platform/Metal/Device.hpp"
 #include <stdexcept>
 #include "Platform/Metal/EnumMapper.hpp"
+#include "Platform/Metal/Pipeline/ComputePipeline.hpp"
 #include "Platform/Metal/Pipeline/Shader.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
 #include "Platform/Metal/Resources/Texture.hpp"
@@ -137,6 +138,23 @@ namespace Mixture::Metal
 		auto resource = CreateRef<Texture>(shared_from_this(), desc, initialData);
 		return resource->GetHandle() ? resource : nullptr;
 	}
+
+    Ref<RHI::IPipeline> Device::CreateComputePipeline(RHI::IShader& source)
+    {
+        auto* shader = dynamic_cast<Shader*>(&source);
+        if (!shader || shader->GetStage() != RHI::ShaderStage::Compute || !shader->GetFunction() ||
+            shader->GetFunction()->device() != m_Device || shader->GetFunction()->functionType() != MTL::FunctionTypeKernel)
+            throw std::invalid_argument("Expected a compute function on this Metal device");
+        RHI::ValidateComputeBindings(*shader->GetReflectionData());
+        auto pipeline = CreateRef<ComputePipeline>();
+        pipeline->Owner = shared_from_this();
+        pipeline->Reflection = *shader->GetReflectionData();
+        NS::Error* error = nullptr;
+        pipeline->Handle = NS::TransferPtr(m_Device->newComputePipelineState(shader->GetFunction(), &error));
+        if (!pipeline->Handle)
+            throw std::runtime_error(error ? error->localizedDescription()->utf8String() : "Cannot create Metal compute pipeline");
+        return pipeline;
+    }
 
 	Ref<RHI::IPipeline> Device::CreatePipeline(const RHI::PipelineDesc& desc)
 	{

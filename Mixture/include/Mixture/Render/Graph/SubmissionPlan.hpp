@@ -1,46 +1,13 @@
 #pragma once
 
 #include "Mixture/Render/Graph/RenderGraphHandle.hpp"
-#include "Mixture/Render/RHI/ResourceStates.hpp"
+#include "Mixture/Render/RHI/CommandBatch.hpp"
 
 #include <cstddef>
 #include <cstdint>
 
 namespace Mixture
 {
-    enum class QueueKind : uint8_t { Graphics, Compute, Transfer };
-
-    /** Device-local physical queue IDs. The default serializes all work on graphics. */
-    struct QueueMapping
-    {
-        uint32_t Graphics = 0;
-        uint32_t Compute = 0;
-        uint32_t Transfer = 0;
-
-        /** Reject unknown queues instead of falling back to a different capability. */
-        uint32_t Resolve(QueueKind queue) const;
-    };
-
-    enum class RGAccess : uint8_t { None, Read, Write, ReadWrite };
-
-    /** Pipeline stage mask. Multiple consumers may contribute to the same wait. */
-    enum class RGStage : uint32_t
-    {
-        None = 0,
-        Transfer = 1 << 0,
-        Compute = 1 << 1,
-        VertexInput = 1 << 2,
-        Vertex = 1 << 3,
-        Fragment = 1 << 4,
-        ColorOutput = 1 << 5,
-        DepthStencil = 1 << 6
-    };
-
-    constexpr RGStage operator|(RGStage a, RGStage b)
-    {
-        return static_cast<RGStage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
-    }
-
     struct RGUsage
     {
         RGResourceHandle Resource;
@@ -61,12 +28,6 @@ namespace Mixture
         RGAccess DestinationAccess;
         uint32_t SourceQueue;
         uint32_t DestinationQueue;
-    };
-
-    struct QueueWait
-    {
-        size_t Producer;
-        RGStage Stages;
     };
 
     /** One batch per sorted pass. Predecessors include same-queue hazards.

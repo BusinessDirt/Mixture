@@ -5,6 +5,7 @@
  * @brief Vulkan implementation of the CommandList interface.
  */
 
+#include <optional>
 #include "Platform/Vulkan/Definitions.hpp"
 #include "Platform/Vulkan/FrameSubmission.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
@@ -19,6 +20,7 @@ namespace Mixture::Vulkan
 		vk::CommandBuffer transferCommandBuffer;
 		vk::CommandBuffer computeCommandBuffer;
 		FrameQueueActivity* Activity = nullptr;
+        std::optional<uint32_t> PhysicalQueue;
 	};
 
 	/**
@@ -49,6 +51,11 @@ namespace Mixture::Vulkan
 		void SetViewport(float x, float y, float width, float height, float minDepth = 0.0f, float maxDepth = 1.0f) override;
 		void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
 
+        void BindComputePipeline(RHI::IPipeline& pipeline) override;
+        void SetStorageBuffer(uint32_t binding, RHI::IBuffer& buffer) override;
+        void Dispatch(uint32_t x, uint32_t y, uint32_t z) override;
+        void CopyBuffer(RHI::IBuffer& source, RHI::IBuffer& destination, size_t bytes) override;
+        void Barriers(std::span<const RHI::Barrier> barriers) override;
 		void BindPipeline(RHI::IPipeline* pipeline) override;
 		void BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding = 0) override;
 		void BindIndexBuffer(RHI::IBuffer* buffer) override;
@@ -82,6 +89,9 @@ namespace Mixture::Vulkan
 			return m_CommandContext.graphicsCommandBuffer;
 		}
 
+    private:
+        class ComputePipeline* m_Compute = nullptr;
+        std::map<uint32_t, RHI::IBuffer*> m_Storage;
 	private:
 		/** Failed sets stay dirty. Callers must skip the draw until every set binds. */
 		bool FlushDescriptors();
@@ -102,6 +112,7 @@ namespace Mixture::Vulkan
 
 		std::map<std::pair<uint32_t, uint32_t>, BindingState> m_Bindings;
 		bool m_DescriptorsDirty = false;
+        bool m_Rendering = false;
 		bool m_IsPipelineBound = false;
 	};
 } // namespace Mixture::Vulkan

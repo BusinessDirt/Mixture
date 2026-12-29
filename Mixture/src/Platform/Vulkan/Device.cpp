@@ -6,6 +6,7 @@
 #include "Platform/Vulkan/Resources/Buffer.hpp"
 
 #include "Platform/Vulkan/Pipeline/Pipeline.hpp"
+#include "Platform/Vulkan/Pipeline/ComputePipeline.hpp"
 #include "Platform/Vulkan/Pipeline/Shader.hpp"
 #include "Platform/Vulkan/Queue.hpp"
 
@@ -296,6 +297,34 @@ namespace Mixture::Vulkan
 		}
 		return CreateRef<Texture>(shared_from_this(), desc, initialData);
 	}
+
+    Ref<RHI::IPipeline> Device::CreateComputePipeline(RHI::IShader& source)
+    {
+        auto* shader = dynamic_cast<Shader*>(&source);
+        if (!shader || shader->GetStage() != RHI::ShaderStage::Compute || &shader->GetDevice() != this)
+            throw std::invalid_argument("Expected a compute shader on this Vulkan device");
+        const auto& reflection = shader->GetReflectionData();
+        RHI::ValidateComputeBindings(reflection);
+        if (reflection.StorageBuffers.size() > m_PhysicalDevice->GetProperties().limits.maxPerStageDescriptorStorageBuffers)
+            throw std::invalid_argument("Compute storage descriptor limit exceeded");
+
+        auto pipeline = CreateRef<ComputePipeline>();
+        pipeline->Owner = shared_from_this();
+        pipeline->Reflection = reflection;
+        Vector<vk::DescriptorSetLayoutBinding> bindings;
+        for (const auto& resource : reflection.StorageBuffers)
+            bindings.emplace_back(resource.Binding, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eCompute);
+        pipeline->Set = m_Device.createDescriptorSetLayoutUnique(vk::DescriptorSetLayoutCreateInfo{}.setBindings(bindings));
+        pipeline->Layout = m_Device.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{}.setSetLayouts(*pipeline->Set));
+        vk::ComputePipelineCreateInfo info;
+        info.stage = shader->CreateInfo();
+        info.layout = *pipeline->Layout;
+        auto result = m_Device.createComputePipelineUnique({}, info);
+        if (result.result != vk::Result::eSuccess || !result.value)
+            throw std::runtime_error("Failed to create Vulkan compute pipeline");
+        pipeline->Handle = std::move(result.value);
+        return pipeline;
+    }
 
 	Ref<RHI::IPipeline> Device::CreatePipeline(const RHI::PipelineDesc& desc)
 	{

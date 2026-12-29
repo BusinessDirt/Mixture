@@ -8,6 +8,7 @@
 #include "Platform/Vulkan/Surface.hpp"
 #include "Platform/Vulkan/PhysicalDevice.hpp"
 #include "Platform/Vulkan/Device.hpp"
+#include "Platform/Vulkan/ResourcePolicy.hpp"
 #include "Platform/Vulkan/Queue.hpp"
 #include "Platform/Vulkan/Swapchain.hpp"
 
@@ -50,6 +51,7 @@ namespace Mixture::Vulkan
 			m_GraphicsQueue = CreateScope<Queue>(*m_Device, indices.Graphics, MAX_FRAMES_IN_FLIGHT, "Graphics Queue");
 			m_PresentQueue = CreateScope<Queue>(*m_Device, indices.Present, 0, "Present Queue");
 			m_ComputeQueue = CreateScope<Queue>(*m_Device, indices.Compute, MAX_FRAMES_IN_FLIGHT, "Compute Queue", indices.Graphics);
+            m_UploadQueue = CreateScope<Queue>(*m_Device, indices.Graphics, MAX_FRAMES_IN_FLIGHT, "Frame uploads");
 			m_TransferQueue = CreateScope<Queue>(*m_Device, indices.Transfer, MAX_FRAMES_IN_FLIGHT, "Transfer Queue", indices.Graphics);
 
 			const uint32_t imageCount = m_Swapchain->GetImageCount();
@@ -203,6 +205,11 @@ namespace Mixture::Vulkan
 		// Wait for the PREVIOUS frame (using this index) to finish
 		Timer waitTimer;
         m_Device->Wait(m_InFlight[m_CurrentFrame]);
+        auto& batch = m_Batches[m_CurrentFrame];
+        for (uint32_t i = 0; i < RHI::CompletionSet::Capacity; ++i)
+            if (auto value = batch.Pending.Value(i))
+                m_Device->Wait({i, value});
+        batch = {};
 		m_FrameWaitMs = waitTimer.ElapsedMillis();
         for (auto& cleanup : m_TransferCleanups[m_CurrentFrame])
 			cleanup();
@@ -211,7 +218,7 @@ namespace Mixture::Vulkan
 		m_DescriptorAllocators->Get(m_CurrentFrame)->ResetPools();
 
 		m_GraphicsQueue->ResetBuffer(m_CurrentFrame);
-		m_TransferQueue->ResetBuffer(m_CurrentFrame);
+		m_UploadQueue->ResetBuffer(m_CurrentFrame);
 		m_ComputeQueue->ResetBuffer(m_CurrentFrame);
 		m_QueueActivity[m_CurrentFrame] = {};
 
@@ -231,6 +238,84 @@ namespace Mixture::Vulkan
         return m_Swapchain->GetTexture(m_ImageIndex);
     }
 
+    QueueMapping Context::Queues() const
+    {
+        // Device::Submit uses the same sorted, deduplicated family order.
+        const auto families = CollectQueueFamilyIndices(m_PhysicalDevice->GetQueueFamilies());
+        auto index = [&](const Queue& queue)
+        {
+            return static_cast<uint32_t>(std::find(families.begin(), families.end(), queue.GetFamilyIndex()) - families.begin());
+        };
+        return {index(*m_GraphicsQueue), index(*m_ComputeQueue), index(*m_TransferQueue)};
+    }
+
+    Queue& Context::PhysicalQueue(uint32_t index) const
+    {
+        const auto queues = Queues();
+        if (index == queues.Graphics) return *m_GraphicsQueue;
+        if (index == queues.Compute) return *m_ComputeQueue;
+        if (index == queues.Transfer) return *m_TransferQueue;
+        throw std::invalid_argument("Unknown Vulkan command queue");
+    }
+
+    bool Context::SupportsCompute(uint32_t queue) const
+    {
+        const auto family = PhysicalQueue(queue).GetFamilyIndex();
+        const auto properties = m_PhysicalDevice->GetHandle().getQueueFamilyProperties();
+        return static_cast<bool>(properties.at(family).queueFlags & vk::QueueFlagBits::eCompute);
+    }
+
+    RHI::QueueToken Context::SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                         std::span<const RHI::QueueToken> accepted)
+    {
+        auto& slot = m_Batches[m_CurrentFrame];
+        const size_t index = accepted.size();
+        if (index == 0)
+        {
+            // Binary semaphores have a single consumer. Allocate a distinct
+            // signal for each edge before submitting any of its producers.
+            for (size_t consumer = 0; consumer < batches.size(); ++consumer)
+                for (const auto& wait : batches[consumer].Waits)
+                    slot.Edges.push_back({wait.Producer, consumer, BatchStages(wait.Stages),
+                                          m_Device->GetHandle().createSemaphoreUnique({})});
+        }
+
+        const auto& batch = batches[index];
+        auto& queue = PhysicalQueue(batch.PhysicalQueue);
+        const vk::CommandBufferAllocateInfo allocation(queue.GetPool().GetHandle(), vk::CommandBufferLevel::ePrimary, 1);
+        auto commands = m_Device->GetHandle().allocateCommandBuffersUnique(allocation);
+        const auto buffer = *commands.front();
+        slot.Buffers.push_back(std::move(commands.front()));
+        FrameCommandContext frame{};
+        frame.graphicsCommandBuffer = buffer;
+        frame.PhysicalQueue = batch.PhysicalQueue;
+        CommandList list(frame, {});
+        list.Begin();
+        batch.Record(list);
+        list.End();
+
+        Vector<vk::Semaphore> signals, waits;
+        Vector<vk::PipelineStageFlags> stages;
+        for (const auto& edge : slot.Edges)
+        {
+            if (edge.Producer == index)
+                signals.push_back(*edge.Semaphore);
+            if (edge.Consumer == index)
+            {
+                if (accepted[edge.Producer].Queue != batches[edge.Producer].PhysicalQueue)
+                    throw std::logic_error("Unresolved batch predecessor");
+                waits.push_back(*edge.Semaphore);
+                // Legacy queue-family acquire operations execute at ALL_COMMANDS.
+                stages.push_back(edge.Stages | vk::PipelineStageFlagBits::eAllCommands);
+            }
+        }
+        vk::SubmitInfo submit;
+        submit.setCommandBuffers(buffer).setSignalSemaphores(signals).setWaitSemaphores(waits).setWaitDstStageMask(stages);
+        const auto token = m_Device->Submit(queue.GetHandle(), submit);
+        slot.Pending.Include(token);
+        return token;
+    }
+
     RHI::QueueToken Context::SubmitList(bool presenting)
     try
     {
@@ -240,7 +325,7 @@ namespace Mixture::Vulkan
         {
             auto& cleanups = m_TransferCleanups[m_CurrentFrame];
             cleanups.reserve(m_RecordedUploadCount);
-            m_TransferQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
+            m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
             for (size_t i = 0; i < m_RecordedUploadCount; ++i)
                 cleanups.push_back(std::move(m_PendingTransferUploads[i].Cleanup));
             m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
@@ -305,7 +390,7 @@ namespace Mixture::Vulkan
 		return CreateScope<CommandList>(
 			FrameCommandContext{
 				m_GraphicsQueue->GetBuffer(m_CurrentFrame),
-				m_TransferQueue->GetBuffer(m_CurrentFrame),
+				m_UploadQueue->GetBuffer(m_CurrentFrame),
 				m_ComputeQueue->GetBuffer(m_CurrentFrame),
 				&m_QueueActivity[m_CurrentFrame],
 			},

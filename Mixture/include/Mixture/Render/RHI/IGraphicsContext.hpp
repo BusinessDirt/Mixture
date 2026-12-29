@@ -6,6 +6,7 @@
  */
 
 #include "Mixture/Core/Base.hpp"
+#include <map>
 #include <optional>
 #include <utility>
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
@@ -110,6 +111,17 @@ namespace Mixture::RHI
         /** Submit this context's ended list once. Throws on failure. */
         QueueToken Submit(ICommandList& commands);
 
+        /** Physical queue IDs valid for this device, with aliases collapsed. */
+        virtual QueueMapping Queues() const { return {}; }
+        virtual bool SupportsCompute(uint32_t) const { return false; }
+
+        /**
+         * Record and submit ordered offscreen batches on the application thread.
+         * Keep resources until the slot drains, including on partial failure.
+         * A rejection throws and no later batch is recorded or submitted.
+         */
+        Vector<QueueToken> Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained);
+
         /** Consume a submitted lease on the application thread. */
         void Present(FrameLease&& frame);
 
@@ -155,6 +167,12 @@ namespace Mixture::RHI
 		 */
 		static Scope<IGraphicsContext> Create(const ApplicationDescription& appDescription, void* windowHandle);
     protected:
+        /** Accepted tokens are indexed by the recording order of the producers. */
+        virtual QueueToken SubmitBatch(std::span<const CommandBatch>, std::span<const QueueToken>)
+        {
+            throw std::logic_error("Backend does not support batch submission");
+        }
+
         virtual void PrepareSlot() = 0;
         virtual ITexture* AcquireImage() = 0;
         virtual Scope<ICommandList> CreateList() = 0;
@@ -172,6 +190,8 @@ namespace Mixture::RHI
         friend class ICommandList;
         void Release(bool presented = false) noexcept;
 
+        bool m_Batching = false;
+        std::map<uint32_t, Vector<Ref<void>>> m_BatchResources;
         FrameLease* m_Lease = nullptr;
         ICommandList* m_List = nullptr;
         bool m_Submitted = false;

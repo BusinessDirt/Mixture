@@ -34,7 +34,7 @@ namespace Mixture::Vulkan
 			flags |= vk::BufferUsageFlagBits::eUniformBuffer;
 			break;
 		case RHI::BufferUsage::Storage:
-			flags |= vk::BufferUsageFlagBits::eStorageBuffer;
+			flags |= vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc;
 			break;
 		case RHI::BufferUsage::TransferSrc:
 			flags |= vk::BufferUsageFlagBits::eTransferSrc;

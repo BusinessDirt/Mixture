@@ -310,6 +310,64 @@ namespace Mixture::Tests
 		EXPECT_THROW(Vulkan::Shader::ValidateBytecode(wrongMagic, sizeof(wrongMagic)), std::invalid_argument);
 	}
 
+    TEST(VulkanQueueTests, ExplicitBatchesPreferDistinctFamilies)
+    {
+        using Flags = vk::QueueFlagBits;
+        const auto universal = Flags::eGraphics | Flags::eCompute | Flags::eTransfer;
+        Vector<vk::QueueFamilyProperties> families(3);
+        for (auto& family : families)
+        {
+            family.queueFlags = universal;
+            family.queueCount = 1;
+        }
+        const auto distinct = Vulkan::ChooseCommandFamilies(families);
+        EXPECT_EQ(distinct.Graphics, 0u);
+        EXPECT_EQ(distinct.Compute, 1u);
+        EXPECT_EQ(distinct.Transfer, 2u);
+        families.resize(1);
+        const auto shared = Vulkan::ChooseCommandFamilies(families);
+        EXPECT_EQ(shared.Graphics, shared.Compute);
+        EXPECT_EQ(shared.Graphics, shared.Transfer);
+    }
+
+    TEST(RenderGraphTests, BatchFailureRetainsAcceptedWork)
+    {
+        struct RejectSecond final : HeadlessGraphicsContext
+        {
+            bool Compute = false;
+            int Attempts = 0;
+            bool SupportsCompute(uint32_t) const override { return Compute; }
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch>, std::span<const RHI::QueueToken> accepted) override
+            {
+                ++Attempts;
+                if (!accepted.empty())
+                    throw std::runtime_error("injected rejection");
+                return {0, 1};
+            }
+        } context;
+        Vector<RHI::CommandBatch> batches(3);
+        batches[1].NeedsCompute = true;
+        for (auto& batch : batches)
+            batch.Record = [](RHI::ICommandList&) {};
+        EXPECT_THROW(context.Submit(batches, {}), std::logic_error);
+        EXPECT_EQ(context.Attempts, 0);
+        context.Compute = true;
+        auto pin = CreateRef<int>(1);
+        std::weak_ptr<int> observed = pin;
+        EXPECT_THROW(context.Submit(batches, {pin}), std::runtime_error);
+        pin.reset();
+        EXPECT_EQ(context.Attempts, 2);
+        EXPECT_FALSE(observed.expired());
+        // A rejected request must not retire previous work. A subsequent
+        // synchronized slot reuse releases the first submission's pins.
+        batches[0].Waits.push_back({1, RGStage::Compute});
+        EXPECT_THROW(context.Submit(batches, {}), std::invalid_argument);
+        EXPECT_FALSE(observed.expired());
+        batches[0].Waits.clear();
+        ASSERT_EQ(context.Submit(std::span(batches).first(1), {}).size(), 1u);
+        EXPECT_TRUE(observed.expired());
+    }
+
     TEST(RenderGraphTests, QueueHazards)
     {
         MockGraphicsDevice device;

@@ -37,6 +37,11 @@ namespace Mixture::Metal
 		void SetViewport(float x, float y, float width, float height, float minDepth = 0.0f, float maxDepth = 1.0f) override;
 		void SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
 
+        void BindComputePipeline(RHI::IPipeline& pipeline) override;
+        void SetStorageBuffer(uint32_t binding, RHI::IBuffer& buffer) override;
+        void Dispatch(uint32_t x, uint32_t y, uint32_t z) override;
+        void CopyBuffer(RHI::IBuffer& source, RHI::IBuffer& destination, size_t bytes) override;
+        void Barriers(std::span<const RHI::Barrier> barriers) override;
 		void BindPipeline(RHI::IPipeline* pipeline) override;
 		void BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding = 0) override;
 		void BindIndexBuffer(RHI::IBuffer* buffer) override;
@@ -67,6 +72,9 @@ namespace Mixture::Metal
 			return m_Encoder;
 		}
 
+    private:
+        class ComputePipeline* m_Compute = nullptr;
+        std::map<uint32_t, RHI::IBuffer*> m_Storage;
 	private:
 		void DiscardRecording() noexcept override;
         Device* m_Device = nullptr;

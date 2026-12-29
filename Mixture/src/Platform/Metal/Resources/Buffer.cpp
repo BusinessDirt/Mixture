@@ -1,6 +1,7 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
+#include <cstring>
 #include "Platform/Metal/Device.hpp"
 
 namespace Mixture::Metal
@@ -25,6 +26,13 @@ namespace Mixture::Metal
 		if (!m_Buffer)
 			OPAL_ERROR("Core/Metal", "Failed to allocate buffer '{}' ({} bytes).", desc.DebugName, desc.Size);
 	}
+
+    void Buffer::Readback(std::span<std::byte> output) const
+    {
+        if (GetUsage() != RHI::BufferUsage::TransferDst || output.empty() || output.size() > GetSize())
+            throw std::invalid_argument("Invalid Metal readback range or usage");
+        std::memcpy(output.data(), m_Buffer->contents(), output.size());
+    }
 
 	Buffer::~Buffer()
 	{

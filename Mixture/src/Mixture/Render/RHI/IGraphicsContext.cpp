@@ -67,9 +67,10 @@ namespace Mixture::RHI
 
     std::optional<FrameLease> IGraphicsContext::Acquire()
     {
-        if (m_List || m_Lease)
+        if (m_Batching || m_List || m_Lease)
             throw std::logic_error("Cannot acquire during an active frame");
         PrepareSlot();
+        m_BatchResources.erase(GetCurrentFrameIndex());
         try
         {
             if (auto* image = AcquireImage())
@@ -86,10 +87,13 @@ namespace Mixture::RHI
 
     Scope<ICommandList> IGraphicsContext::GetCommandBuffer()
     {
-        if (m_List || m_Submitted)
+        if (m_Batching || m_List || m_Submitted)
             throw std::logic_error("Only one command list per frame is supported");
         if (!m_Lease)
+        {
             PrepareSlot();
+            m_BatchResources.erase(GetCurrentFrameIndex());
+        }
         Scope<ICommandList> list;
         try
         {
@@ -133,6 +137,52 @@ namespace Mixture::RHI
         }
     }
 
+    Vector<QueueToken> IGraphicsContext::Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained)
+    {
+        if (m_List || m_Lease || m_Batching)
+            throw std::logic_error("Offscreen batches require an idle recording context");
+        if (batches.empty())
+            return {};
+        const auto queues = Queues();
+        for (size_t i = 0; i < batches.size(); ++i)
+        {
+            const auto& batch = batches[i];
+            if (!batch.Record || (batch.PhysicalQueue != queues.Resolve(batch.Kind) && batch.PhysicalQueue != queues.Graphics))
+                throw std::invalid_argument("Batch does not match this device's queue mapping");
+            if ((batch.NeedsCompute || batch.Kind == QueueKind::Compute) && !SupportsCompute(batch.PhysicalQueue))
+                throw std::logic_error("Compute is unavailable on the requested queue");
+            for (auto wait : batch.Waits)
+                if (wait.Producer >= i || batches[wait.Producer].PhysicalQueue == batch.PhysicalQueue || wait.Stages == RGStage::None)
+                    throw std::invalid_argument("Invalid cross-queue batch dependency");
+        }
+
+        Vector<QueueToken> accepted;
+        accepted.reserve(batches.size());
+        PrepareSlot();
+        m_Batching = true;
+        try
+        {
+            m_BatchResources[GetCurrentFrameIndex()] = std::move(retained);
+            for (const auto& batch : batches)
+            {
+                auto token = SubmitBatch(batches, accepted);
+                m_Submitted = true;
+                if (!token.Value || token.Queue != batch.PhysicalQueue)
+                    throw std::logic_error("Backend returned an invalid batch token");
+                accepted.push_back(token);
+            }
+        }
+        catch (...)
+        {
+            if (!m_Submitted)
+                m_BatchResources.erase(GetCurrentFrameIndex());
+            Release();
+            throw;
+        }
+        Release();
+        return accepted;
+    }
+
     void IGraphicsContext::Present(FrameLease&& frame)
     {
         if (m_Lease != &frame || !m_Submitted)
@@ -159,6 +209,7 @@ namespace Mixture::RHI
             m_List = nullptr;
         }
         ReleaseFrame(presented);
+        m_Batching = false;
         if (m_Lease)
         {
             m_Lease->m_Owner = nullptr;

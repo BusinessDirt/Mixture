@@ -124,28 +124,17 @@ namespace Mixture::Vulkan
 
 	QueueFamilyIndices PhysicalDevice::FindQueueFamilies(vk::PhysicalDevice device)
 	{
-		QueueFamilyIndices indices;
-		Vector<vk::QueueFamilyProperties> queueFamilies = device.getQueueFamilyProperties();
-		vk::SurfaceKHR surface = Context::Get().GetSurface().GetHandle();
-
-		int i = 0;
-		for (const auto& queueFamily : queueFamilies)
-		{
-			// Check for Graphics capability
-			if (queueFamily.queueFlags & vk::QueueFlagBits::eGraphics)
-				indices.Graphics = i;
-			if (queueFamily.queueFlags & vk::QueueFlagBits::eTransfer)
-				indices.Transfer = i;
-			if (device.getSurfaceSupportKHR(i, surface))
-				indices.Present = i;
-			if (queueFamily.queueFlags & vk::QueueFlagBits::eCompute)
-				indices.Compute = i;
-
-			if (indices.IsComplete())
-				break;
-			i++;
-		}
-
+        const auto families = device.getQueueFamilyProperties();
+        auto indices = ChooseCommandFamilies(families);
+        const auto surface = Context::Get().GetSurface().GetHandle();
+        for (uint32_t i = 0; i < families.size(); ++i)
+        {
+            if (!families[i].queueCount || !device.getSurfaceSupportKHR(i, surface))
+                continue;
+            indices.Present = i;
+            if (i == indices.Graphics)
+                break;
+        }
 		return indices;
 	}
 } // namespace Mixture::Vulkan

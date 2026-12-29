@@ -62,6 +62,7 @@ namespace Mixture::Tests
 #include "Mixture/Core/Application.hpp"
 #include "MaskedDraw.hpp"
 #include "FrameRecovery.hpp"
+#include "ComputeCopyChain.hpp"
 #include "Opal/Formatters/MetalFormatters.hpp"
 #include "Platform/Metal/Context.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
@@ -157,7 +158,22 @@ namespace Mixture::Tests
 		EXPECT_EQ(submission->status(), MTL::CommandBufferStatusCompleted);
 	}
 
-	TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
+	TEST(MetalFrameTests, ComputeCopyChain)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        constexpr std::string_view source = R"(
+            #include <metal_stdlib>
+            using namespace metal;
+            kernel void increment(device uint& value [[buffer(0)]]) { value++; }
+        )";
+        ComputeCopyChain(context, source.data(), source.size(), "increment", context.Queues());
+    }
+
+    TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
 		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());

@@ -30,6 +30,11 @@ namespace Mixture::Vulkan
 		if (desc.Usage == RHI::BufferUsage::Uniform && !initialData.empty())
 			allocInfo = AllocationPolicy::UniformUpload(
 				static_cast<VkPhysicalDeviceType>(m_Device->GetPhysicalDevice().GetProperties().deviceType));
+        // Self-contained batch inputs must be ready before any queue records.
+        if (desc.Usage == RHI::BufferUsage::TransferSrc)
+            allocInfo = AllocationPolicy::Upload(true);
+        if (desc.Usage == RHI::BufferUsage::TransferDst)
+            allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
 		VmaAllocationInfo allocation{};
 
 		VkBuffer rawBuffer;
@@ -110,6 +115,18 @@ namespace Mixture::Vulkan
 				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc); });
 		}
 	}
+
+    void Buffer::Readback(std::span<std::byte> output) const
+    {
+        if (GetUsage() != RHI::BufferUsage::TransferDst || output.empty() || output.size() > GetSize())
+            throw std::invalid_argument("Invalid Vulkan readback range or usage");
+        VmaAllocationInfo allocation{};
+        auto allocator = m_Device->GetAllocator();
+        vmaGetAllocationInfo(allocator, m_Allocation, &allocation);
+        if (!allocation.pMappedData || vmaInvalidateAllocation(allocator, m_Allocation, 0, output.size()) != VK_SUCCESS)
+            throw std::runtime_error("Unable to map or invalidate Vulkan readback range");
+        std::memcpy(output.data(), allocation.pMappedData, output.size());
+    }
 
 	Buffer::~Buffer()
 	{
