@@ -6,6 +6,8 @@
  */
 
 #include "Mixture/Render/RHI/RHI.hpp"
+#include "Mixture/Render/RHI/UploadArena.hpp"
+#include <span>
 #include "Platform/Vulkan/Definitions.hpp"
 #include "Platform/Vulkan/FrameSubmission.hpp"
 
@@ -189,9 +191,13 @@ namespace Mixture::Vulkan
 		DescriptorAllocator* GetCurrentDescriptorAllocator() const;
 		DescriptorLayoutCache* GetDescriptorLayoutCache() const;
 
-		/** Queues a transfer copy for the active frame, or the next frame if none is recording. */
-		void EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
-                                       std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup);
+        /** Copy bytes immediately. Keep the destination and reservation alive
+         * through command recording retries and successful submission.
+         */
+        using RecordUpload = std::function<void(vk::CommandBuffer, vk::Buffer, vk::DeviceSize)>;
+        void EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
+                                   std::span<const std::byte> bytes, size_t texelBytes,
+                                   Ref<void> destination, RecordUpload record);
 		void BeginTransferUploads(vk::CommandBuffer commandBuffer);
 		void EndTransferUploads();
 
@@ -268,16 +274,28 @@ namespace Mixture::Vulkan
 		bool m_IsFrameStarted = false;
 		std::array<FrameQueueActivity, MAX_FRAMES_IN_FLIGHT> m_QueueActivity{};
 
-		struct PendingTransferUpload
-		{
-			std::function<void(vk::CommandBuffer)> Record;
-			std::function<void()> Cleanup;
+        struct StagingBuffer;
+        struct UploadLifetime
+        {
+            Ref<void> Destination;
+            Ref<StagingBuffer> Dedicated;
+        };
+
+        struct PendingTransferUpload
+        {
+            RecordUpload Record;
+            RHI::UploadSlice Slice;
+            UploadLifetime Lifetime;
             RHI::ResourceId Identity;
             RHI::ResourceState Layout;
-		};
+        };
 
-		Vector<PendingTransferUpload> m_PendingTransferUploads;
-		std::array<Vector<std::function<void()>>, MAX_FRAMES_IN_FLIGHT> m_TransferCleanups;
+        void RecordTransfer(const PendingTransferUpload& upload);
+        static constexpr size_t UploadCapacity = 4 * 1024 * 1024;
+        RHI::UploadArena m_UploadArena{UploadCapacity};
+        Scope<StagingBuffer> m_StagingBuffer;
+        Vector<PendingTransferUpload> m_PendingTransferUploads;
+        std::array<Vector<UploadLifetime>, MAX_FRAMES_IN_FLIGHT> m_TransferLifetimes;
 		vk::CommandBuffer m_ActiveTransferCommandBuffer;
 	};
 } // namespace Mixture::Vulkan

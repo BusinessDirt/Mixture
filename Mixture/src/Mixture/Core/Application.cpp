@@ -60,7 +60,8 @@ namespace Mixture
 				m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
 			}
 
-			PipelineCache::Init(m_Context->GetDevice());
+            AssetManager::Get().SetUploadSubmission([this] { m_Context->FlushUploads(); });
+            PipelineCache::Init(m_Context->GetDevice());
 			ShaderLibrary::Init(m_Context->GetDevice());
 			m_RenderGraph = CreateScope<RenderGraph>(m_Context->GetDevice());
 		}
@@ -101,7 +102,8 @@ namespace Mixture
 		// Renderer services own device resources and must stop before the device.
 		ShaderLibrary::Shutdown();
 		PipelineCache::Shutdown();
-		m_Context.reset();
+        AssetManager::Get().SetUploadSubmission({});
+        m_Context.reset();
 		m_Window.reset();
 
 		AssetManager::Get().Shutdown();

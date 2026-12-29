@@ -1,5 +1,4 @@
 #include "mxpch.hpp"
-#include "Mixture/Render/RenderStats.hpp"
 #include "Platform/Vulkan/Resources/Buffer.hpp"
 #include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 
@@ -59,60 +58,18 @@ namespace Mixture::Vulkan
 
 		if (!initialData.empty())
 		{
-			// Create Staging Buffer (CPU Visible)
-			VkBufferCreateInfo stagingInfo = {};
-			stagingInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-			stagingInfo.size = desc.Size;
-			stagingInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-
-			VmaAllocationCreateInfo stagingAllocInfo = AllocationPolicy::Upload();
-
-			VkBuffer stagingBuffer;
-			VmaAllocation stagingAlloc;
-			if (vmaCreateBuffer(allocator, &stagingInfo, &stagingAllocInfo, &stagingBuffer, &stagingAlloc, nullptr) != VK_SUCCESS)
-			{
-				vmaDestroyBuffer(allocator, m_Buffer, m_Allocation);
-				m_Buffer = nullptr;
-				m_Allocation = nullptr;
-				throw std::runtime_error("Failed to allocate Vulkan buffer upload staging memory");
-			}
-
-			// Map & Copy
-			void* mappedData;
-			if (vmaMapMemory(allocator, stagingAlloc, &mappedData) != VK_SUCCESS || !mappedData)
-			{
-				vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc);
-				vmaDestroyBuffer(allocator, m_Buffer, m_Allocation);
-				m_Buffer = nullptr;
-				m_Allocation = nullptr;
-				throw std::runtime_error("Failed to map Vulkan buffer upload staging memory");
-			}
-			memcpy(mappedData, initialData.data(), initialData.size());
-			const auto flushed = vmaFlushAllocation(allocator, stagingAlloc, 0, initialData.size());
-			vmaUnmapMemory(allocator, stagingAlloc);
-            RenderStats::RecordStaging(initialData.size());
-			if (flushed != VK_SUCCESS)
-			{
-				vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc);
-				vmaDestroyBuffer(allocator, m_Buffer, m_Allocation);
-				throw std::runtime_error("Failed to flush Vulkan staging buffer");
-			}
-
-			const vk::Buffer destination = m_Buffer;
-			m_UploadDestination = Ref<VmaAllocation_T>(m_Allocation,
+            m_UploadDestination = Ref<VmaAllocation_T>(m_Allocation,
                 [allocator, handle = m_Buffer](VmaAllocation allocation)
                 {
                     vmaDestroyBuffer(allocator, handle, allocation);
                 });
-            Context::Get().EnqueueTransferUpload(History(), RHI::ResourceState::CopyDest,
-				[stagingBuffer, destination, size = desc.Size](vk::CommandBuffer cmd)
-				{
-					vk::BufferCopy copyRegion;
-					copyRegion.size = size;
-					cmd.copyBuffer(stagingBuffer, destination, 1, &copyRegion);
-				},
-				[destinationLifetime = m_UploadDestination, allocator, stagingBuffer, stagingAlloc]()
-				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc); });
+            Context::Get().EnqueueTransferUpload(History(), RHI::ResourceState::CopyDest, initialData, 1,
+                m_UploadDestination, [destination = m_Buffer, size = initialData.size()]
+                (vk::CommandBuffer cmd, vk::Buffer source, vk::DeviceSize offset)
+                {
+                    vk::BufferCopy copyRegion{offset, 0, size};
+                    cmd.copyBuffer(source, destination, 1, &copyRegion);
+                });
 		}
 	}
 

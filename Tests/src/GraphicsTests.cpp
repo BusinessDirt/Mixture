@@ -1,10 +1,47 @@
 #include <gtest/gtest.h>
+#include "Mixture/Render/RHI/UploadArena.hpp"
+#include <limits>
+#include <stdexcept>
 #include "Mixture/Core/Base.hpp"
 #include "Mixture/Render/RenderStats.hpp"
 #include "../../Editor/include/BenchmarkOptions.hpp"
 
 namespace Mixture::Tests
 {
+    TEST(GraphicsTests, StagingWrap)
+    {
+        RHI::UploadArena arena(256);
+        RHI::CompletionFrontier completion;
+        auto collect = [&] { arena.Collect(completion); };
+        auto first = arena.Reserve(192, 64);
+        ASSERT_FALSE(first.Dedicated());
+        EXPECT_EQ(first.Offset(), 0u);
+        EXPECT_TRUE(arena.Reserve(128, 64).Dedicated());
+        first.Submit({0, 7});
+        completion.Signal({0, 6});
+        collect();
+        EXPECT_TRUE(arena.Reserve(128, 64).Dedicated());
+        auto tail = arena.Reserve(64, 64);
+        EXPECT_EQ(tail.Offset(), 192u);
+        tail.Submit({1, 3});
+        completion.Signal({0, 7});
+        collect();
+        auto wrapped = arena.Reserve(128, 64);
+        ASSERT_FALSE(wrapped.Dedicated());
+        EXPECT_EQ(wrapped.Offset(), 0u);
+        EXPECT_TRUE(arena.Reserve(129, 1).Dedicated());
+        EXPECT_TRUE(arena.Reserve(257, 1).Dedicated());
+        EXPECT_THROW(arena.Reserve(1, 0), std::invalid_argument);
+        EXPECT_THROW(arena.Reserve(0, 1), std::invalid_argument);
+        EXPECT_THROW(arena.Reserve(std::numeric_limits<size_t>::max(), 4), std::overflow_error);
+        EXPECT_THROW(wrapped.Submit({0, 0}), std::invalid_argument);
+        completion.Signal({1, 3});
+        collect();
+        EXPECT_EQ(arena.Reserve(16, 48).Offset(), 144u);
+        // An abandoned reservation must free its range without a GPU signal.
+        EXPECT_FALSE(arena.Reserve(128, 1).Dedicated());
+    }
+
     TEST(GraphicsTests, RejectBenchmarkWithoutRenderStats)
     {
         for (const auto* option : {"--benchmark", "--shared-grid", "--distinct-grid"})

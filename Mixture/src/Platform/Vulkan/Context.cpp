@@ -1,5 +1,7 @@
 #include "mxpch.hpp"
 #include "Mixture/Core/Time.hpp"
+#include "Mixture/Render/RenderStats.hpp"
+#include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 #include "Platform/Vulkan/Context.hpp"
 
 #include "Mixture/Core/Application.hpp"
@@ -22,9 +24,43 @@
 #include "Platform/Vulkan/Descriptors/Allocator.hpp"
 
 #include <GLFW/glfw3.h>
+#include <algorithm>
+#include <cstring>
+#include <numeric>
+#include <stdexcept>
 
 namespace Mixture::Vulkan
 {
+
+    struct Context::StagingBuffer
+    {
+        VmaAllocator Allocator;
+        VkBuffer Handle{};
+        VmaAllocation Allocation{};
+        std::byte* Mapped = nullptr;
+
+        StagingBuffer(VmaAllocator allocator, size_t bytes) : Allocator(allocator)
+        {
+            VkBufferCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            info.size = bytes;
+            info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            const auto policy = AllocationPolicy::Upload(true);
+            VmaAllocationInfo allocation{};
+            if (vmaCreateBuffer(allocator, &info, &policy, &Handle, &Allocation, &allocation) != VK_SUCCESS)
+                throw std::runtime_error("Failed to allocate Vulkan staging memory");
+            Mapped = static_cast<std::byte*>(allocation.pMappedData);
+            if (!Mapped)
+            {
+                vmaDestroyBuffer(allocator, Handle, Allocation);
+                throw std::runtime_error("Vulkan staging memory is not mapped");
+            }
+        }
+
+        StagingBuffer(const StagingBuffer&) = delete;
+        StagingBuffer& operator=(const StagingBuffer&) = delete;
+        ~StagingBuffer() { vmaDestroyBuffer(Allocator, Handle, Allocation); }
+    };
 
 	static Context* s_Instance = nullptr;
 
@@ -89,12 +125,6 @@ namespace Mixture::Vulkan
         {
             OPAL_ERROR("Core/Vulkan", "Context teardown after idle failure: {}", error.what());
         }
-		for (auto& cleanup : m_TransferCleanups)
-			for (auto& action : cleanup)
-				action();
-		for (auto& upload : m_PendingTransferUploads)
-			if (upload.Cleanup)
-				upload.Cleanup();
 		s_Instance = nullptr;
 	}
 
@@ -108,15 +138,45 @@ namespace Mixture::Vulkan
 		return m_DescriptorLayoutCache.get();
 	}
 
-	void Context::EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
-                                       std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup)
-	{
-        // Keep the recording closures until the transfer queue accepts this
-        // batch. An abandoned command buffer must not lose pending uploads.
-        m_PendingTransferUploads.push_back({std::move(record), std::move(cleanup), std::move(id), layout});
+    void Context::RecordTransfer(const PendingTransferUpload& upload)
+    {
+        const auto* staging = upload.Slice.Dedicated() ? upload.Lifetime.Dedicated.get() : m_StagingBuffer.get();
+        upload.Record(m_ActiveTransferCommandBuffer, staging->Handle, upload.Slice.Offset());
+    }
+
+    void Context::EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
+                                        std::span<const std::byte> bytes, size_t texelBytes,
+                                        Ref<void> destination, RecordUpload record)
+    {
+        if (!id || !destination || !record || !texelBytes || texelBytes > 16)
+            throw std::invalid_argument("Invalid Vulkan transfer upload or texel size");
+        // Don't share a noncoherent atom between CPU writes and GPU reads.
+        // RGB formats additionally need a texel-aligned offset, even for 3/6/12-byte blocks.
+        const auto atom = static_cast<size_t>(m_PhysicalDevice->GetProperties().limits.nonCoherentAtomSize);
+        const auto alignment = std::lcm(std::max<size_t>(4, atom), texelBytes);
+        auto slice = m_UploadArena.Reserve(bytes.size(), alignment);
+        if (slice.Dedicated() && bytes.size() <= UploadCapacity)
+        {
+            m_UploadArena.Collect(*m_Device);
+            slice = m_UploadArena.Reserve(bytes.size(), alignment);
+        }
+
+        UploadLifetime lifetime{std::move(destination), {}};
+        if (slice.Dedicated())
+            lifetime.Dedicated = CreateRef<StagingBuffer>(m_Device->GetAllocator(), bytes.size());
+        else if (!m_StagingBuffer)
+            m_StagingBuffer = CreateScope<StagingBuffer>(m_Device->GetAllocator(), UploadCapacity);
+        auto& staging = slice.Dedicated() ? *lifetime.Dedicated : *m_StagingBuffer;
+        std::memcpy(staging.Mapped + slice.Offset(), bytes.data(), bytes.size());
+        if (vmaFlushAllocation(staging.Allocator, staging.Allocation, slice.Offset(), bytes.size()) != VK_SUCCESS)
+            throw std::runtime_error("Failed to flush Vulkan staging memory");
+        RenderStats::RecordStaging(bytes.size());
+
+        // Abandoning a list must preserve reservations for replay.
+        m_PendingTransferUploads.push_back({std::move(record), std::move(slice), std::move(lifetime), std::move(id), layout});
         if (m_ActiveTransferCommandBuffer)
         {
-            m_PendingTransferUploads.back().Record(m_ActiveTransferCommandBuffer);
+            RecordTransfer(m_PendingTransferUploads.back());
             ++m_RecordedUploadCount;
             m_QueueActivity[m_CurrentFrame].Transfer = true;
         }
@@ -140,7 +200,7 @@ namespace Mixture::Vulkan
     {
         m_ActiveTransferCommandBuffer = commandBuffer;
         for (auto& upload : m_PendingTransferUploads)
-            upload.Record(commandBuffer);
+            RecordTransfer(upload);
         m_RecordedUploadCount = m_PendingTransferUploads.size();
         m_QueueActivity[m_CurrentFrame].Transfer = m_RecordedUploadCount != 0;
     }
@@ -226,9 +286,8 @@ namespace Mixture::Vulkan
                 m_Device->Wait({i, value});
         batch = {};
 		m_FrameWaitMs = waitTimer.ElapsedMillis();
-        for (auto& cleanup : m_TransferCleanups[m_CurrentFrame])
-			cleanup();
-		m_TransferCleanups[m_CurrentFrame].clear();
+        m_TransferLifetimes[m_CurrentFrame].clear();
+        m_UploadArena.Collect(*m_Device);
 
 		m_DescriptorAllocators->Get(m_CurrentFrame)->ResetPools();
 
@@ -338,15 +397,16 @@ namespace Mixture::Vulkan
         const auto plan = BuildFrameSubmissionPlan(m_QueueActivity[m_CurrentFrame]);
         if (plan.SubmitTransfer)
         {
-            auto& cleanups = m_TransferCleanups[m_CurrentFrame];
-            cleanups.reserve(m_RecordedUploadCount);
+            auto& lifetimes = m_TransferLifetimes[m_CurrentFrame];
+            lifetimes.reserve(m_RecordedUploadCount);
             const auto token = m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
             for (size_t i = 0; i < m_RecordedUploadCount; ++i)
             {
                 auto& upload = m_PendingTransferUploads[i];
                 const auto stages = upload.Layout == RHI::ResourceState::CopyDest ? RGStage::Transfer : RGStage::AllCommands;
                 RHI::ResourceHistory::Export(upload.Identity, {upload.Layout, stages, RGAccess::Write, token.Queue}, token);
-                cleanups.push_back(std::move(upload.Cleanup));
+                upload.Slice.Submit(token);
+                lifetimes.push_back(std::move(upload.Lifetime));
             }
             m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
         }

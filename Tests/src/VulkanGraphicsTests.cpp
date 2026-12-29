@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 namespace Mixture::Tests
 {
@@ -103,6 +104,53 @@ namespace Mixture::Tests
         ComputeCopyChain(context, words.data(), bytes, "main", queues);
         if (context.SupportsCompute(queues.Graphics) && (queues.Transfer != queues.Graphics || queues.Compute != queues.Graphics))
             ComputeCopyChain(context, words.data(), bytes, "main", {queues.Graphics, queues.Graphics, queues.Graphics});
+    }
+
+    TEST_F(VulkanGraphicsTests, StagingAllocationsSurviveReplay)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = context.GetLogicalDevice();
+        auto allocations = [&]
+        {
+            VmaTotalStatistics stats{};
+            vmaCalculateStatistics(device.GetAllocator(), &stats);
+            return stats.total.statistics.allocationCount;
+        };
+        const auto baseline = allocations();
+        auto discarded = context.GetCommandBuffer();
+        discarded->Begin();
+        std::array<std::byte, 4> pixel{};
+        auto image = device.CreateTexture({}, pixel);
+        auto buffer = device.CreateBuffer({pixel.size(), RHI::BufferUsage::Storage}, pixel);
+        ASSERT_TRUE(image && buffer);
+        // Two destinations share one staging allocation.
+        EXPECT_EQ(allocations(), baseline + 3);
+        std::vector<std::byte> large(4 * 1024 * 1024 + 4);
+        auto overflow = device.CreateBuffer({large.size(), RHI::BufferUsage::Vertex}, large);
+        ASSERT_TRUE(overflow);
+        EXPECT_EQ(allocations(), baseline + 5);
+        discarded->End();
+        discarded.reset();
+        EXPECT_FALSE(image->History()->Last);
+        EXPECT_FALSE(buffer->History()->Last);
+        context.FlushUploads();
+        ASSERT_NE(image->History()->Writer.Value, 0u);
+        EXPECT_EQ(image->History()->Writer.Value, buffer->History()->Writer.Value);
+        EXPECT_EQ(image->History()->Writer.Value, overflow->History()->Writer.Value);
+        device.WaitForIdle();
+
+        // Cycle the two slots. Only the dedicated staging buffer is released.
+        for (int i = 0; i < 2; ++i)
+        {
+            auto list = context.GetCommandBuffer();
+            list->Begin();
+            list->End();
+            context.Submit(*list);
+        }
+        EXPECT_EQ(allocations(), baseline + 4);
+        auto another = device.CreateTexture({}, pixel);
+        ASSERT_TRUE(another);
+        EXPECT_EQ(allocations(), baseline + 5);
     }
 
     TEST_F(VulkanGraphicsTests, OffscreenUploadsCannotConsumeAnActiveLease)
