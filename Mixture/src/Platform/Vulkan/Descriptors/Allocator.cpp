@@ -42,12 +42,12 @@ namespace Mixture::Vulkan
 		sizes.reserve(m_Ratios.size());
 
 		for (auto& ratio : m_Ratios)
-			sizes.push_back({ratio.Type, uint32_t(ratio.Ratio * count)});
+			sizes.push_back({ratio.Type, static_cast<uint32_t>(ratio.Ratio * count)});
 
 		vk::DescriptorPoolCreateInfo poolInfo;
 		poolInfo.flags = flags;
 		poolInfo.maxSets = count;
-		poolInfo.poolSizeCount = (uint32_t)sizes.size();
+		poolInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
 		poolInfo.pPoolSizes = sizes.data();
 
 		return m_Device->GetHandle().createDescriptorPool(poolInfo);

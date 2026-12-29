@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include <algorithm>
 #include "Platform/Vulkan/PhysicalDevice.hpp"
 
 #include "Platform/Vulkan/Context.hpp"
@@ -42,7 +43,7 @@ namespace Mixture::Vulkan
 
 	bool PhysicalDevice::HasRequiredExtensions(const Vector<vk::ExtensionProperties>& extensions)
 	{
-		return std::any_of(extensions.begin(), extensions.end(), [](const vk::ExtensionProperties& extension)
+		return std::ranges::any_of(extensions, [](const vk::ExtensionProperties& extension)
 						   { return std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0; });
 	}
 

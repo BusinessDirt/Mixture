@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include <algorithm>
 #include "Platform/Vulkan/Pipeline/Pipeline.hpp"
 
 #include "Platform/Vulkan/Pipeline/Shader.hpp"
@@ -47,9 +48,7 @@ namespace Mixture::Vulkan
 					if (result.Sets.size() <= resource.Set)
 						result.Sets.resize(resource.Set + 1);
 					auto& bindings = result.Sets[resource.Set];
-					const auto existing = std::find_if(bindings.begin(), bindings.end(),
-													   [&](const auto& binding)
-													   { return binding.binding == resource.Binding; });
+					const auto existing = std::ranges::find(bindings, resource.Binding, &vk::DescriptorSetLayoutBinding::binding);
 					const vk::DescriptorType type = MapDescriptorType(resource.Type);
 					if (existing == bindings.end())
 					{
@@ -73,7 +72,7 @@ namespace Mixture::Vulkan
 
 			for (const auto& reflectedRange : reflection->PushConstants)
 			{
-				const auto existing = std::find_if(result.PushConstants.begin(), result.PushConstants.end(),
+				const auto existing = std::ranges::find_if(result.PushConstants,
 												   [&](const auto& range)
 												   { return range.offset == reflectedRange.Offset && range.size == reflectedRange.Size; });
 				if (existing == result.PushConstants.end())
@@ -83,8 +82,7 @@ namespace Mixture::Vulkan
 			}
 		}
 		for (auto& set : result.Sets)
-			std::sort(set.begin(), set.end(), [](const auto& a, const auto& b)
-					  { return a.binding < b.binding; });
+			std::ranges::sort(set, {}, &vk::DescriptorSetLayoutBinding::binding);
 		return result;
 	}
 
@@ -300,7 +298,7 @@ namespace Mixture::Vulkan
 
 	const vk::PushConstantRange* Pipeline::FindPushConstantRange(vk::ShaderStageFlags stage, uint32_t size) const
 	{
-		const auto range = std::find_if(m_PushConstantRanges.begin(), m_PushConstantRanges.end(),
+		const auto range = std::ranges::find_if(m_PushConstantRanges,
 										[&](const auto& candidate)
 										{ return (candidate.stageFlags & stage) == stage && size <= candidate.size; });
 		return range == m_PushConstantRanges.end() ? nullptr : &*range;

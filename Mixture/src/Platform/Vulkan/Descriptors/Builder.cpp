@@ -52,7 +52,7 @@ namespace Mixture::Vulkan
 	{
 		// Create Layout Info
 		vk::DescriptorSetLayoutCreateInfo layoutInfo;
-		layoutInfo.bindingCount = (uint32_t)m_Bindings.size();
+		layoutInfo.bindingCount = static_cast<uint32_t>(m_Bindings.size());
 		layoutInfo.pBindings = m_Bindings.data();
 
 		// Ask Cache for Layout

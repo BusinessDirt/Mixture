@@ -1,4 +1,6 @@
 #include "mxpch.hpp"
+#include <algorithm>
+#include <cstring>
 #include "Platform/Vulkan/Instance.hpp"
 
 #include "Mixture/Core/Application.hpp"
@@ -38,9 +40,9 @@ namespace Mixture::Vulkan
 		if (g_EnableValidationLayers && m_Handle && m_DebugMessenger)
 		{
 			// We also need to look up the Destroy function manually!
-			auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+			auto func = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(
 				m_Handle,
-				"vkDestroyDebugUtilsMessengerEXT");
+				"vkDestroyDebugUtilsMessengerEXT"));
 
 			if (func != nullptr)
 			{
@@ -55,8 +57,8 @@ namespace Mixture::Vulkan
 	bool Instance::HasRequiredExtensions(const Vector<vk::ExtensionProperties>& available,
 										 const Vector<const char*>& required)
 	{
-		return std::all_of(required.begin(), required.end(), [&](const char* requiredName)
-						   { return std::any_of(available.begin(), available.end(), [&](const vk::ExtensionProperties& extension)
+		return std::ranges::all_of(required, [&](const char* requiredName)
+						   { return std::ranges::any_of(available, [&](const vk::ExtensionProperties& extension)
 												{ return std::strcmp(requiredName, extension.extensionName) == 0; }); });
 	}
 
@@ -153,8 +155,8 @@ namespace Mixture::Vulkan
 		createInfo.messageType = vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
 								 vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation |
 								 vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance;
-		auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
-			m_Handle, "vkCreateDebugUtilsMessengerEXT");
+		auto func = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(
+			m_Handle, "vkCreateDebugUtilsMessengerEXT"));
 
 		if (func != nullptr)
 		{
