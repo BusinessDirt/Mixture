@@ -5,6 +5,9 @@
 #include "Platform/Metal/Device.hpp"
 #include "Platform/Metal/EnumMapper.hpp"
 
+#include <algorithm>
+#include <span>
+
 namespace Mixture::Metal
 {
 	namespace
@@ -45,11 +48,21 @@ namespace Mixture::Metal
 			}
 		}
 
+        const ShaderReflectionData::Resource* FindBinding(std::span<const ShaderReflectionData::Resource> resources,
+                                                          uint32_t binding, uint32_t set)
+        {
+            const auto it = std::ranges::find_if(resources, [binding, set](const auto& resource)
+            {
+                return resource.Binding == binding && resource.Set == set;
+            });
+            return it == resources.end() ? nullptr : &*it;
+        }
+
 		void MergeResources(Vector<ShaderReflectionData::Resource>& target, const Vector<ShaderReflectionData::Resource>& source)
 		{
 			for (const auto& res : source)
 			{
-				const auto it = std::find_if(target.begin(), target.end(),
+				const auto it = std::ranges::find_if(target,
 											 [&](const auto& existing)
 											 {
 												 return existing.Set == res.Set && existing.Binding == res.Binding;
@@ -116,7 +129,7 @@ namespace Mixture::Metal
 				pc.ShaderStage &= static_cast<uint32_t>(stage);
 				if (!pc.ShaderStage)
 					continue;
-				const auto it = std::find_if(m_ReflectionData.PushConstants.begin(), m_ReflectionData.PushConstants.end(),
+				const auto it = std::ranges::find_if(m_ReflectionData.PushConstants,
 											 [&](const auto& existing)
 											 {
 												 return existing.Binding == pc.Binding && existing.Offset == pc.Offset && existing.Size == pc.Size;
@@ -136,9 +149,8 @@ namespace Mixture::Metal
 			{
 				for (const auto& attr : refl->InputAttributes)
 				{
-					const auto it = std::find_if(m_ReflectionData.InputAttributes.begin(), m_ReflectionData.InputAttributes.end(),
-												 [&](const auto& existing)
-												 { return existing.Location == attr.Location; });
+					const auto it = std::ranges::find(m_ReflectionData.InputAttributes, attr.Location,
+                                                      &ShaderReflectionData::VertexAttribute::Location);
 					if (it == m_ReflectionData.InputAttributes.end())
 					{
 						m_ReflectionData.InputAttributes.push_back(attr);
@@ -157,7 +169,7 @@ namespace Mixture::Metal
 
 	const ShaderReflectionData::PushConstant* Pipeline::FindPushConstant(RHI::ShaderStage stage, uint32_t size) const
 	{
-		const auto it = std::find_if(m_ReflectionData.PushConstants.begin(), m_ReflectionData.PushConstants.end(),
+		const auto it = std::ranges::find_if(m_ReflectionData.PushConstants,
 									 [&](const auto& pc)
 									 {
 										 return (pc.ShaderStage & static_cast<uint32_t>(stage)) != 0 && size <= pc.Size;
@@ -169,8 +181,7 @@ namespace Mixture::Metal
 	{
 		auto findIn = [&](const Vector<ShaderReflectionData::Resource>& list) -> const ShaderReflectionData::Resource*
 		{
-			const auto it = std::find_if(list.begin(), list.end(), [&](const auto& r)
-										 { return r.Name == name; });
+			const auto it = std::ranges::find(list, name, &ShaderReflectionData::Resource::Name);
 			return it != list.end() ? &*it : nullptr;
 		};
 
@@ -189,34 +200,22 @@ namespace Mixture::Metal
 
 	const ShaderReflectionData::Resource* Pipeline::FindUniformBuffer(uint32_t binding, uint32_t set) const
 	{
-		const auto it = std::find_if(m_ReflectionData.UniformBuffers.begin(), m_ReflectionData.UniformBuffers.end(),
-									 [&](const auto& r)
-									 { return r.Binding == binding && r.Set == set; });
-		return it != m_ReflectionData.UniformBuffers.end() ? &*it : nullptr;
+		return FindBinding(m_ReflectionData.UniformBuffers, binding, set);
 	}
 
 	const ShaderReflectionData::Resource* Pipeline::FindTexture(uint32_t binding, uint32_t set) const
 	{
-		const auto it = std::find_if(m_ReflectionData.Textures.begin(), m_ReflectionData.Textures.end(),
-									 [&](const auto& r)
-									 { return r.Binding == binding && r.Set == set; });
-		return it != m_ReflectionData.Textures.end() ? &*it : nullptr;
+		return FindBinding(m_ReflectionData.Textures, binding, set);
 	}
 
 	const ShaderReflectionData::Resource* Pipeline::FindSampler(uint32_t binding, uint32_t set) const
 	{
-		const auto it = std::find_if(m_ReflectionData.Samplers.begin(), m_ReflectionData.Samplers.end(),
-									 [&](const auto& r)
-									 { return r.Binding == binding && r.Set == set; });
-		return it != m_ReflectionData.Samplers.end() ? &*it : nullptr;
+		return FindBinding(m_ReflectionData.Samplers, binding, set);
 	}
 
 	const ShaderReflectionData::Resource* Pipeline::FindStorageBuffer(uint32_t binding, uint32_t set) const
 	{
-		const auto it = std::find_if(m_ReflectionData.StorageBuffers.begin(), m_ReflectionData.StorageBuffers.end(),
-									 [&](const auto& r)
-									 { return r.Binding == binding && r.Set == set; });
-		return it != m_ReflectionData.StorageBuffers.end() ? &*it : nullptr;
+		return FindBinding(m_ReflectionData.StorageBuffers, binding, set);
 	}
 
 	Pipeline::Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc)

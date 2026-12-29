@@ -7,6 +7,8 @@
 #include "Platform/Metal/Resources/Texture.hpp"
 #include "Platform/Metal/Pipeline/Pipeline.hpp"
 
+#include <algorithm>
+
 namespace Mixture::Metal
 {
 	Device::Device()
@@ -124,7 +126,7 @@ namespace Mixture::Metal
 			OPAL_ERROR("Core/Metal", "Pipeline '{}' has invalid shader stages or device", desc.DebugName);
 			return nullptr;
 		}
-		if ((desc.DepthStencil.stencilTest && !RHI::HasStencil(desc.DepthAttachmentFormat)) || desc.ColorAttachmentFormats.size() > 8 || std::any_of(desc.ColorAttachmentFormats.begin(), desc.ColorAttachmentFormats.end(), [this, &desc](auto format)
+		if ((desc.DepthStencil.stencilTest && !RHI::HasStencil(desc.DepthAttachmentFormat)) || desc.ColorAttachmentFormats.size() > 8 || std::ranges::any_of(desc.ColorAttachmentFormats, [this, &desc](auto format)
 																																					 { return !SupportsFormat(format) || RHI::IsDepthFormat(format) || (desc.Blend.enabled && !RHI::IsBlendable(format)); }) ||
 			(desc.DepthAttachmentFormat != RHI::Format::Undefined && (!SupportsFormat(desc.DepthAttachmentFormat) || !RHI::IsDepthFormat(desc.DepthAttachmentFormat))))
 		{
