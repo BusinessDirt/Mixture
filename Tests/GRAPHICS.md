@@ -147,6 +147,7 @@ fixtures=$(mktemp -d)
 glslc Tests/Shaders/Streams.vert -o "$fixtures/vert.spv"
 glslc Tests/Shaders/Streams.frag -o "$fixtures/frag.spv"
 glslc Tests/Shaders/Increment.comp -o "$fixtures/comp.spv"
+VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
   python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 ```

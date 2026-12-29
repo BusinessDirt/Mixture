@@ -78,7 +78,8 @@ namespace Mixture::Vulkan
                 m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
                 vk::ImageLayout::eUndefined,
                 vk::ImageLayout::eColorAttachmentOptimal,
-                vk::PipelineStageFlagBits::eTopOfPipe,
+                // Chain the layout transition to the image-available wait at color output.
+                vk::PipelineStageFlagBits::eColorAttachmentOutput,
                 vk::PipelineStageFlagBits::eColorAttachmentOutput,
                 vk::AccessFlags(),
                 vk::AccessFlagBits::eColorAttachmentWrite);
