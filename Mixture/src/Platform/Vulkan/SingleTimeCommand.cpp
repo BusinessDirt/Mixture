@@ -6,6 +6,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 
@@ -46,7 +47,7 @@ namespace Mixture::Vulkan
 			~UploadService()
 			{
 				{
-					std::lock_guard<std::mutex> lock(m_Mutex);
+					std::scoped_lock lock(m_Mutex);
 					m_Running = false;
 				}
 				m_Condition.notify_one();
@@ -64,7 +65,7 @@ namespace Mixture::Vulkan
 				request->Cleanup = std::move(cleanup);
 				SingleTimeCommand::Completion completion = request->Completed.get_future().share();
 				{
-					std::lock_guard<std::mutex> lock(m_Mutex);
+					std::scoped_lock lock(m_Mutex);
 					request->Serial = ++m_LastEnqueuedSerial;
 					m_Pending.push_back(std::move(request));
 					++m_Statistics.UploadCount;
@@ -83,7 +84,7 @@ namespace Mixture::Vulkan
 
 			SingleTimeCommand::Statistics GetStatistics()
 			{
-				std::lock_guard<std::mutex> lock(m_Mutex);
+				std::scoped_lock lock(m_Mutex);
 				return m_Statistics;
 			}
 
@@ -121,7 +122,7 @@ namespace Mixture::Vulkan
 						submitInfo.pCommandBuffers = &m_CommandBuffer;
 						m_Device.Submit(m_Queue.GetHandle(), submitInfo, m_Fence);
 						{
-							std::lock_guard<std::mutex> lock(m_Mutex);
+							std::scoped_lock lock(m_Mutex);
 							m_LastSubmittedSerial = batch.back()->Serial;
 						}
 						m_SubmissionCondition.notify_all();
@@ -141,7 +142,7 @@ namespace Mixture::Vulkan
 						const std::exception_ptr error = std::current_exception();
 						OPAL_ERROR("Core/Vulkan", "Batched GPU upload failed.");
 						{
-							std::lock_guard<std::mutex> lock(m_Mutex);
+							std::scoped_lock lock(m_Mutex);
 							m_LastSubmittedSerial = batch.back()->Serial;
 						}
 						m_SubmissionCondition.notify_all();
@@ -176,7 +177,7 @@ namespace Mixture::Vulkan
 
 		UploadService& GetService(Queue& queue)
 		{
-			std::lock_guard<std::mutex> lock(s_ServicesMutex);
+			std::scoped_lock lock(s_ServicesMutex);
 			auto [it, inserted] = s_Services.try_emplace(&queue);
 			if (inserted)
 				it->second = std::make_unique<UploadService>(queue);
@@ -200,7 +201,7 @@ namespace Mixture::Vulkan
 	{
 		UploadService* service = nullptr;
 		{
-			std::lock_guard<std::mutex> lock(s_ServicesMutex);
+			std::scoped_lock lock(s_ServicesMutex);
 			auto it = s_Services.find(&queue);
 			if (it == s_Services.end())
 				return;
@@ -213,7 +214,7 @@ namespace Mixture::Vulkan
 	{
 		std::unique_ptr<UploadService> service;
 		{
-			std::lock_guard<std::mutex> lock(s_ServicesMutex);
+			std::scoped_lock lock(s_ServicesMutex);
 			auto it = s_Services.find(&queue);
 			if (it == s_Services.end())
 				return;
@@ -224,7 +225,7 @@ namespace Mixture::Vulkan
 
 	SingleTimeCommand::Statistics SingleTimeCommand::GetStatistics(Queue& queue)
 	{
-		std::lock_guard<std::mutex> lock(s_ServicesMutex);
+		std::scoped_lock lock(s_ServicesMutex);
 		auto it = s_Services.find(&queue);
 		return it == s_Services.end() ? Statistics{} : it->second->GetStatistics();
 	}
