@@ -228,10 +228,10 @@ namespace Mixture::Vulkan
 
 		auto vkBuffer = static_cast<Buffer*>(buffer);
 
-		vk::Buffer buffers[] = {vkBuffer->GetHandle()};
-		vk::DeviceSize offsets[] = {0};
+		const vk::Buffer handle = vkBuffer->GetHandle();
+		constexpr vk::DeviceSize offset = 0;
 
-		m_CommandContext.graphicsCommandBuffer.bindVertexBuffers(binding, 1, buffers, offsets);
+		m_CommandContext.graphicsCommandBuffer.bindVertexBuffers(binding, 1, &handle, &offset);
 	}
 
 	void CommandList::BindIndexBuffer(RHI::IBuffer* buffer)

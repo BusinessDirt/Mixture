@@ -3,6 +3,7 @@
 
 #include "Platform/Vulkan/Resources/Texture.hpp"
 
+#include <array>
 #include <stdexcept>
 
 namespace Mixture::Vulkan
@@ -81,9 +82,8 @@ namespace Mixture::Vulkan
 		presentInfo.waitSemaphoreCount = 1;
 		presentInfo.pWaitSemaphores = &waitSemaphore;
 
-		vk::SwapchainKHR swapChains[] = {m_Swapchain};
 		presentInfo.swapchainCount = 1;
-		presentInfo.pSwapchains = swapChains;
+		presentInfo.pSwapchains = &m_Swapchain;
 		presentInfo.pImageIndices = &imageIndex;
 
 		vk::Result result;
@@ -145,12 +145,12 @@ namespace Mixture::Vulkan
 		createInfo.imageArrayLayers = 1;								  // Always 1 unless VR (stereoscopic)
 		createInfo.imageUsage = vk::ImageUsageFlagBits::eColorAttachment; // We render directly to it
 		const auto queueFamilies = m_PhysicalDevice->GetQueueFamilies();
-		const uint32_t sharingFamilies[] = {*queueFamilies.Graphics, *queueFamilies.Present};
+		const std::array sharingFamilies{*queueFamilies.Graphics, *queueFamilies.Present};
 		if (queueFamilies.Graphics != queueFamilies.Present)
 		{
 			createInfo.imageSharingMode = vk::SharingMode::eConcurrent;
-			createInfo.queueFamilyIndexCount = 2;
-			createInfo.pQueueFamilyIndices = sharingFamilies;
+			createInfo.queueFamilyIndexCount = static_cast<uint32_t>(sharingFamilies.size());
+			createInfo.pQueueFamilyIndices = sharingFamilies.data();
 		}
 		else
 		{
