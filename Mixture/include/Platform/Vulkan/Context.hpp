@@ -221,6 +221,8 @@ namespace Mixture::Vulkan
 		static Context& Get();
 
 	private:
+        static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+
 		bool RecreateSwapchain(uint32_t width, uint32_t height);
 		bool RecreateSwapchainFromWindow();
 
@@ -239,7 +241,7 @@ namespace Mixture::Vulkan
 		Scope<Semaphores> m_RenderFinishedSemaphores;
 		Scope<Semaphores> m_TransferFinishedSemaphores;
 		Scope<Semaphores> m_ComputeFinishedSemaphores;
-        std::array<RHI::QueueToken, 2> m_InFlight{};
+        std::array<RHI::QueueToken, MAX_FRAMES_IN_FLIGHT> m_InFlight{};
 
 		Scope<DescriptorAllocators> m_DescriptorAllocators;
 		Scope<DescriptorLayoutCache> m_DescriptorLayoutCache;
@@ -247,7 +249,7 @@ namespace Mixture::Vulkan
 		uint32_t m_CurrentFrame = 0;
 		uint32_t m_ImageIndex = 0;
 		bool m_IsFrameStarted = false;
-		std::array<FrameQueueActivity, 2> m_QueueActivity{};
+		std::array<FrameQueueActivity, MAX_FRAMES_IN_FLIGHT> m_QueueActivity{};
 
 		struct PendingTransferUpload
 		{
@@ -256,7 +258,7 @@ namespace Mixture::Vulkan
 		};
 
 		Vector<PendingTransferUpload> m_PendingTransferUploads;
-		std::array<Vector<std::function<void()>>, 2> m_TransferCleanups;
+		std::array<Vector<std::function<void()>>, MAX_FRAMES_IN_FLIGHT> m_TransferCleanups;
 		vk::CommandBuffer m_ActiveTransferCommandBuffer;
 	};
 } // namespace Mixture::Vulkan

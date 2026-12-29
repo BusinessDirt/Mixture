@@ -70,9 +70,17 @@ namespace Mixture::Metal
 		auto* marker = m_CommandQueue->commandBuffer();
 		if (!marker)
 			throw std::runtime_error("Metal could not allocate an idle marker");
-		Submit(*marker);
-		marker->waitUntilCompleted();
-        m_Completion->CheckActive();
+        // A prior callback can cancel token publication while later accepted work is still pending.
+        m_Completion->Drain([&]
+        {
+            marker->commit();
+            marker->waitUntilCompleted();
+            if (marker->status() != MTL::CommandBufferStatusCompleted)
+            {
+                m_Completion->Cancel();
+                throw std::runtime_error("Metal idle marker failed");
+            }
+        });
 	}
 
 	Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,

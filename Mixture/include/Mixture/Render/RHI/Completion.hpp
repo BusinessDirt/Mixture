@@ -74,6 +74,14 @@ namespace Mixture::RHI
             return true;
         }
 
+        /** On callback-based queues, finish already accepted work before surfacing a failed callback. */
+        template<typename DrainNative>
+        void Drain(DrainNative&& drainNative) const
+        {
+            drainNative();
+            CheckActive();
+        }
+
         void Cancel() noexcept { m_Cancelled.store(true); }
 
         void CheckActive() const

@@ -148,6 +148,11 @@ namespace Mixture::Tests
         EXPECT_THROW(device->Submit(*submission), std::invalid_argument);
         device->WaitForIdle();
         EXPECT_TRUE(device->IsComplete(uses));
+        // Idle markers must drain even when the frontier cannot publish another token.
+        auto* next = device->GetCommandQueue()->commandBuffer();
+        ASSERT_NE(next, nullptr);
+        EXPECT_EQ(device->Submit(*next).Value, token.Value + 1);
+        device->WaitForIdle();
 		EXPECT_EQ(submission->status(), MTL::CommandBufferStatusCompleted);
 	}
 

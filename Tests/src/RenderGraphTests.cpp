@@ -1230,6 +1230,23 @@ namespace Mixture::Tests
 
 namespace Mixture::Tests
 {
+    TEST(RenderGraphTests, CancelledCompletionDrainsLaterAcceptedWork)
+    {
+        RHI::CompletionFrontier frontier;
+        frontier.Submit(0, [](RHI::QueueToken) {});
+        bool pending = false;
+        const auto later = frontier.Submit(0, [&](RHI::QueueToken) { pending = true; });
+
+        // The first callback fails after the second submission was accepted.
+        frontier.Cancel();
+        EXPECT_THROW(frontier.Drain([&]
+        {
+            frontier.Signal(later);
+            pending = false;
+        }), std::runtime_error);
+        EXPECT_FALSE(pending);
+    }
+
     TEST(RenderGraphTests, CompletionFrontier)
     {
         RHI::CompletionFrontier frontier;
