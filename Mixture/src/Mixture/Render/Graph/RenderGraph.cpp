@@ -722,7 +722,7 @@ namespace Mixture
 					uint32_t height = renderingInfo.RenderAreaHeight;
 
 					cmdList->BeginRendering(renderingInfo);
-					cmdList->SetViewport(0, 0, (float)width, (float)height);
+					cmdList->SetViewport(0, 0, static_cast<float>(width), static_cast<float>(height));
 					cmdList->SetScissor(0, 0, width, height);
 
 					pass.Execute(m_Registry, cmdList); // Draw commands happen here
