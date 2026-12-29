@@ -40,10 +40,7 @@ namespace Mixture
 			AssetManager::Get().SetAssetRoot(IAssetFileResolver::DefaultRoot());
 			AssetManager::Get().SetGraphicsAPI(appDescription.API);
 
-			auto props = WindowProps();
-			props.Title = appDescription.Name;
-			props.Width = appDescription.Width;
-			props.Height = appDescription.Height;
+			const WindowProps props(appDescription.Name, appDescription.Width, appDescription.Height);
 
 			m_Window = CreateScope<Window>(props);
 			m_Window->SetEventCallback(OPAL_BIND_EVENT_FN(OnEvent));
