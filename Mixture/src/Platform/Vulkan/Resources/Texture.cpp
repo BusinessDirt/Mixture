@@ -74,7 +74,7 @@ namespace Mixture::Vulkan
 			}
 			const ResourceStateMapping finalMapping = MapResourceState(finalState);
 			Context::Get().EnqueueTransferUpload(
-				[stagingBuffer, destinationImage, width = m_Width, height = m_Height, aspect, finalMapping](vk::CommandBuffer cmd)
+				[stagingBuffer, destinationImage, width = m_Width, height = m_Height, aspect, finalMapping](vk::CommandBuffer cmd) -> void
 				{
 					vk::ImageMemoryBarrier barrier{};
 					barrier.oldLayout = vk::ImageLayout::eUndefined;
@@ -108,14 +108,14 @@ namespace Mixture::Vulkan
 					cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, finalMapping.Stages,
 										vk::DependencyFlags(), 0, nullptr, 0, nullptr, 1, &barrier);
 				},
-				[allocator, stagingBuffer, stagingAllocation]()
+				[allocator, stagingBuffer, stagingAllocation]() -> void
 				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAllocation); });
 		}
 	}
 
 	Texture::Texture(Ref<Device> device, vk::Format format, vk::Image image, vk::ImageView imageView,
 					 uint32_t width, uint32_t height)
-		: m_Device(std::move(device)), m_Format(EnumMapper::MapFormat(format)), m_Image(image), m_ImageView(imageView), m_Width(width), m_Height(height), m_OwnsImage(false)
+		: m_Device(std::move(device)), m_Format(EnumMapper::MapFormat(format)), m_Image(image), m_ImageView(imageView), m_Width(width), m_Height(height)
 	{
 		if (!m_Device || !m_Image || !m_ImageView || width == 0 || height == 0)
 			throw std::invalid_argument("Swapchain texture wrapper requires valid device, image, view, and dimensions");
@@ -236,7 +236,7 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	vk::DescriptorImageInfo Texture::GetDescriptorInfo() const
+	auto Texture::GetDescriptorInfo() const -> vk::DescriptorImageInfo
 	{
 		vk::DescriptorImageInfo info;
 		info.imageLayout = RHI::HasUsage(m_Usage, RHI::TextureUsage::Storage)

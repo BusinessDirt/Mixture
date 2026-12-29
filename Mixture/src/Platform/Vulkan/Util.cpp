@@ -3,7 +3,7 @@
 
 #include <charconv>
 
-std::optional<uint32_t> Mixture::Vulkan::ParseVulkanVersion(std::string_view value)
+auto Mixture::Vulkan::ParseVulkanVersion(std::string_view value) -> std::optional<uint32_t>
 {
 	uint32_t major = 0;
 	uint32_t minor = 0;
@@ -18,7 +18,7 @@ std::optional<uint32_t> Mixture::Vulkan::ParseVulkanVersion(std::string_view val
 		return std::nullopt;
 	}
 
-	const auto parse = [](std::string_view text, uint32_t& result)
+	const auto parse = [](std::string_view text, uint32_t& result) -> bool
 	{
 		const auto [end, error] =
 			std::from_chars(text.data(), text.data() + text.size(), result);

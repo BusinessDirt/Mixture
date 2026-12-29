@@ -93,13 +93,13 @@ namespace Mixture::Vulkan
 
 			const vk::Buffer destination = m_Buffer;
 			Context::Get().EnqueueTransferUpload(
-				[stagingBuffer, destination, size = desc.Size](vk::CommandBuffer cmd)
+				[stagingBuffer, destination, size = desc.Size](vk::CommandBuffer cmd) -> void
 				{
 					vk::BufferCopy copyRegion;
 					copyRegion.size = size;
 					cmd.copyBuffer(stagingBuffer, destination, 1, &copyRegion);
 				},
-				[allocator, stagingBuffer, stagingAlloc]()
+				[allocator, stagingBuffer, stagingAlloc]() -> void
 				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc); });
 		}
 	}

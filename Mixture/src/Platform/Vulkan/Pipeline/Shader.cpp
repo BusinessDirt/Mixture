@@ -5,6 +5,7 @@
 
 #include <stdexcept>
 #include <cstring>
+#include <utility>
 
 namespace Mixture::Vulkan
 {
@@ -24,8 +25,8 @@ namespace Mixture::Vulkan
 	}
 
 	Shader::Shader(Ref<Device> device, const void* data, size_t size, RHI::ShaderStage stage,
-				   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
-		: m_Device(std::move(device)), m_Stage(stage), m_Identity(identity), m_ReflectionData(reflection)
+				   RHI::ShaderIdentity identity, ShaderReflectionData reflection)
+		: m_Device(std::move(device)), m_Stage(stage), m_Identity(identity), m_ReflectionData(std::move(reflection))
 	{
 		if (!m_Device)
 		{
@@ -65,7 +66,7 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	vk::PipelineShaderStageCreateInfo Shader::CreateInfo()
+	auto Shader::CreateInfo() -> vk::PipelineShaderStageCreateInfo
 	{
 		vk::ShaderStageFlagBits vkStage = EnumMapper::MapShaderStage(m_Stage);
 		vk::PipelineShaderStageCreateInfo createInfo;

@@ -3,12 +3,12 @@
 
 namespace Mixture::Vulkan
 {
-	DescriptorBuilder DescriptorBuilder::Begin(DescriptorAllocator* allocator, DescriptorLayoutCache* cache)
+	auto DescriptorBuilder::Begin(DescriptorAllocator* allocator, DescriptorLayoutCache* cache) -> DescriptorBuilder
 	{
-		return DescriptorBuilder(allocator, cache);
+		return {allocator, cache};
 	}
 
-	DescriptorBuilder& DescriptorBuilder::BindBuffer(uint32_t binding, const vk::DescriptorBufferInfo& bufferInfo, vk::DescriptorType type, vk::ShaderStageFlags stageFlags)
+	auto DescriptorBuilder::BindBuffer(uint32_t binding, const vk::DescriptorBufferInfo& bufferInfo, vk::DescriptorType type, vk::ShaderStageFlags stageFlags) -> DescriptorBuilder&
 	{
 		vk::WriteDescriptorSet write;
 		write.dstBinding = binding;
@@ -28,7 +28,7 @@ namespace Mixture::Vulkan
 		return *this;
 	}
 
-	DescriptorBuilder& DescriptorBuilder::BindImage(uint32_t binding, const vk::DescriptorImageInfo& imageInfo, vk::DescriptorType type, vk::ShaderStageFlags stageFlags)
+	auto DescriptorBuilder::BindImage(uint32_t binding, const vk::DescriptorImageInfo& imageInfo, vk::DescriptorType type, vk::ShaderStageFlags stageFlags) -> DescriptorBuilder&
 	{
 		vk::WriteDescriptorSet write;
 		write.dstBinding = binding;
@@ -48,7 +48,7 @@ namespace Mixture::Vulkan
 		return *this;
 	}
 
-	bool DescriptorBuilder::Build(vk::DescriptorSet& outSet, vk::DescriptorSetLayout& outLayout)
+	auto DescriptorBuilder::Build(vk::DescriptorSet& outSet, vk::DescriptorSetLayout& outLayout) -> bool
 	{
 		// Create Layout Info
 		vk::DescriptorSetLayoutCreateInfo layoutInfo;
@@ -61,7 +61,7 @@ namespace Mixture::Vulkan
 		return BuildWithLayout(outSet, outLayout);
 	}
 
-	bool DescriptorBuilder::BuildWithLayout(vk::DescriptorSet& outSet, vk::DescriptorSetLayout layout)
+	auto DescriptorBuilder::BuildWithLayout(vk::DescriptorSet& outSet, vk::DescriptorSetLayout layout) -> bool
 	{
 		bool success = m_Allocator->Allocate(layout, outSet);
 		if (!success)

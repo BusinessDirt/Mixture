@@ -345,7 +345,7 @@ namespace Mixture::Vulkan
 		m_CommandContext.graphicsCommandBuffer.drawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 	}
 
-	bool CommandList::FlushDescriptors()
+	auto CommandList::FlushDescriptors() -> bool
 	{
 		if (!m_DescriptorsDirty)
 			return true;

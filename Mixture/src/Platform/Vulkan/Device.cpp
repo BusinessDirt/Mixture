@@ -122,13 +122,13 @@ namespace Mixture::Vulkan
 		queue.submit(submitInfo, fence);
 	}
 
-	Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
-										   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
+	auto Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
+										   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection) -> Ref<RHI::IShader>
 	{
 		return CreateRef<Shader>(shared_from_this(), data, size, stage, identity, reflection);
 	}
 
-	Ref<RHI::IBuffer> Device::CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte> initialData)
+	auto Device::CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte> initialData) -> Ref<RHI::IBuffer>
 	{
 		if (!RHI::IsBufferUploadValid(desc, initialData))
 		{
@@ -138,7 +138,7 @@ namespace Mixture::Vulkan
 		return CreateRef<Buffer>(shared_from_this(), desc, initialData);
 	}
 
-	uint32_t Device::AttachmentSamples(RHI::Format format) const
+	auto Device::AttachmentSamples(RHI::Format format) const -> uint32_t
 	{
 		const auto native = EnumMapper::MapFormat(format);
 		if (native == vk::Format::eUndefined)
@@ -151,7 +151,7 @@ namespace Mixture::Vulkan
 		return result == vk::Result::eSuccess ? static_cast<uint32_t>(properties.sampleCounts) : 0;
 	}
 
-	Ref<RHI::ITexture> Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData)
+	auto Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData) -> Ref<RHI::ITexture>
 	{
 		if (!RHI::IsTextureUploadValid(desc, initialData) || (desc.Samples > 1 && !(AttachmentSamples(desc.PixelFormat) & desc.Samples)))
 		{
@@ -161,7 +161,7 @@ namespace Mixture::Vulkan
 		return CreateRef<Texture>(shared_from_this(), desc, initialData);
 	}
 
-	Ref<RHI::IPipeline> Device::CreatePipeline(const RHI::PipelineDesc& desc)
+	auto Device::CreatePipeline(const RHI::PipelineDesc& desc) -> Ref<RHI::IPipeline>
 	{
 		if (!desc.Samples || ChooseSamples(desc.Samples, desc.ColorAttachmentFormats, desc.DepthAttachmentFormat) != desc.Samples)
 		{

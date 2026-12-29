@@ -11,7 +11,7 @@ namespace Mixture::Vulkan
 {
 	namespace
 	{
-		std::string VulkanVersionToString(uint32_t version)
+		auto VulkanVersionToString(uint32_t version) -> std::string
 		{
 			std::stringstream ss;
 			ss << VK_API_VERSION_MAJOR(version) << "."
@@ -36,30 +36,30 @@ namespace Mixture::Vulkan
 		OPAL_INFO("Core/Vulkan", " - Driver Version: {}", VulkanVersionToString(m_Properties.driverVersion));
 	}
 
-	std::string_view PhysicalDevice::GetDeviceName() const
+	auto PhysicalDevice::GetDeviceName() const -> std::string_view
 	{
 		return std::string_view(m_Properties.deviceName);
 	}
 
-	bool PhysicalDevice::HasRequiredExtensions(const Vector<vk::ExtensionProperties>& extensions)
+	auto PhysicalDevice::HasRequiredExtensions(const Vector<vk::ExtensionProperties>& extensions) -> bool
 	{
-		return std::ranges::any_of(extensions, [](const vk::ExtensionProperties& extension)
+		return std::ranges::any_of(extensions, [](const vk::ExtensionProperties& extension) -> bool
 						   { return std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0; });
 	}
 
-	bool PhysicalDevice::HasRequiredFeatures(
-		bool samplerAnisotropy, bool dynamicRendering, bool bufferDeviceAddress)
+	auto PhysicalDevice::HasRequiredFeatures(
+		bool samplerAnisotropy, bool dynamicRendering, bool bufferDeviceAddress) -> bool
 	{
 		return samplerAnisotropy && dynamicRendering && bufferDeviceAddress;
 	}
 
-	bool PhysicalDevice::HasUsableSurface(const Vector<vk::SurfaceFormatKHR>& formats,
-										  const Vector<vk::PresentModeKHR>& presentModes)
+	auto PhysicalDevice::HasUsableSurface(const Vector<vk::SurfaceFormatKHR>& formats,
+										  const Vector<vk::PresentModeKHR>& presentModes) -> bool
 	{
 		return !formats.empty() && !presentModes.empty();
 	}
 
-	vk::PhysicalDevice PhysicalDevice::SelectBestDevice(const Vector<vk::PhysicalDevice>& devices)
+	auto PhysicalDevice::SelectBestDevice(const Vector<vk::PhysicalDevice>& devices) -> vk::PhysicalDevice
 	{
 		vk::PhysicalDevice bestDevice = nullptr;
 		int bestScore = -1;
@@ -80,7 +80,7 @@ namespace Mixture::Vulkan
 		return bestDevice;
 	}
 
-	int PhysicalDevice::RateDeviceSuitability(vk::PhysicalDevice device)
+	auto PhysicalDevice::RateDeviceSuitability(vk::PhysicalDevice device) -> int
 	{
 		auto props = device.getProperties();
 		vk::PhysicalDeviceBufferDeviceAddressFeatures bufferDeviceAddressFeatures;
@@ -123,7 +123,7 @@ namespace Mixture::Vulkan
 		return score;
 	}
 
-	QueueFamilyIndices PhysicalDevice::FindQueueFamilies(vk::PhysicalDevice device)
+	auto PhysicalDevice::FindQueueFamilies(vk::PhysicalDevice device) -> QueueFamilyIndices
 	{
 		QueueFamilyIndices indices;
 		Vector<vk::QueueFamilyProperties> queueFamilies = device.getQueueFamilyProperties();

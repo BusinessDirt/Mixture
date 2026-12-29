@@ -28,7 +28,7 @@ namespace Mixture::Vulkan
 	static Context* s_Instance = nullptr;
 	static const int MAX_FRAMES_IN_FLIGHT = 2;
 
-	Context& Context::Get()
+	auto Context::Get() -> Context&
 	{
 		if (!s_Instance)
 			throw std::logic_error("No Vulkan context exists");
@@ -82,12 +82,12 @@ namespace Mixture::Vulkan
 		s_Instance = nullptr;
 	}
 
-	DescriptorAllocator* Context::GetCurrentDescriptorAllocator() const
+	auto Context::GetCurrentDescriptorAllocator() const -> DescriptorAllocator*
 	{
 		return m_DescriptorAllocators->Get(m_CurrentFrame);
 	}
 
-	DescriptorLayoutCache* Context::GetDescriptorLayoutCache() const
+	auto Context::GetDescriptorLayoutCache() const -> DescriptorLayoutCache*
 	{
 		return m_DescriptorLayoutCache.get();
 	}
@@ -101,7 +101,7 @@ namespace Mixture::Vulkan
 			m_QueueActivity[m_CurrentFrame].Transfer = true;
 			return;
 		}
-		m_PendingTransferUploads.push_back({std::move(record), std::move(cleanup)});
+		m_PendingTransferUploads.push_back({.Record = std::move(record), .Cleanup = std::move(cleanup)});
 	}
 
 	void Context::BeginTransferUploads(vk::CommandBuffer commandBuffer)
@@ -121,17 +121,17 @@ namespace Mixture::Vulkan
 		m_ActiveTransferCommandBuffer = nullptr;
 	}
 
-	uint32_t Context::GetSwapchainWidth() const
+	auto Context::GetSwapchainWidth() const -> uint32_t
 	{
 		return m_Swapchain->GetExtent().width;
 	}
 
-	uint32_t Context::GetSwapchainHeight() const
+	auto Context::GetSwapchainHeight() const -> uint32_t
 	{
 		return m_Swapchain->GetExtent().height;
 	}
 
-	RHI::IGraphicsDevice& Context::GetDevice() const
+	auto Context::GetDevice() const -> RHI::IGraphicsDevice&
 	{
 		return *m_Device;
 	}
@@ -141,7 +141,7 @@ namespace Mixture::Vulkan
 		RecreateSwapchain(width, height);
 	}
 
-	bool Context::RecreateSwapchain(uint32_t width, uint32_t height)
+	auto Context::RecreateSwapchain(uint32_t width, uint32_t height) -> bool
 	{
 		if (!m_Swapchain || width == 0 || height == 0)
 			return false;
@@ -152,7 +152,7 @@ namespace Mixture::Vulkan
 		return true;
 	}
 
-	bool Context::RecreateSwapchainFromWindow()
+	auto Context::RecreateSwapchainFromWindow() -> bool
 	{
 		int width = 0;
 		int height = 0;
@@ -162,7 +162,7 @@ namespace Mixture::Vulkan
 		return RecreateSwapchain(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 	}
 
-	RHI::ITexture* Context::BeginFrame()
+	auto Context::BeginFrame() -> RHI::ITexture*
 	{
 		if (m_IsFrameStarted)
 		{
@@ -226,12 +226,12 @@ namespace Mixture::Vulkan
 		if (plan.WaitForTransfer)
 		{
 			waitSemaphores.push_back(m_TransferFinishedSemaphores->Get(m_CurrentFrame));
-			waitStages.push_back(vk::PipelineStageFlagBits::eAllCommands);
+			waitStages.emplace_back(vk::PipelineStageFlagBits::eAllCommands);
 		}
 		if (plan.WaitForCompute)
 		{
 			waitSemaphores.push_back(m_ComputeFinishedSemaphores->Get(m_CurrentFrame));
-			waitStages.push_back(vk::PipelineStageFlagBits::eVertexInput);
+			waitStages.emplace_back(vk::PipelineStageFlagBits::eVertexInput);
 		}
 
 		m_GraphicsQueue->Submit(m_CurrentFrame, {m_RenderFinishedSemaphores->Get(m_ImageIndex)},
@@ -248,14 +248,14 @@ namespace Mixture::Vulkan
 		m_IsFrameStarted = false;
 	}
 
-	Scope<RHI::ICommandList> Context::GetCommandBuffer()
+	auto Context::GetCommandBuffer() -> Scope<RHI::ICommandList>
 	{
 		return CreateScope<CommandList>(
 			FrameCommandContext{
-				m_GraphicsQueue->GetBuffer(m_CurrentFrame),
-				m_TransferQueue->GetBuffer(m_CurrentFrame),
-				m_ComputeQueue->GetBuffer(m_CurrentFrame),
-				&m_QueueActivity[m_CurrentFrame],
+				.graphicsCommandBuffer = m_GraphicsQueue->GetBuffer(m_CurrentFrame),
+				.transferCommandBuffer = m_TransferQueue->GetBuffer(m_CurrentFrame),
+				.computeCommandBuffer = m_ComputeQueue->GetBuffer(m_CurrentFrame),
+				.Activity = &m_QueueActivity[m_CurrentFrame],
 			},
 			m_Swapchain->GetImages()[m_ImageIndex]);
 	}

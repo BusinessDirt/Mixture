@@ -68,7 +68,7 @@ namespace Mixture::Vulkan
 			initInfo.UseDynamicRendering = true;
 			initInfo.PipelineInfoMain.PipelineRenderingCreateInfo = m_PipelineInfo;
 			initInfo.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
-			initInfo.CheckVkResultFn = [](VkResult result)
+			initInfo.CheckVkResultFn = [](VkResult result) -> void
 			{
 				if (result < VK_SUCCESS)
 					OPAL_ERROR("Core/ImGui", "Vulkan backend error: {}", static_cast<int>(result));
@@ -147,7 +147,7 @@ namespace Mixture::Vulkan
 		ImGui_ImplVulkan_RenderDrawData(drawData, vulkanCommandList->GetGraphicsCommandBuffer());
 	}
 
-	void* ImGuiContext::GetTextureID(RHI::ITexture* texture) const
+	auto ImGuiContext::GetTextureID(RHI::ITexture* texture) const -> void*
 	{
 		if (!texture)
 			return nullptr;

@@ -57,8 +57,8 @@ namespace Mixture::Vulkan
 				m_Device.GetHandle().destroyCommandPool(m_CommandPool);
 			}
 
-			SingleTimeCommand::Completion Enqueue(std::function<void(vk::CommandBuffer)> record,
-												  std::function<void()> cleanup)
+			auto Enqueue(std::function<void(vk::CommandBuffer)> record,
+												  std::function<void()> cleanup) -> SingleTimeCommand::Completion
 			{
 				auto request = std::make_shared<UploadRequest>();
 				request->Record = std::move(record);
@@ -78,11 +78,11 @@ namespace Mixture::Vulkan
 			{
 				std::unique_lock<std::mutex> lock(m_Mutex);
 				const uint64_t targetSerial = m_LastEnqueuedSerial;
-				m_SubmissionCondition.wait(lock, [this, targetSerial]
+				m_SubmissionCondition.wait(lock, [this, targetSerial]() -> bool
 										   { return m_LastSubmittedSerial >= targetSerial; });
 			}
 
-			SingleTimeCommand::Statistics GetStatistics()
+			auto GetStatistics() -> SingleTimeCommand::Statistics
 			{
 				std::scoped_lock lock(m_Mutex);
 				return m_Statistics;
@@ -97,7 +97,7 @@ namespace Mixture::Vulkan
 					std::deque<std::shared_ptr<UploadRequest>> batch;
 					{
 						std::unique_lock<std::mutex> lock(m_Mutex);
-						m_Condition.wait(lock, [this]
+						m_Condition.wait(lock, [this]() -> bool
 										 { return !m_Pending.empty() || !m_Running; });
 						if (m_Pending.empty() && !m_Running)
 							break;
@@ -175,7 +175,7 @@ namespace Mixture::Vulkan
 		std::mutex s_ServicesMutex;
 		std::unordered_map<Queue*, std::unique_ptr<UploadService>> s_Services;
 
-		UploadService& GetService(Queue& queue)
+		auto GetService(Queue& queue) -> UploadService&
 		{
 			std::scoped_lock lock(s_ServicesMutex);
 			auto [it, inserted] = s_Services.try_emplace(&queue);
@@ -185,14 +185,14 @@ namespace Mixture::Vulkan
 		}
 	} // namespace
 
-	SingleTimeCommand::Completion SingleTimeCommand::Submit(
-		const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup)
+	auto SingleTimeCommand::Submit(
+		const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup) -> SingleTimeCommand::Completion
 	{
 		return Submit(Context::Get().GetGraphicsQueue(), action, std::move(cleanup));
 	}
 
-	SingleTimeCommand::Completion SingleTimeCommand::Submit(Queue& queue,
-															const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup)
+	auto SingleTimeCommand::Submit(Queue& queue,
+															const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup) -> SingleTimeCommand::Completion
 	{
 		return GetService(queue).Enqueue(action, std::move(cleanup));
 	}
@@ -223,7 +223,7 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	SingleTimeCommand::Statistics SingleTimeCommand::GetStatistics(Queue& queue)
+	auto SingleTimeCommand::GetStatistics(Queue& queue) -> SingleTimeCommand::Statistics
 	{
 		std::scoped_lock lock(s_ServicesMutex);
 		auto it = s_Services.find(&queue);

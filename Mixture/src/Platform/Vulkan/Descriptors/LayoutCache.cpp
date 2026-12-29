@@ -21,7 +21,7 @@ namespace Mixture::Vulkan
 		m_LayoutCache.clear();
 	}
 
-	vk::DescriptorSetLayout DescriptorLayoutCache::CreateDescriptorLayout(vk::DescriptorSetLayoutCreateInfo* info)
+	auto DescriptorLayoutCache::CreateDescriptorLayout(vk::DescriptorSetLayoutCreateInfo* info) -> vk::DescriptorSetLayout
 	{
 		DescriptorLayoutInfo layoutInfo;
 		const std::span bindings(info->pBindings, info->bindingCount);
@@ -56,7 +56,7 @@ namespace Mixture::Vulkan
 		return layout;
 	}
 
-	bool DescriptorLayoutCache::DescriptorLayoutInfo::operator==(const DescriptorLayoutInfo& other) const
+	auto DescriptorLayoutCache::DescriptorLayoutInfo::operator==(const DescriptorLayoutInfo& other) const -> bool
 	{
 		if (other.Bindings.size() != Bindings.size())
 			return false;
@@ -75,7 +75,7 @@ namespace Mixture::Vulkan
 		return true;
 	}
 
-	size_t DescriptorLayoutCache::DescriptorLayoutInfo::Hash() const
+	auto DescriptorLayoutCache::DescriptorLayoutInfo::Hash() const -> size_t
 	{
 		std::size_t seed = 0;
 		for (const auto& b : Bindings)

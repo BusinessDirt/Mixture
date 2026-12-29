@@ -8,7 +8,7 @@ namespace Mixture::Vulkan
 	Surface::Surface(Instance& instance, void* windowHandle)
 		: m_Instance(&instance)
 	{
-		GLFWwindow* window = static_cast<GLFWwindow*>(windowHandle);
+		auto* window = static_cast<GLFWwindow*>(windowHandle);
 
 		VkSurfaceKHR rawSurface;
 		if (glfwCreateWindowSurface(m_Instance->GetHandle(), window, nullptr, &rawSurface) != VK_SUCCESS)
