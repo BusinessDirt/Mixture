@@ -3,6 +3,7 @@
 
 #if defined(OPAL_PLATFORM_DARWIN)
 #include <mach-o/dyld.h>
+#include <array>
 #include <climits>
 #endif
 
@@ -59,11 +60,11 @@ namespace Mixture
 #if defined(OPAL_PLATFORM_DARWIN)
 		if (!std::filesystem::is_directory(local))
 		{
-			char path[PATH_MAX];
-			uint32_t size = sizeof(path);
-			if (_NSGetExecutablePath(path, &size) == 0)
+			std::array<char, PATH_MAX> path;
+			uint32_t size = path.size();
+			if (_NSGetExecutablePath(path.data(), &size) == 0)
 			{
-				const auto executable = std::filesystem::weakly_canonical(path);
+				const auto executable = std::filesystem::weakly_canonical(path.data());
 				return executable.parent_path().parent_path() / "Resources" / "Assets";
 			}
 		}
