@@ -124,6 +124,8 @@ namespace Mixture::Vulkan
 
 		// Memory Management
 		VmaAllocation m_Allocation = nullptr;
+        // Shared only while a staged upload can be replayed or is in flight.
+        Ref<VmaAllocation_T> m_UploadDestination;
 		bool m_OwnsImage = false; // <--- The Critical Flag
 	};
 

@@ -153,10 +153,10 @@ namespace Mixture
 
 			m_RenderGraph->Clear();
 
-			if (RHI::ITexture* backbufferTex = m_Context->BeginFrame())
+			if (auto frame = m_Context->Acquire())
 			{
 				Timer renderTimer{};
-				m_RenderGraph->ImportResource("SwapchainBackbuffer", backbufferTex);
+				m_RenderGraph->ImportResource("SwapchainBackbuffer", frame->Image());
 				m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
 				if (m_ImGuiContext)
@@ -178,16 +178,16 @@ namespace Mixture
 
 				m_Stats.ResetFrameStats();
                 Timer recordingTimer{};
-				if (auto commandList = m_Context->GetCommandBuffer())
-				{
-					commandList->SetStats(m_Stats);
-					commandList->Begin();
-					m_RenderGraph->Execute(commandList.get(), m_Context.get());
-					commandList->End();
-				}
-
+                auto commandList = m_Context->GetCommandBuffer();
+                if (!commandList)
+                    throw std::runtime_error("Graphics context could not create a command list");
+                commandList->SetStats(m_Stats);
+                commandList->Begin();
+                m_RenderGraph->Execute(commandList.get(), m_Context.get());
+                commandList->End();
                 m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), m_Context->FrameWaitMilliseconds());
-				m_Context->EndFrame();
+                m_Context->Submit(*commandList);
+                m_Context->Present(std::move(*frame));
                 const double gpu = m_Context->LastGpuMilliseconds();
                 m_Stats.RecordSubmission(m_Context->SubmissionMilliseconds(), gpu > 0 ? std::optional(gpu) : std::nullopt);
 				m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());

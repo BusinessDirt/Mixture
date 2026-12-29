@@ -117,7 +117,10 @@ namespace Mixture::RHI
 		/**
 		 * Virtual destructor.
 		 */
-		virtual ~ICommandList() = default;
+		virtual ~ICommandList();
+        ICommandList() = default;
+        ICommandList(const ICommandList&) = delete;
+        ICommandList& operator=(const ICommandList&) = delete;
 
 		/** The frame owner outlives this list. Standalone lists use the legacy collector. */
 		void SetStats(RenderStats& stats)
@@ -273,7 +276,18 @@ namespace Mixture::RHI
 		 */
 		virtual void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) = 0;
 
-	private:
-		RenderStats* m_Stats = nullptr;
+    protected:
+        void BeginRecording();
+        void RequireRecording() const;
+        void FinishRecording();
+        /** Close any live native encoder before an unsubmitted frame is discarded. */
+        virtual void DiscardRecording() noexcept {}
+
+    private:
+        friend class IGraphicsContext;
+        enum class State { Standalone, Ready, Recording, Ended, Retired };
+        State m_State = State::Standalone;
+        class IGraphicsContext* m_Owner = nullptr;
+        RenderStats* m_Stats = nullptr;
 	};
 } // namespace Mixture::RHI

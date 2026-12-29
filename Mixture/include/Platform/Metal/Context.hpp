@@ -46,25 +46,6 @@ namespace Mixture::Metal
 		void OnResize(uint32_t width, uint32_t height) override;
 
 		/**
-		 * @brief Begins the frame and acquires the next image.
-		 *
-		 * @return RHI::ITexture* The backbuffer texture.
-		 */
-		RHI::ITexture* BeginFrame() override;
-
-		/**
-		 * @brief Ends the frame and presents the image.
-		 */
-		void EndFrame() override;
-
-		/**
-		 * @brief Gets a command buffer for the current frame.
-		 *
-		 * @return Scope<RHI::ICommandList> The command buffer.
-		 */
-		Scope<RHI::ICommandList> GetCommandBuffer() override;
-
-		/**
 		 * @brief Gets the swapchain width.
 		 *
 		 * @return uint32_t The width.
@@ -112,7 +93,14 @@ namespace Mixture::Metal
 		 */
 		static Context& Get();
 
-	private:
+    private:
+        void PrepareSlot() override;
+        RHI::ITexture* AcquireImage() override;
+        Scope<RHI::ICommandList> CreateList() override;
+        RHI::QueueToken SubmitList(bool presenting) override;
+        void PresentImage() override;
+        void ReleaseFrame(bool presented) noexcept override;
+
 		Ref<Device> m_Device;
 		Scope<Swapchain> m_Swapchain;
 		NS::SharedPtr<NS::AutoreleasePool> m_FramePool;

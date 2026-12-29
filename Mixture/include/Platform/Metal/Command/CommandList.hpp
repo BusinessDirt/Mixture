@@ -66,7 +66,8 @@ namespace Mixture::Metal
 		}
 
 	private:
-		Device* m_Device = nullptr;
+		void DiscardRecording() noexcept override { EndRendering(); }
+        Device* m_Device = nullptr;
 		MTL::CommandBuffer* m_CommandBuffer = nullptr;
 		MTL::RenderCommandEncoder* m_Encoder = nullptr;
 		MTL::Buffer* m_IndexBuffer = nullptr;

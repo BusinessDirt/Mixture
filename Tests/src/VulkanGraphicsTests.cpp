@@ -59,7 +59,44 @@ namespace Mixture::Tests
         device.WaitForIdle();
         EXPECT_TRUE(device.IsComplete(uses));
 
-		ShaderReflectionData reflection;
+        // Unsubmitted recordings can be discarded with queued transfer copies.
+        // A subsequent retry must not refer to a destroyed native destination.
+        {
+            auto abandoned = context.GetCommandBuffer();
+            abandoned->Begin();
+            std::array<std::byte, 4> data{};
+            auto upload = device.CreateBuffer({.Size = data.size()}, data);
+            ASSERT_TRUE(upload);
+            abandoned->End();
+            abandoned.reset();
+            EXPECT_FALSE(context.CompletedFrameSlot());
+        }
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            auto abandoned = context.Acquire();
+            ASSERT_TRUE(abandoned);
+            if (i % 2)
+            {
+                auto list = context.GetCommandBuffer();
+                list->Begin();
+                list->End();
+                EXPECT_NE(context.Submit(*list).Value, 0u);
+            }
+            abandoned.reset();
+            EXPECT_FALSE(context.CompletedFrameSlot());
+            if (i == 0)
+                context.OnResize(64, 64);
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            auto list = context.GetCommandBuffer();
+            list->Begin();
+            list->End();
+            EXPECT_NE(context.Submit(*list).Value, 0u);
+            context.Present(std::move(*frame));
+            EXPECT_EQ(frame->Image(), nullptr);
+        }
+
+        ShaderReflectionData reflection;
 		reflection.EntryPoints[RHI::ShaderStage::Vertex] = "main";
 		reflection.EntryPoints[RHI::ShaderStage::Fragment] = "main";
 		reflection.InputAttributes = {{"position", 0, RHI::Format::R32G32_FLOAT, 8, 0},
@@ -111,7 +148,7 @@ namespace Mixture::Tests
 		ASSERT_NE(mapped.pMappedData, nullptr);
 		CheckMaskedDraw(device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
 						{
-            ASSERT_NE(context.BeginFrame(), nullptr);
+            // This readback pass has no presentation dependency.
             RenderStats stats;
             auto list = context.GetCommandBuffer();
             list->SetStats(stats);
@@ -140,7 +177,7 @@ namespace Mixture::Tests
             vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
             cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
             list->End();
-            context.EndFrame();
+            EXPECT_NE(context.Submit(*list).Value, 0u);
             device.WaitForIdle();
             ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, sizeof(pixels)), VK_SUCCESS);
             std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels)); });

@@ -94,21 +94,26 @@ namespace Mixture::Vulkan
 			}
 
 			const vk::Buffer destination = m_Buffer;
-			Context::Get().EnqueueTransferUpload(
+			m_UploadDestination = Ref<VmaAllocation_T>(m_Allocation,
+                [allocator, handle = m_Buffer](VmaAllocation allocation)
+                {
+                    vmaDestroyBuffer(allocator, handle, allocation);
+                });
+            Context::Get().EnqueueTransferUpload(
 				[stagingBuffer, destination, size = desc.Size](vk::CommandBuffer cmd)
 				{
 					vk::BufferCopy copyRegion;
 					copyRegion.size = size;
 					cmd.copyBuffer(stagingBuffer, destination, 1, &copyRegion);
 				},
-				[allocator, stagingBuffer, stagingAlloc]()
+				[destinationLifetime = m_UploadDestination, allocator, stagingBuffer, stagingAlloc]()
 				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAlloc); });
 		}
 	}
 
 	Buffer::~Buffer()
 	{
-		if (m_Buffer)
+		if (m_Buffer && !m_UploadDestination)
 		{
 			vmaDestroyBuffer(m_Device->GetAllocator(), m_Buffer, m_Allocation);
 		}

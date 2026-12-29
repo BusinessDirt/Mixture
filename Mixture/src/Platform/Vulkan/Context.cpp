@@ -36,7 +36,8 @@ namespace Mixture::Vulkan
 
 	Context::Context(const ApplicationDescription& appDescription, void* windowHandle)
 	{
-		s_Instance = this;
+		m_WindowHandle = windowHandle;
+        s_Instance = this;
 		try
 		{
 			m_Instance = CreateRef<Instance>(appDescription);
@@ -72,6 +73,14 @@ namespace Mixture::Vulkan
 	{
         try
         {
+            ConsumeAcquisition();
+        }
+        catch (const std::exception& error)
+        {
+            OPAL_ERROR("Core/Vulkan", "Unable to consume acquisition during teardown: {}", error.what());
+        }
+        try
+        {
             m_Device->WaitForIdle();
         }
         catch (const std::exception& error)
@@ -99,27 +108,25 @@ namespace Mixture::Vulkan
 
 	void Context::EnqueueTransferUpload(std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup)
 	{
-		if (m_ActiveTransferCommandBuffer)
-		{
-			record(m_ActiveTransferCommandBuffer);
-			m_TransferCleanups[m_CurrentFrame].push_back(std::move(cleanup));
-			m_QueueActivity[m_CurrentFrame].Transfer = true;
-			return;
-		}
-		m_PendingTransferUploads.push_back({std::move(record), std::move(cleanup)});
-	}
+        // Keep the recording closures until the transfer queue accepts this
+        // batch. An abandoned command buffer must not lose pending uploads.
+        m_PendingTransferUploads.push_back({std::move(record), std::move(cleanup)});
+        if (m_ActiveTransferCommandBuffer)
+        {
+            m_PendingTransferUploads.back().Record(m_ActiveTransferCommandBuffer);
+            ++m_RecordedUploadCount;
+            m_QueueActivity[m_CurrentFrame].Transfer = true;
+        }
+    }
 
-	void Context::BeginTransferUploads(vk::CommandBuffer commandBuffer)
-	{
-		m_ActiveTransferCommandBuffer = commandBuffer;
-		for (auto& upload : m_PendingTransferUploads)
-		{
-			upload.Record(commandBuffer);
-			m_TransferCleanups[m_CurrentFrame].push_back(std::move(upload.Cleanup));
-			m_QueueActivity[m_CurrentFrame].Transfer = true;
-		}
-		m_PendingTransferUploads.clear();
-	}
+    void Context::BeginTransferUploads(vk::CommandBuffer commandBuffer)
+    {
+        m_ActiveTransferCommandBuffer = commandBuffer;
+        for (auto& upload : m_PendingTransferUploads)
+            upload.Record(commandBuffer);
+        m_RecordedUploadCount = m_PendingTransferUploads.size();
+        m_QueueActivity[m_CurrentFrame].Transfer = m_RecordedUploadCount != 0;
+    }
 
 	void Context::EndTransferUploads()
 	{
@@ -143,15 +150,20 @@ namespace Mixture::Vulkan
 
 	void Context::OnResize(uint32_t width, uint32_t height)
 	{
-		RecreateSwapchain(width, height);
+        if (HasLease())
+            m_NeedsRecreate = true;
+        else
+            RecreateSwapchain(width, height);
 	}
 
 	bool Context::RecreateSwapchain(uint32_t width, uint32_t height)
 	{
 		if (!m_Swapchain || width == 0 || height == 0)
 			return false;
-		m_Device->WaitForIdle();
-		m_Swapchain->Recreate(width, height);
+        ConsumeAcquisition();
+        m_Device->WaitForIdle();
+        m_Swapchain->Recreate(width, height);
+        m_NeedsRecreate = false;
 		m_RenderFinishedSemaphores = CreateScope<Semaphores>(*m_Device, m_Swapchain->GetImageCount());
 		OPAL_LOG_DEBUG("Core/Vulkan", "Swapchain Resized to {} x {}", width, height);
 		return true;
@@ -161,20 +173,33 @@ namespace Mixture::Vulkan
 	{
 		int width = 0;
 		int height = 0;
-		Application::Get().GetWindow().GetFramebufferSize(&width, &height);
+		glfwGetFramebufferSize(static_cast<GLFWwindow*>(m_WindowHandle), &width, &height);
 		if (width <= 0 || height <= 0)
 			return false;
 		return RecreateSwapchain(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 	}
 
-	RHI::ITexture* Context::BeginFrame()
-	{
-		if (m_IsFrameStarted)
-		{
-			OPAL_ERROR("Core/Vulkan", "BeginFrame called but frame already started!");
-			return nullptr;
-		}
+    void Context::ConsumeAcquisition()
+    {
+        if (!m_AcquirePending)
+            return;
+        // The WSI signal may still be pending even when all queues are idle.
+        // Drain it explicitly before destroying or reusing the binary semaphore.
+        vk::SubmitInfo drain;
+        const auto available = m_ImageAvailableSemaphores->Get(m_CurrentFrame);
+        const vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eAllCommands;
+        drain.setWaitSemaphores(available);
+        drain.setWaitDstStageMask(stage);
+        const auto token = m_Device->Submit(m_GraphicsQueue->GetHandle(), drain);
+        m_AcquirePending = false;
+        m_Device->Wait(token);
+    }
 
+    void Context::PrepareSlot()
+    {
+        if (m_SubmissionFailed)
+            throw std::runtime_error("Vulkan submission failed. Recreate the context before recording");
+        ConsumeAcquisition();
 		// Wait for the PREVIOUS frame (using this index) to finish
 		Timer waitTimer;
         m_Device->Wait(m_InFlight[m_CurrentFrame]);
@@ -185,42 +210,53 @@ namespace Mixture::Vulkan
 
 		m_DescriptorAllocators->Get(m_CurrentFrame)->ResetPools();
 
-		uint32_t imageIndex;
-		bool acquired = m_Swapchain->AcquireNextImage(&imageIndex, m_ImageAvailableSemaphores->Get(m_CurrentFrame));
-		if (!acquired)
-		{
-			RecreateSwapchainFromWindow();
-			return nullptr;
-		}
-
-		m_ImageIndex = imageIndex;
 		m_GraphicsQueue->ResetBuffer(m_CurrentFrame);
 		m_TransferQueue->ResetBuffer(m_CurrentFrame);
 		m_ComputeQueue->ResetBuffer(m_CurrentFrame);
 		m_QueueActivity[m_CurrentFrame] = {};
 
 		m_IsFrameStarted = true;
+    }
 
-		return m_Swapchain->GetTexture(imageIndex);
-	}
+    RHI::ITexture* Context::AcquireImage()
+    {
+        if (m_NeedsRecreate && !RecreateSwapchainFromWindow())
+            return nullptr;
+        if (!m_Swapchain->AcquireNextImage(&m_ImageIndex, m_ImageAvailableSemaphores->Get(m_CurrentFrame), m_NeedsRecreate))
+        {
+            m_NeedsRecreate = true;
+            return nullptr;
+        }
+        m_AcquirePending = true;
+        return m_Swapchain->GetTexture(m_ImageIndex);
+    }
 
-	void Context::EndFrame()
-	{
-		if (!m_IsFrameStarted)
-		{
-			OPAL_ERROR("Core/Vulkan", "EndFrame called but frame not started!");
-			return;
-		}
-
-		Timer submitTimer;
+    RHI::QueueToken Context::SubmitList(bool presenting)
+    try
+    {
+        Timer submitTimer;
         const auto plan = BuildFrameSubmissionPlan(m_QueueActivity[m_CurrentFrame]);
-		if (plan.SubmitTransfer)
-			m_TransferQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
-		if (plan.SubmitCompute)
-			m_ComputeQueue->Submit(m_CurrentFrame, {m_ComputeFinishedSemaphores->Get(m_CurrentFrame)});
+        if (plan.SubmitTransfer)
+        {
+            auto& cleanups = m_TransferCleanups[m_CurrentFrame];
+            cleanups.reserve(m_RecordedUploadCount);
+            m_TransferQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
+            for (size_t i = 0; i < m_RecordedUploadCount; ++i)
+                cleanups.push_back(std::move(m_PendingTransferUploads[i].Cleanup));
+            m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
+        }
+        if (plan.SubmitCompute)
+            m_ComputeQueue->Submit(m_CurrentFrame, {m_ComputeFinishedSemaphores->Get(m_CurrentFrame)});
 
-		Vector<vk::Semaphore> waitSemaphores{m_ImageAvailableSemaphores->Get(m_CurrentFrame)};
-		Vector<vk::PipelineStageFlags> waitStages{vk::PipelineStageFlagBits::eColorAttachmentOutput};
+        Vector<vk::Semaphore> signals;
+        Vector<vk::Semaphore> waitSemaphores;
+        Vector<vk::PipelineStageFlags> waitStages;
+        if (presenting)
+        {
+            waitSemaphores.push_back(m_ImageAvailableSemaphores->Get(m_CurrentFrame));
+            waitStages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+            signals.push_back(m_RenderFinishedSemaphores->Get(m_ImageIndex));
+        }
 		if (plan.WaitForTransfer)
 		{
 			waitSemaphores.push_back(m_TransferFinishedSemaphores->Get(m_CurrentFrame));
@@ -233,23 +269,39 @@ namespace Mixture::Vulkan
 		}
 
         m_InFlight[m_CurrentFrame] = m_GraphicsQueue->Submit(
-            m_CurrentFrame, {m_RenderFinishedSemaphores->Get(m_ImageIndex)},
-            std::move(waitSemaphores), std::move(waitStages));
+            m_CurrentFrame, std::move(signals), std::move(waitSemaphores), std::move(waitStages));
+        m_AcquirePending = false;
+        m_IsFrameStarted = false;
+        m_SubmissionMs = submitTimer.ElapsedMillis();
+        return m_InFlight[m_CurrentFrame];
+    }
+    catch (...)
+    {
+        // A transfer or compute submission may already own slot memory. Only
+        // teardown can safely drain those queues after a partial failure.
+        m_SubmissionFailed = true;
+        throw;
+    }
 
-		m_SubmissionMs = submitTimer.ElapsedMillis();
+    void Context::PresentImage()
+    {
+        if (!m_Swapchain->Present(m_ImageIndex, m_RenderFinishedSemaphores->Get(m_ImageIndex), m_PresentQueue->GetHandle()))
+            m_NeedsRecreate = true;
+    }
 
-        // Present
-		bool success = m_Swapchain->Present(m_ImageIndex, m_RenderFinishedSemaphores->Get(m_ImageIndex), m_PresentQueue->GetHandle());
-		if (!success)
-			RecreateSwapchainFromWindow();
+    void Context::ReleaseFrame(bool presented) noexcept
+    {
+        if (HasLease() && !presented)
+            m_NeedsRecreate = true;
+        if (WasSubmitted())
+            m_CurrentFrame = (m_CurrentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+        m_IsFrameStarted = false;
+        m_RecordedUploadCount = 0;
+        EndTransferUploads();
+    }
 
-		// ADVANCE FRAME: 0 -> 1 -> 0 -> 1
-		m_CurrentFrame = (m_CurrentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
-		m_IsFrameStarted = false;
-	}
-
-	Scope<RHI::ICommandList> Context::GetCommandBuffer()
-	{
+    Scope<RHI::ICommandList> Context::CreateList()
+    {
 		return CreateScope<CommandList>(
 			FrameCommandContext{
 				m_GraphicsQueue->GetBuffer(m_CurrentFrame),
@@ -257,6 +309,6 @@ namespace Mixture::Vulkan
 				m_ComputeQueue->GetBuffer(m_CurrentFrame),
 				&m_QueueActivity[m_CurrentFrame],
 			},
-			m_Swapchain->GetImages()[m_ImageIndex]);
+			HasLease() ? m_Swapchain->GetImages()[m_ImageIndex] : vk::Image{});
 	}
 } // namespace Mixture::Vulkan

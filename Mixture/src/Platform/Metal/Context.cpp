@@ -31,9 +31,14 @@ namespace Mixture::Metal
 	{
 		if (m_Capturing)
 			MTL::CaptureManager::sharedCaptureManager()->stopCapture();
-		for (auto& pending : m_InFlight)
-			if (pending)
-				pending->waitUntilCompleted();
+        try
+        {
+            m_Device->WaitForIdle();
+        }
+        catch (const std::exception& error)
+        {
+            OPAL_ERROR("Core/Metal", "Context teardown after idle failure: {}", error.what());
+        }
 		m_Recording.reset();
 		m_Swapchain.reset();
 		m_FramePool.reset();
@@ -54,7 +59,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	RHI::ITexture* Context::BeginFrame()
+	void Context::PrepareSlot()
 	{
 		if (m_Recording)
 			throw std::logic_error("Metal frame already open");
@@ -95,42 +100,57 @@ namespace Mixture::Metal
 				OPAL_ERROR("Core/Metal", "Cannot start trace: {}",
 						   error ? error->localizedDescription()->utf8String() : "capture disabled");
 		}
-		auto* submission = m_Device->GetCommandQueue()->commandBuffer();
-		if (!submission)
-			return nullptr;
-		auto* target = m_Swapchain->AcquireNextTexture();
-		if (!target)
-			return nullptr;
-		m_FramePool = std::move(pool);
-		m_Recording = NS::RetainPtr(submission);
-		return target;
-	}
+        auto* submission = m_Device->GetCommandQueue()->commandBuffer();
+        if (!submission)
+            throw std::runtime_error("Metal could not allocate a command buffer");
+        m_FramePool = std::move(pool);
+        m_Recording = NS::RetainPtr(submission);
+    }
 
-	void Context::EndFrame()
-	{
-		if (!m_Recording)
-			return;
-		m_Swapchain->SchedulePresentation(*m_Recording.get());
-		Timer submitTimer;
-        m_Device->Submit(*m_Recording.get());
+    RHI::ITexture* Context::AcquireImage()
+    {
+        return m_Swapchain->AcquireNextTexture();
+    }
+
+    Scope<RHI::ICommandList> Context::CreateList()
+    {
+        return CreateScope<CommandList>(*m_Recording.get());
+    }
+
+    RHI::QueueToken Context::SubmitList(bool)
+    {
+        Timer submitTimer;
+        const auto token = m_Device->Submit(*m_Recording.get());
         m_SubmissionMs = submitTimer.ElapsedMillis();
-		if (m_Capturing)
-		{
-			MTL::CaptureManager::sharedCaptureManager()->stopCapture();
-			m_Capturing = false;
-			OPAL_INFO("Core/Metal", "Metal frame captured");
-		}
-		m_InFlight[m_CurrentFrame] = std::move(m_Recording);
-		m_CurrentFrame = (m_CurrentFrame + 1) % m_InFlight.size();
-		m_FramePool.reset();
-	}
+        m_InFlight[m_CurrentFrame] = std::move(m_Recording);
+        return token;
+    }
 
-	Scope<RHI::ICommandList> Context::GetCommandBuffer()
-	{
-		if (!m_Recording)
-			return nullptr;
-		return CreateScope<CommandList>(*m_Recording.get());
-	}
+    void Context::PresentImage()
+    {
+        // Metal requires presentDrawable before commit. A marker on the same
+        // queue orders presentation after rendering without a CPU wait.
+        auto* marker = m_Device->GetCommandQueue()->commandBuffer();
+        if (!marker)
+            throw std::runtime_error("Metal could not allocate a presentation marker");
+        m_Swapchain->SchedulePresentation(*marker);
+        m_Device->Submit(*marker);
+    }
+
+    void Context::ReleaseFrame(bool) noexcept
+    {
+        if (m_Capturing)
+        {
+            MTL::CaptureManager::sharedCaptureManager()->stopCapture();
+            m_Capturing = false;
+        }
+        if (HasLease())
+            m_Swapchain->ReleaseDrawable();
+        if (WasSubmitted())
+            m_CurrentFrame = (m_CurrentFrame + 1) % m_InFlight.size();
+        m_Recording.reset();
+        m_FramePool.reset();
+    }
 
 	uint32_t Context::GetSwapchainWidth() const
 	{

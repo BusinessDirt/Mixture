@@ -71,25 +71,6 @@ namespace Mixture::Vulkan
 		void OnResize(uint32_t width, uint32_t height) override;
 
 		/**
-		 * @brief Begins the frame and acquires the next image.
-		 *
-		 * @return RHI::ITexture* The backbuffer texture.
-		 */
-		RHI::ITexture* BeginFrame() override;
-
-		/**
-		 * @brief Ends the frame and presents the image.
-		 */
-		void EndFrame() override;
-
-		/**
-		 * @brief Gets a command buffer for the current frame.
-		 *
-		 * @return Scope<RHI::ICommandList> The command buffer.
-		 */
-		Scope<RHI::ICommandList> GetCommandBuffer() override;
-
-		/**
 		 * @brief Gets the swapchain width.
 		 *
 		 * @return uint32_t The width.
@@ -220,10 +201,18 @@ namespace Mixture::Vulkan
 		 */
 		static Context& Get();
 
-	private:
+    private:
+        void PrepareSlot() override;
+        RHI::ITexture* AcquireImage() override;
+        Scope<RHI::ICommandList> CreateList() override;
+        RHI::QueueToken SubmitList(bool presenting) override;
+        void PresentImage() override;
+        void ReleaseFrame(bool presented) noexcept override;
+
         static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 
 		bool RecreateSwapchain(uint32_t width, uint32_t height);
+        void ConsumeAcquisition();
 		bool RecreateSwapchainFromWindow();
 
 		Ref<Instance> m_Instance;
@@ -248,6 +237,11 @@ namespace Mixture::Vulkan
 
 		uint32_t m_CurrentFrame = 0;
 		uint32_t m_ImageIndex = 0;
+        void* m_WindowHandle = nullptr; // GLFW window outlives this context.
+        bool m_NeedsRecreate = false;
+        bool m_AcquirePending = false;
+        bool m_SubmissionFailed = false;
+        size_t m_RecordedUploadCount = 0;
 		bool m_IsFrameStarted = false;
 		std::array<FrameQueueActivity, MAX_FRAMES_IN_FLIGHT> m_QueueActivity{};
 

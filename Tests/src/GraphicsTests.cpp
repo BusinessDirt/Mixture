@@ -165,14 +165,12 @@ namespace Mixture::Tests
 		Metal::Context context(ApplicationDescription{}, nullptr);
 		for (int i = 0; i < 4; ++i)
 		{
-			EXPECT_EQ(context.BeginFrame(), nullptr);
-			EXPECT_FALSE(context.GetCommandBuffer());
-			context.EndFrame();
+			EXPECT_FALSE(context.Acquire());
 			EXPECT_EQ(context.GetCurrentFrameIndex(), 0u);
 		}
 	}
 
-	TEST(MetalFrameTests, ReusesFrameSlotsAfterPresentationAndResize)
+	TEST(MetalFrameTests, AcquireRecovery)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
 		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
@@ -193,7 +191,40 @@ namespace Mixture::Tests
 			glfwCreateWindow(64, 64, "Frame test", nullptr, nullptr), glfwDestroyWindow);
 		ASSERT_TRUE(window);
 		Metal::Context context(ApplicationDescription{}, window.get());
-		std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> previous;
+		static_assert(!std::is_copy_constructible_v<RHI::FrameLease>);
+        static_assert(std::is_nothrow_move_constructible_v<RHI::FrameLease>);
+        {
+            auto commands = context.GetCommandBuffer();
+            ASSERT_TRUE(commands);
+            EXPECT_THROW(context.Submit(*commands), std::logic_error);
+            commands->Begin();
+            commands->End();
+            EXPECT_NE(context.Submit(*commands).Value, 0u);
+            EXPECT_THROW(context.Submit(*commands), std::logic_error);
+            EXPECT_FALSE(context.CompletedFrameSlot());
+        }
+        const auto firstSlot = context.GetCurrentFrameIndex();
+        {
+            auto abandoned = context.Acquire();
+            ASSERT_TRUE(abandoned);
+            EXPECT_THROW(context.Acquire(), std::logic_error);
+            EXPECT_THROW(context.Present(std::move(*abandoned)), std::logic_error);
+        }
+        {
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            auto recording = context.GetCommandBuffer();
+            recording->Begin();
+            RHI::RenderingInfo pass;
+            pass.ColorAttachments.emplace_back().Image = frame->Image();
+            recording->BeginRendering(pass);
+            frame.reset();
+            EXPECT_THROW(recording->End(), std::logic_error);
+            EXPECT_THROW(context.Submit(*recording), std::logic_error);
+        }
+        EXPECT_EQ(context.GetCurrentFrameIndex(), firstSlot);
+        EXPECT_EQ(context.GetSwapchain()->GetCurrentTexture(), nullptr);
+        std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> previous;
 		for (unsigned i = 0; i < 12; ++i)
 		{
 			if (i % 3 == 0)
@@ -203,8 +234,12 @@ namespace Mixture::Tests
 				context.OnResize(64 + i, 64);
 			}
 			const auto slot = context.GetCurrentFrameIndex();
-			ASSERT_EQ(slot, i % 2);
-			auto* target = context.BeginFrame();
+			ASSERT_EQ(slot, (firstSlot + i) % 2);
+            auto acquired = context.Acquire();
+            ASSERT_TRUE(acquired);
+            auto frame = std::move(*acquired);
+            EXPECT_EQ(acquired->Image(), nullptr);
+            auto* target = frame.Image();
 			ASSERT_NE(target, nullptr);
 			if (previous[slot])
 				EXPECT_EQ(previous[slot]->status(), MTL::CommandBufferStatusCompleted);
@@ -217,7 +252,11 @@ namespace Mixture::Tests
 			commands->BeginRendering(pass);
 			commands->EndRendering();
 			commands->End();
-			context.EndFrame();
+			EXPECT_NE(context.Submit(*commands).Value, 0u);
+            EXPECT_FALSE(context.CompletedFrameSlot());
+            context.Present(std::move(frame));
+            EXPECT_EQ(frame.Image(), nullptr);
+            EXPECT_THROW(context.Present(std::move(frame)), std::logic_error);
 		}
 	}
 

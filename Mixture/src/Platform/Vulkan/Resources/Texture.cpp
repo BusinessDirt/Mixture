@@ -75,7 +75,12 @@ namespace Mixture::Vulkan
 					finalState = RHI::ResourceState::ShaderResource;
 			}
 			const ResourceStateMapping finalMapping = MapResourceState(finalState);
-			Context::Get().EnqueueTransferUpload(
+			m_UploadDestination = Ref<VmaAllocation_T>(m_Allocation,
+                [allocator, handle = m_Image](VmaAllocation allocation)
+                {
+                    vmaDestroyImage(allocator, handle, allocation);
+                });
+            Context::Get().EnqueueTransferUpload(
 				[stagingBuffer, destinationImage, width = m_Width, height = m_Height, aspect, finalMapping](vk::CommandBuffer cmd)
 				{
 					vk::ImageMemoryBarrier barrier{};
@@ -110,7 +115,7 @@ namespace Mixture::Vulkan
 					cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, finalMapping.Stages,
 										vk::DependencyFlags(), 0, nullptr, 0, nullptr, 1, &barrier);
 				},
-				[allocator, stagingBuffer, stagingAllocation]()
+				[destinationLifetime = m_UploadDestination, allocator, stagingBuffer, stagingAllocation]()
 				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAllocation); });
 		}
 	}
@@ -139,11 +144,12 @@ namespace Mixture::Vulkan
 				device.destroyImageView(m_ImageView);
 			if (m_Sampler)
 				device.destroySampler(m_Sampler);
-			if (m_Image && m_Allocation)
+			if (m_Image && m_Allocation && !m_UploadDestination)
 				vmaDestroyImage(allocator, m_Image, m_Allocation);
 		}
 
-		// Reset handles
+		m_UploadDestination.reset();
+        // Reset handles
 		m_Image = nullptr;
 		m_ImageView = nullptr;
 		m_Allocation = nullptr;

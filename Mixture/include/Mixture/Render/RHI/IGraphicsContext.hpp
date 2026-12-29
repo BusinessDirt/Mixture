@@ -7,6 +7,7 @@
 
 #include "Mixture/Core/Base.hpp"
 #include <optional>
+#include <utility>
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
 
@@ -27,6 +28,31 @@ namespace Mixture::RHI
 		D3D12,
 		Metal
 	};
+
+    class IGraphicsContext;
+
+    /**
+     * Exclusive application-thread lease on a drawable. Dropping the lease without
+     * presenting abandons this frame. The context must outlive the lease and list.
+     */
+    class FrameLease
+    {
+    public:
+        FrameLease(const FrameLease&) = delete;
+        FrameLease& operator=(const FrameLease&) = delete;
+        FrameLease(FrameLease&& other) noexcept;
+        FrameLease& operator=(FrameLease&& other) noexcept;
+        ~FrameLease();
+
+        /** Borrowed until presentation or abandonment. Empty after a move. */
+        ITexture* Image() const { return m_Image; }
+
+    private:
+        friend class IGraphicsContext;
+        FrameLease(IGraphicsContext& owner, ITexture& image) noexcept;
+        IGraphicsContext* m_Owner = nullptr;
+        ITexture* m_Image = nullptr;
+    };
 
 	/**
 	 * @brief Interface for the graphics context.
@@ -71,24 +97,21 @@ namespace Mixture::RHI
 		 */
 		virtual void OnResize(uint32_t width, uint32_t height) = 0;
 
-		/**
-		 * @brief Begins a new frame and acquires the next swapchain image.
-		 *
-		 * @return RHI::ITexture* Pointer to the current backbuffer texture.
-		 */
-		virtual RHI::ITexture* BeginFrame() = 0;
+        /** Acquire a drawable on the application thread. Empty when unavailable. */
+        std::optional<FrameLease> Acquire();
 
-		/**
-		 * @brief Ends the current frame and presents the swapchain image.
-		 */
-		virtual void EndFrame() = 0;
+        /**
+         * Begin a single submission on the application thread. Without a lease
+         * this waits for a free frame slot but never acquires a drawable.
+         * Dropping the list before submission abandons the frame and its lease.
+         */
+        Scope<ICommandList> GetCommandBuffer();
 
-		/**
-		 * @brief Gets a command buffer for the current frame.
-		 *
-		 * @return Scope<RHI::ICommandList> The command buffer.
-		 */
-		virtual Scope<RHI::ICommandList> GetCommandBuffer() = 0;
+        /** Submit this context's ended list once. Throws on failure. */
+        QueueToken Submit(ICommandList& commands);
+
+        /** Consume a submitted lease on the application thread. */
+        void Present(FrameLease&& frame);
 
 		/**
 		 * @brief Gets the current width of the swapchain.
@@ -108,11 +131,11 @@ namespace Mixture::RHI
 		 * @brief Gets the synchronized frame slot currently being recorded.
 		 *
 		 * Resource caches may retire objects associated with this slot because
-		 * BeginFrame has waited for its previous GPU submission to complete.
+		 * the context has waited for its previous GPU submission to complete.
 		 */
 		virtual uint32_t GetCurrentFrameIndex() const = 0;
 
-		/** Only available between a successful BeginFrame wait and submission. */
+		/** Only available between a successful slot wait and submission. */
 		virtual std::optional<uint32_t> CompletedFrameSlot() const
 		{
 			return std::nullopt;
@@ -132,7 +155,25 @@ namespace Mixture::RHI
 		 */
 		static Scope<IGraphicsContext> Create(const ApplicationDescription& appDescription, void* windowHandle);
     protected:
+        virtual void PrepareSlot() = 0;
+        virtual ITexture* AcquireImage() = 0;
+        virtual Scope<ICommandList> CreateList() = 0;
+        virtual QueueToken SubmitList(bool presenting) = 0;
+        virtual void PresentImage() = 0;
+        virtual void ReleaseFrame(bool presented) noexcept = 0;
+        bool HasLease() const { return m_Lease != nullptr; }
+        bool WasSubmitted() const { return m_Submitted; }
+
         double m_SubmissionMs = 0;
         double m_FrameWaitMs = 0;
+
+    private:
+        friend class FrameLease;
+        friend class ICommandList;
+        void Release(bool presented = false) noexcept;
+
+        FrameLease* m_Lease = nullptr;
+        ICommandList* m_List = nullptr;
+        bool m_Submitted = false;
 	};
 } // namespace Mixture::RHI

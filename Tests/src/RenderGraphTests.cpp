@@ -219,14 +219,17 @@ namespace Mixture::Tests
 
 			void OnResize(uint32_t, uint32_t) override {}
 
-			RHI::ITexture* BeginFrame() override
+			RHI::ITexture* AcquireImage() override
 			{
 				return nullptr;
 			}
 
-			void EndFrame() override {}
+			void PrepareSlot() override {}
+            void PresentImage() override {}
+            void ReleaseFrame(bool) noexcept override {}
+            RHI::QueueToken SubmitList(bool) override { throw std::logic_error("No queue"); }
 
-			Scope<RHI::ICommandList> GetCommandBuffer() override
+			Scope<RHI::ICommandList> CreateList() override
 			{
 				return nullptr;
 			}
@@ -1135,7 +1138,7 @@ namespace Mixture::Tests
 
 		HeadlessGraphicsContext context;
 		EXPECT_EQ(context.GetAPI(), RHI::GraphicsAPI::None);
-		EXPECT_EQ(context.BeginFrame(), nullptr);
+		EXPECT_FALSE(context.Acquire());
 		EXPECT_EQ(context.GetCommandBuffer(), nullptr);
 	}
 

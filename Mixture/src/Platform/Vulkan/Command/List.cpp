@@ -47,7 +47,8 @@ namespace Mixture::Vulkan
 	} // namespace
 
 	void CommandList::Begin()
-	{
+    {
+        BeginRecording();
 		m_IsPipelineBound = false;
 		m_CurrentPipeline = nullptr;
 		m_Bindings.clear();
@@ -62,34 +63,42 @@ namespace Mixture::Vulkan
 		m_CommandContext.computeCommandBuffer.begin(beginInfo);
 		m_CommandContext.graphicsCommandBuffer.begin(beginInfo);
 
-        Stats().RecordBarrier();
-		Utils::InsertImageBarrier(
-			m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
-			vk::ImageLayout::eUndefined,
-			vk::ImageLayout::eColorAttachmentOptimal,
-			vk::PipelineStageFlagBits::eTopOfPipe,
-			vk::PipelineStageFlagBits::eColorAttachmentOutput,
-			vk::AccessFlags(),
-			vk::AccessFlagBits::eColorAttachmentWrite);
+        if (m_SwapchainImage)
+        {
+            Stats().RecordBarrier();
+            Utils::InsertImageBarrier(
+                m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
+                vk::ImageLayout::eUndefined,
+                vk::ImageLayout::eColorAttachmentOptimal,
+                vk::PipelineStageFlagBits::eTopOfPipe,
+                vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                vk::AccessFlags(),
+                vk::AccessFlagBits::eColorAttachmentWrite);
+        }
 	}
 
 	void CommandList::End()
-	{
-        Stats().RecordBarrier();
-		Utils::InsertImageBarrier(
-			m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
-			vk::ImageLayout::eColorAttachmentOptimal,
-			vk::ImageLayout::ePresentSrcKHR,
-			vk::PipelineStageFlagBits::eColorAttachmentOutput,
-			vk::PipelineStageFlagBits::eBottomOfPipe,
-			vk::AccessFlagBits::eColorAttachmentWrite,
-			vk::AccessFlags() // Presentation reads implicitly
-		);
+    {
+        RequireRecording();
+        if (m_SwapchainImage)
+        {
+            Stats().RecordBarrier();
+            Utils::InsertImageBarrier(
+                m_CommandContext.graphicsCommandBuffer, m_SwapchainImage,
+                vk::ImageLayout::eColorAttachmentOptimal,
+                vk::ImageLayout::ePresentSrcKHR,
+                vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                vk::PipelineStageFlagBits::eBottomOfPipe,
+                vk::AccessFlagBits::eColorAttachmentWrite,
+                vk::AccessFlags() // Presentation reads implicitly
+            );
+        }
 
 		Context::Get().EndTransferUploads();
 		m_CommandContext.transferCommandBuffer.end();
 		m_CommandContext.computeCommandBuffer.end();
 		m_CommandContext.graphicsCommandBuffer.end();
+        FinishRecording();
 	}
 
 	void CommandList::BeginRendering(const RHI::RenderingInfo& info)

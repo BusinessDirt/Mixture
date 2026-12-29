@@ -16,11 +16,13 @@ namespace Mixture::Metal
 	}
 
 	CommandList::~CommandList()
-	{
-	}
+    {
+        DiscardRecording();
+    }
 
 	void CommandList::Begin()
-	{
+    {
+        BeginRecording();
 		if (m_Device)
 		{
 			m_CommandBuffer = m_Device->GetCommandQueue()->commandBuffer();
@@ -28,7 +30,10 @@ namespace Mixture::Metal
 	}
 
 	void CommandList::End()
-	{
+    {
+        if (m_Encoder)
+            throw std::logic_error("EndRendering is required before ending a Metal command list");
+        FinishRecording();
 		if (m_Device && m_CommandBuffer)
 		{
 			m_Device->Submit(*m_CommandBuffer);
