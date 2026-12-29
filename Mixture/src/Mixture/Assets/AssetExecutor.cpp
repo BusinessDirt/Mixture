@@ -13,7 +13,7 @@ namespace Mixture
 		class ThreadAssetExecutor final : public IAssetExecutor
 		{
 		public:
-			ThreadAssetExecutor() : m_Worker([this]
+			ThreadAssetExecutor() : m_Worker([this]() -> void
 											 { Run(); }) {}
 
 			~ThreadAssetExecutor() override
@@ -21,7 +21,7 @@ namespace Mixture
 				Shutdown();
 			}
 
-			bool Submit(Job job) override
+			auto Submit(Job job) -> bool override
 			{
 				{
 					std::scoped_lock lock(m_Mutex);
@@ -36,7 +36,7 @@ namespace Mixture
 			void WaitForIdle() override
 			{
 				std::unique_lock lock(m_Mutex);
-				m_Idle.wait(lock, [this]
+				m_Idle.wait(lock, [this]() -> bool
 							{ return !m_Active && m_Jobs.empty(); });
 			}
 
@@ -58,7 +58,7 @@ namespace Mixture
 				std::unique_lock lock(m_Mutex);
 				for (;;)
 				{
-					m_Ready.wait(lock, [this]
+					m_Ready.wait(lock, [this]() -> bool
 								 { return m_Stopping || !m_Jobs.empty(); });
 					if (m_Jobs.empty())
 						return;
@@ -91,7 +91,7 @@ namespace Mixture
 		};
 	} // namespace
 
-	std::unique_ptr<IAssetExecutor> IAssetExecutor::Create()
+	auto IAssetExecutor::Create() -> std::unique_ptr<IAssetExecutor>
 	{
 		return std::make_unique<ThreadAssetExecutor>();
 	}

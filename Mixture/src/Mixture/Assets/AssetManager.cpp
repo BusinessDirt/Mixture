@@ -24,7 +24,7 @@ namespace Mixture
 		m_Serializers[AssetType::Shader] = CreateScope<ShaderSerializer>();
 		m_Serializers[AssetType::Texture] = CreateScope<TextureSerializer>();
 
-		m_AssetCache.SetEvictionCallback([](const UUID& id, const Ref<IAsset>& asset)
+		m_AssetCache.SetEvictionCallback([](const UUID& id, const Ref<IAsset>& asset) -> void
 										 { OPAL_LOG_DEBUG("AssetManager", "Evicting Asset '{}' (ID: {}) Size: {} bytes",
 														  asset ? asset->GetName() : "Unknown",
 														  (uint64_t)id,
@@ -91,7 +91,7 @@ namespace Mixture
 		PublishPending(SIZE_MAX);
 	}
 
-	bool AssetManager::CancelLoad(UUID id)
+	auto AssetManager::CancelLoad(UUID id) -> bool
 	{
 		std::scoped_lock lock(m_CacheMutex);
 		DropPending(id);
@@ -122,7 +122,7 @@ namespace Mixture
 			if (m_FileWatcher)
 				m_FileWatcher->Stop();
 
-			m_FileWatcher = CreateScope<FileSystemWatcher>(m_RootDirectory, [this](const std::filesystem::path& path, FileAction action)
+			m_FileWatcher = CreateScope<FileSystemWatcher>(m_RootDirectory, [this](const std::filesystem::path& path, FileAction action) -> void
 														   { this->OnAssetChange(path, action); });
 			m_FileWatcher->Start();
 		}
@@ -141,7 +141,7 @@ namespace Mixture
 		m_AssetCache.SetMaxMemory(sizeInBytes);
 	}
 
-	AssetManager::ReloadCallbackHandle AssetManager::AddReloadCallback(AssetReloadCallback callback)
+	auto AssetManager::AddReloadCallback(AssetReloadCallback callback) -> AssetManager::ReloadCallbackHandle
 	{
 		std::scoped_lock lock(m_CallbackMutex);
 		const ReloadCallbackHandle handle = m_NextReloadCallbackHandle++;
@@ -149,13 +149,13 @@ namespace Mixture
 		return handle;
 	}
 
-	bool AssetManager::RemoveReloadCallback(ReloadCallbackHandle handle)
+	auto AssetManager::RemoveReloadCallback(ReloadCallbackHandle handle) -> bool
 	{
 		std::scoped_lock lock(m_CallbackMutex);
 		return m_ReloadCallbacks.erase(handle) != 0;
 	}
 
-	bool AssetManager::EnqueueLoad(LoadRequest request, bool replace)
+	auto AssetManager::EnqueueLoad(LoadRequest request, bool replace) -> bool
 	{
 		auto pending = CreateRef<LoadRequest>(std::move(request));
 		Ref<IAssetExecutor> executor;
@@ -195,7 +195,7 @@ namespace Mixture
 
 		try
 		{
-			if (executor->Submit([this, pending]
+			if (executor->Submit([this, pending]() -> void
 								 {
                 if (!IsCurrent(pending)) return;
                 Ref<IAsset> asset;
@@ -213,15 +213,15 @@ namespace Mixture
 		return false;
 	}
 
-	bool AssetManager::IsCurrent(const Ref<LoadRequest>& request)
+	auto AssetManager::IsCurrent(const Ref<LoadRequest>& request) -> bool
 	{
 		std::scoped_lock lock(m_CacheMutex);
 		auto it = m_LoadingAssets.find(request->ID);
 		return it != m_LoadingAssets.end() && it->second == request;
 	}
 
-	std::optional<std::filesystem::path> AssetManager::ResolveFullPath(
-		AssetType type, const std::filesystem::path& relativePath) const
+	auto AssetManager::ResolveFullPath(
+		AssetType type, const std::filesystem::path& relativePath) const -> std::optional<std::filesystem::path>
 	{
 		if (!m_AssetFileResolver)
 			return std::nullopt;
@@ -239,7 +239,7 @@ namespace Mixture
 		for (uint8_t value = static_cast<uint8_t>(AssetType::None) + 1;
 			 value < static_cast<uint8_t>(AssetType::Count); ++value)
 		{
-			const AssetType type = static_cast<AssetType>(value);
+			const auto type = static_cast<AssetType>(value);
 			const std::filesystem::path typeRoot = m_RootDirectory / Utils::AssetTypeToString(type);
 			const std::filesystem::path relative = assetPath.lexically_relative(typeRoot);
 			if (!relative.empty() && *relative.begin() != "..")
@@ -266,23 +266,23 @@ namespace Mixture
 		if (action != FileAction::Modified)
 			return;
 
-		if (EnqueueLoad({metadata.Type, metadata.FilePath, metadata.ID, 0}, true))
+		if (EnqueueLoad({.Type = metadata.Type, .Path = metadata.FilePath, .ID = metadata.ID, .Magic = 0}, true))
 			OPAL_INFO("AssetManager", "Reactive Reloading asset: {}", path.string());
 	}
 
-	Ref<IAsset> AssetManager::GetAssetFromCache(UUID id)
+	auto AssetManager::GetAssetFromCache(UUID id) -> Ref<IAsset>
 	{
 		std::scoped_lock lock(m_CacheMutex);
 		return m_AssetCache.Get(id);
 	}
 
-	bool AssetManager::IsAssetLoaded(UUID id)
+	auto AssetManager::IsAssetLoaded(UUID id) -> bool
 	{
 		std::scoped_lock lock(m_CacheMutex);
 		return m_AssetCache.Contains(id);
 	}
 
-	AssetHandle AssetManager::GetAsset(AssetType type, const std::filesystem::path& path)
+	auto AssetManager::GetAsset(AssetType type, const std::filesystem::path& path) -> AssetHandle
 	{
 		// Resolve path through redirectors in case the asset has moved
 		std::filesystem::path resolvedPath = AssetRegistry::Get().ResolvePath(type, path);
@@ -293,7 +293,7 @@ namespace Mixture
 		if (!fullPath)
 		{
 			OPAL_ERROR("AssetManager", "Rejected asset path outside its type root: {}", path.string());
-			return AssetHandle{UUID::Invalid(), 0};
+			return AssetHandle{.ID = UUID::Invalid(), .Magic = 0};
 		}
 
 		if (!metadata.ID.IsValid())
@@ -302,11 +302,11 @@ namespace Mixture
 			if (!AssetSerializer::ResolveMetadata(*fullPath, type, metadata))
 			{
 				OPAL_ERROR("AssetManager", "Cannot resolve asset or metadata for '{}'", fullPath->string());
-				return AssetHandle{UUID::Invalid(), 0};
+				return AssetHandle{.ID = UUID::Invalid(), .Magic = 0};
 			}
 			metadata.FilePath = resolvedPath;
 			if (!AssetRegistry::Get().RegisterAsset(metadata))
-				return AssetHandle{UUID::Invalid(), 0};
+				return AssetHandle{.ID = UUID::Invalid(), .Magic = 0};
 		}
 
 		// Check Cache & Loading Map
@@ -316,25 +316,25 @@ namespace Mixture
 			// Check Cache
 			Ref<IAsset> cachedAsset = m_AssetCache.Get(metadata.ID);
 			if (cachedAsset)
-				return AssetHandle{metadata.ID, cachedAsset->GetMagic()};
+				return AssetHandle{.ID = metadata.ID, .Magic = cachedAsset->GetMagic()};
 
 			// Check if already loading
 			auto it = m_LoadingAssets.find(metadata.ID);
 			if (it != m_LoadingAssets.end())
-				return AssetHandle{metadata.ID, 0};
+				return AssetHandle{.ID = metadata.ID, .Magic = 0};
 		}
 
-		if (!EnqueueLoad({type, resolvedPath, metadata.ID, 0}))
+		if (!EnqueueLoad({.Type = type, .Path = resolvedPath, .ID = metadata.ID, .Magic = 0}))
 		{
 			OPAL_ERROR("AssetManager", "Cannot load asset while the I/O executor is stopped: {}", fullPath->string());
-			return AssetHandle{UUID::Invalid(), 0};
+			return AssetHandle{.ID = UUID::Invalid(), .Magic = 0};
 		}
 
 		// Return 0 magic to indicate loading
-		return AssetHandle{metadata.ID, 0};
+		return AssetHandle{.ID = metadata.ID, .Magic = 0};
 	}
 
-	Ref<IAsset> AssetManager::Decode(const Ref<LoadRequest>& request)
+	auto AssetManager::Decode(const Ref<LoadRequest>& request) -> Ref<IAsset>
 	{
 		const auto& [type, path, id, magic] = *request;
 		const char* typeString = Utils::AssetTypeToString(type);
@@ -367,7 +367,7 @@ namespace Mixture
 		}
 
 		const auto endOffset = static_cast<std::streamoff>(end);
-		const uintmax_t fileSize = static_cast<uintmax_t>(endOffset);
+		const auto fileSize = static_cast<uintmax_t>(endOffset);
 		if (fileSize > std::numeric_limits<size_t>::max() || fileSize > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()))
 		{
 			OPAL_ERROR("AssetManager", "Asset file is too large to read safely: {}", fullPath->string());
@@ -424,7 +424,7 @@ namespace Mixture
 			return;
 		}
 		asset->SetMagic(request->Magic);
-		m_Pending.push_back({request, std::move(asset), bytes});
+		m_Pending.push_back({.Request = request, .Asset = std::move(asset), .Bytes = bytes});
 		m_PendingBytes += bytes;
 	}
 
@@ -449,10 +449,10 @@ namespace Mixture
 			m_Uploaders.erase(type);
 	}
 
-	AssetManager::MemoryUsage AssetManager::GetMemoryUsage()
+	auto AssetManager::GetMemoryUsage() -> AssetManager::MemoryUsage
 	{
 		std::scoped_lock lock(m_CacheMutex);
-		return {m_AssetCache.GetUsage(), m_PendingBytes};
+		return {.Resident = m_AssetCache.GetUsage(), .Pending = m_PendingBytes};
 	}
 
 	void AssetManager::SetMemoryLimits(size_t resident, size_t pending)
@@ -485,7 +485,7 @@ namespace Mixture
 					prepare = it->second;
 			}
 
-			CommitUpload commit = [] {};
+			CommitUpload commit = []() -> void {};
 			if (prepare)
 			{
 				try
@@ -519,7 +519,7 @@ namespace Mixture
 		std::scoped_lock lock(m_CallbackMutex);
 		if (m_ReloadCallbacks.empty())
 			return;
-		auto& pending = m_Notifications.emplace_back(Notification{type, id, {}});
+		auto& pending = m_Notifications.emplace_back(Notification{.Type = type, .ID = id, .Subscribers = {}});
 		for (const auto& [handle, callback] : m_ReloadCallbacks)
 			pending.Subscribers.push_back(handle);
 	}

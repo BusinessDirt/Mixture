@@ -11,7 +11,7 @@ namespace Mixture
 {
 	namespace
 	{
-		bool IsPathWithin(const std::filesystem::path& root, const std::filesystem::path& candidate)
+		auto IsPathWithin(const std::filesystem::path& root, const std::filesystem::path& candidate) -> bool
 		{
 			auto rootIt = root.begin();
 			auto candidateIt = candidate.begin();
@@ -31,7 +31,7 @@ namespace Mixture
 			{
 			}
 
-			std::optional<std::filesystem::path> Resolve(AssetType type, const std::filesystem::path& path) const override
+			[[nodiscard]] auto Resolve(AssetType type, const std::filesystem::path& path) const -> std::optional<std::filesystem::path> override
 			{
 				if (m_Root.empty() || path.empty() || path.is_absolute() || type <= AssetType::None || type >= AssetType::Count)
 					return std::nullopt;
@@ -54,7 +54,7 @@ namespace Mixture
 
 	} // namespace
 
-	std::filesystem::path IAssetFileResolver::DefaultRoot()
+	auto IAssetFileResolver::DefaultRoot() -> std::filesystem::path
 	{
 		const std::filesystem::path local = "Assets";
 #if defined(OPAL_PLATFORM_DARWIN)
@@ -72,7 +72,7 @@ namespace Mixture
 		return local;
 	}
 
-	Ref<IAssetFileResolver> IAssetFileResolver::Create(const std::filesystem::path& root)
+	auto IAssetFileResolver::Create(const std::filesystem::path& root) -> Ref<IAssetFileResolver>
 	{
 		return CreateRef<FileSystemAssetFileResolver>(root);
 	}

@@ -11,22 +11,22 @@ namespace Mixture
 			uint32_t ComponentCount = 0;
 		};
 
-		std::optional<VertexElementType> GetVertexElementType(slang::TypeReflection& type)
+		auto GetVertexElementType(slang::TypeReflection& type) -> std::optional<VertexElementType>
 		{
 			switch (type.getKind())
 			{
 			case slang::TypeReflection::Kind::Scalar:
-				return VertexElementType{&type, 1};
+				return VertexElementType{.ScalarType = &type, .ComponentCount = 1};
 
 			case slang::TypeReflection::Kind::Vector:
 			{
 				slang::TypeReflection* elementType = type.getElementType();
-				const uint32_t componentCount = static_cast<uint32_t>(type.getElementCount());
+				const auto componentCount = static_cast<uint32_t>(type.getElementCount());
 				if (!elementType || elementType->getKind() != slang::TypeReflection::Kind::Scalar || componentCount == 0 || componentCount > 4)
 				{
 					return std::nullopt;
 				}
-				return VertexElementType{elementType, componentCount};
+				return VertexElementType{.ScalarType = elementType, .ComponentCount = componentCount};
 			}
 
 			// Arrays, matrices, structs, and resources require more than one
@@ -37,7 +37,7 @@ namespace Mixture
 			}
 		}
 
-		RHI::Format GetFloatFormat(uint32_t components, bool halfPrecision)
+		auto GetFloatFormat(uint32_t components, bool halfPrecision) -> RHI::Format
 		{
 			if (halfPrecision)
 			{
@@ -72,7 +72,7 @@ namespace Mixture
 		}
 	} // namespace
 
-	ShaderReflectionData SlangShaderReflector::Reflect(slang::ProgramLayout* layout) const
+	auto SlangShaderReflector::Reflect(slang::ProgramLayout* layout) const -> ShaderReflectionData
 	{
 		ShaderReflectionData data;
 		if (!layout)
@@ -234,7 +234,7 @@ namespace Mixture
 		data.InputAttributes.push_back(std::move(attribute));
 	}
 
-	RHI::ShaderStage SlangShaderReflector::ToShaderStage(SlangStage stage)
+	auto SlangShaderReflector::ToShaderStage(SlangStage stage) -> RHI::ShaderStage
 	{
 		switch (stage)
 		{
@@ -249,7 +249,7 @@ namespace Mixture
 		}
 	}
 
-	RHI::Format SlangShaderReflector::ToVertexFormat(slang::TypeReflection& type)
+	auto SlangShaderReflector::ToVertexFormat(slang::TypeReflection& type) -> RHI::Format
 	{
 		const auto element = GetVertexElementType(type);
 		if (!element)
@@ -272,7 +272,7 @@ namespace Mixture
 		}
 	}
 
-	uint32_t SlangShaderReflector::GetPushConstantStages(slang::ProgramLayout& layout)
+	auto SlangShaderReflector::GetPushConstantStages(slang::ProgramLayout& layout) -> uint32_t
 	{
 		uint32_t stages = 0;
 		for (unsigned int index = 0; index < layout.getEntryPointCount(); ++index)
