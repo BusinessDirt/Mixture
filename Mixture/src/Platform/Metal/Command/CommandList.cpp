@@ -14,9 +14,7 @@ namespace Mixture::Metal
 	{
 	}
 
-	CommandList::~CommandList()
-	{
-	}
+	CommandList::~CommandList() = default;
 
 	void CommandList::Begin()
 	{
@@ -102,7 +100,7 @@ namespace Mixture::Metal
 	{
 		if (m_Encoder)
 		{
-			MTL::Viewport vp{x, y, width, height, minDepth, maxDepth};
+			MTL::Viewport vp{.originX = x, .originY = y, .width = width, .height = height, .znear = minDepth, .zfar = maxDepth};
 			m_Encoder->setViewport(vp);
 		}
 	}
@@ -111,7 +109,7 @@ namespace Mixture::Metal
 	{
 		if (m_Encoder)
 		{
-			MTL::ScissorRect rect{static_cast<NS::UInteger>(x > 0 ? x : 0), static_cast<NS::UInteger>(y > 0 ? y : 0), width, height};
+			MTL::ScissorRect rect{.x = static_cast<NS::UInteger>(x > 0 ? x : 0), .y = static_cast<NS::UInteger>(y > 0 ? y : 0), .width = width, .height = height};
 			m_Encoder->setScissorRect(rect);
 		}
 	}

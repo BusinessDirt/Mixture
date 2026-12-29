@@ -121,8 +121,8 @@ namespace Mixture::Metal
 			}
 		}
 
-		id<MTLCommandBuffer> commandBuffer = (__bridge id<MTLCommandBuffer>)metalCommandList->GetCommandBuffer();
-		id<MTLRenderCommandEncoder> commandEncoder = (__bridge id<MTLRenderCommandEncoder>)metalCommandList->GetEncoder();
+		auto commandBuffer = (__bridge id<MTLCommandBuffer>)metalCommandList->GetCommandBuffer();
+		auto commandEncoder = (__bridge id<MTLRenderCommandEncoder>)metalCommandList->GetEncoder();
 
 		if (commandBuffer && commandEncoder)
 		{
@@ -130,7 +130,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	void* ImGuiContext::GetTextureID(RHI::ITexture* texture) const
+	auto ImGuiContext::GetTextureID(RHI::ITexture* texture) const -> void*
 	{
 		if (!texture)
 			return nullptr;

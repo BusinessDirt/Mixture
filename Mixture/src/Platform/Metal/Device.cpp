@@ -53,8 +53,8 @@ namespace Mixture::Metal
 		marker->waitUntilCompleted();
 	}
 
-	Ref<RHI::IShader> Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
-										   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
+	auto Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
+										   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection) -> Ref<RHI::IShader>
 	{
 		OPAL_LOG_DEBUG("Core/Metal", "Creating {} shader ({} bytes).", RHI::ToString(stage), size);
 		if (!identity || identity.Stage != stage)
@@ -66,7 +66,7 @@ namespace Mixture::Metal
 		return shader->IsValid() ? shader : nullptr;
 	}
 
-	Ref<RHI::IBuffer> Device::CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte> initialData)
+	auto Device::CreateBuffer(const RHI::BufferDesc& desc, std::span<const std::byte> initialData) -> Ref<RHI::IBuffer>
 	{
 		OPAL_LOG_DEBUG("Core/Metal", "Creating {} buffer '{}' ({} bytes).", RHI::ToString(desc.Usage), desc.DebugName, desc.Size);
 		if (!m_Device || !RHI::IsBufferUploadValid(desc, initialData) || desc.Size > m_Device->maxBufferLength())
@@ -78,14 +78,14 @@ namespace Mixture::Metal
 		return resource->GetHandle() ? resource : nullptr;
 	}
 
-	bool Device::SupportsFormat(RHI::Format format) const
+	auto Device::SupportsFormat(RHI::Format format) const -> bool
 	{
 		if (!m_Device || EnumMapper::MapFormat(format) == MTL::PixelFormatInvalid)
 			return false;
 		return format != RHI::Format::D24_UNORM_S8_UINT || m_Device->isDepth24Stencil8PixelFormatSupported();
 	}
 
-	uint32_t Device::AttachmentSamples(RHI::Format format) const
+	auto Device::AttachmentSamples(RHI::Format format) const -> uint32_t
 	{
 		if (!SupportsFormat(format))
 			return 0;
@@ -96,7 +96,7 @@ namespace Mixture::Metal
 		return mask;
 	}
 
-	Ref<RHI::ITexture> Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData)
+	auto Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData) -> Ref<RHI::ITexture>
 	{
 		OPAL_LOG_DEBUG("Core/Metal", "Creating texture '{}' ({}x{}).", desc.DebugName, desc.Width, desc.Height);
 		if (!SupportsFormat(desc.PixelFormat) || !RHI::IsTextureUploadValid(desc, initialData) || (desc.Samples > 1 && !(AttachmentSamples(desc.PixelFormat) & desc.Samples)))
@@ -108,7 +108,7 @@ namespace Mixture::Metal
 		return resource->GetHandle() ? resource : nullptr;
 	}
 
-	Ref<RHI::IPipeline> Device::CreatePipeline(const RHI::PipelineDesc& desc)
+	auto Device::CreatePipeline(const RHI::PipelineDesc& desc) -> Ref<RHI::IPipeline>
 	{
 		if (!desc.Samples || ChooseSamples(desc.Samples, desc.ColorAttachmentFormats, desc.DepthAttachmentFormat) != desc.Samples)
 		{
@@ -116,7 +116,7 @@ namespace Mixture::Metal
 			return nullptr;
 		}
 		OPAL_LOG_DEBUG("Core/Metal", "Creating render pipeline '{}'.", desc.DebugName);
-		auto validShader = [this](RHI::IShader* shader, RHI::ShaderStage stage)
+		auto validShader = [this](RHI::IShader* shader, RHI::ShaderStage stage) -> bool
 		{
 			auto* metal = dynamic_cast<Shader*>(shader);
 			return metal && metal->IsValid() && metal->GetStage() == stage && metal->GetFunction()->device() == m_Device;
@@ -126,7 +126,7 @@ namespace Mixture::Metal
 			OPAL_ERROR("Core/Metal", "Pipeline '{}' has invalid shader stages or device", desc.DebugName);
 			return nullptr;
 		}
-		if ((desc.DepthStencil.stencilTest && !RHI::HasStencil(desc.DepthAttachmentFormat)) || desc.ColorAttachmentFormats.size() > 8 || std::ranges::any_of(desc.ColorAttachmentFormats, [this, &desc](auto format)
+		if ((desc.DepthStencil.stencilTest && !RHI::HasStencil(desc.DepthAttachmentFormat)) || desc.ColorAttachmentFormats.size() > 8 || std::ranges::any_of(desc.ColorAttachmentFormats, [this, &desc](auto format) -> bool
 																																					 { return !SupportsFormat(format) || RHI::IsDepthFormat(format) || (desc.Blend.enabled && !RHI::IsBlendable(format)); }) ||
 			(desc.DepthAttachmentFormat != RHI::Format::Undefined && (!SupportsFormat(desc.DepthAttachmentFormat) || !RHI::IsDepthFormat(desc.DepthAttachmentFormat))))
 		{

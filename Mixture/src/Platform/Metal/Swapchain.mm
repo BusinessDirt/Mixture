@@ -18,7 +18,7 @@ namespace Mixture::Metal
 		if (!windowHandle)
 			return;
 
-		GLFWwindow* glfwWindow = static_cast<GLFWwindow*>(windowHandle);
+		auto* glfwWindow = static_cast<GLFWwindow*>(windowHandle);
 		NSWindow* metalWindow = glfwGetCocoaWindow(glfwWindow);
 
 		int fbWidth = 0, fbHeight = 0;
@@ -51,7 +51,7 @@ namespace Mixture::Metal
 	{
 		if (m_WindowHandle)
 		{
-			GLFWwindow* glfwWindow = static_cast<GLFWwindow*>(m_WindowHandle);
+			auto* glfwWindow = static_cast<GLFWwindow*>(m_WindowHandle);
 			int fbWidth = 0, fbHeight = 0;
 			glfwGetFramebufferSize(glfwWindow, &fbWidth, &fbHeight);
 			if (fbWidth > 0 && fbHeight > 0)
@@ -65,12 +65,12 @@ namespace Mixture::Metal
 		m_Height = height;
 		if (m_Layer)
 		{
-			CAMetalLayer* metalLayer = (__bridge CAMetalLayer*)m_Layer;
+			auto metalLayer = (__bridge CAMetalLayer*)m_Layer;
 			metalLayer.drawableSize = CGSizeMake(width, height);
 		}
 	}
 
-	RHI::ITexture* Swapchain::AcquireNextTexture()
+	auto Swapchain::AcquireNextTexture() -> RHI::ITexture*
 	{
 		if (!m_Layer)
 			return nullptr;
@@ -80,8 +80,8 @@ namespace Mixture::Metal
 			return nullptr;
 
 		MTL::Texture* metalTexture = m_CurrentDrawable->texture();
-		const uint32_t texWidth = static_cast<uint32_t>(metalTexture->width());
-		const uint32_t texHeight = static_cast<uint32_t>(metalTexture->height());
+		const auto texWidth = static_cast<uint32_t>(metalTexture->width());
+		const auto texHeight = static_cast<uint32_t>(metalTexture->height());
 		m_Width = texWidth;
 		m_Height = texHeight;
 
