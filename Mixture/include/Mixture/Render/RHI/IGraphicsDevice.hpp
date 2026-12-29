@@ -144,6 +144,9 @@ namespace Mixture::RHI
 		 */
 		virtual void WaitForIdle() = 0;
 
+        /** On the application thread, validate an external token before ordering new work behind it. */
+        virtual bool HasSubmitted(QueueToken) const { return false; }
+
         /** Poll this device's submitted uses. Device failure throws. Legacy devices issue no tokens. */
         virtual bool IsComplete(const CompletionSet& uses) const { return uses.Empty(); }
 	};

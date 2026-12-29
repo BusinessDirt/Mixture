@@ -105,6 +105,24 @@ namespace Mixture::Tests
             ComputeCopyChain(context, words.data(), bytes, "main", {queues.Graphics, queues.Graphics, queues.Graphics});
     }
 
+    TEST_F(VulkanGraphicsTests, OffscreenUploadsCannotConsumeAnActiveLease)
+    {
+        Vulkan::Context context(app, window.get());
+        auto frame = context.Acquire();
+        ASSERT_TRUE(frame);
+        std::array<std::byte, 4> pixel{};
+        auto image = context.GetDevice().CreateTexture({}, pixel);
+        ASSERT_TRUE(image);
+        ASSERT_THROW(context.FlushUploads(), std::logic_error);
+        EXPECT_FALSE(image->History()->Last);
+        auto list = context.GetCommandBuffer();
+        list->Begin();
+        list->End();
+        context.Submit(*list);
+        context.Present(std::move(*frame));
+        EXPECT_TRUE(image->History()->Last);
+    }
+
     TEST_F(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
     {
         Vulkan::Context context(app, window.get());

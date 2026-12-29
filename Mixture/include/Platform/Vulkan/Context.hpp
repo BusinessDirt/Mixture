@@ -190,7 +190,8 @@ namespace Mixture::Vulkan
 		DescriptorLayoutCache* GetDescriptorLayoutCache() const;
 
 		/** Queues a transfer copy for the active frame, or the next frame if none is recording. */
-		void EnqueueTransferUpload(std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup);
+		void EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
+                                       std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup);
 		void BeginTransferUploads(vk::CommandBuffer commandBuffer);
 		void EndTransferUploads();
 
@@ -201,6 +202,7 @@ namespace Mixture::Vulkan
 		 */
 		static Context& Get();
 
+        void FlushUploads() override;
         QueueMapping Queues() const override;
         Queue& PhysicalQueue(uint32_t index) const;
         bool SupportsCompute(uint32_t queue) const override;
@@ -270,6 +272,8 @@ namespace Mixture::Vulkan
 		{
 			std::function<void(vk::CommandBuffer)> Record;
 			std::function<void()> Cleanup;
+            RHI::ResourceId Identity;
+            RHI::ResourceState Layout;
 		};
 
 		Vector<PendingTransferUpload> m_PendingTransferUploads;

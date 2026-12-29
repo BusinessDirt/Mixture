@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixture/Core/Base.hpp"
+#include "Mixture/Render/RHI/Completion.hpp"
 #include "Mixture/Render/RHI/ResourceStates.hpp"
 
 #include <functional>
@@ -34,7 +35,8 @@ namespace Mixture
         Vertex = 1 << 3,
         Fragment = 1 << 4,
         ColorOutput = 1 << 5,
-        DepthStencil = 1 << 6
+        DepthStencil = 1 << 6,
+        AllCommands = 1 << 7
     };
 
     constexpr RGStage operator|(RGStage a, RGStage b)
@@ -76,6 +78,8 @@ namespace Mixture
             bool NeedsCompute = false;
             Vector<QueueWait> Waits;
             std::function<void(ICommandList&)> Record;
+            /** Application-thread publication before the next batch starts. */
+            std::function<void(QueueToken)> Accepted = {};
         };
     }
 }

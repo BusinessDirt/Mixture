@@ -87,6 +87,11 @@ namespace Mixture::Metal
 
         /** Commit an unsubmitted buffer from this device's queue on the application thread. */
         RHI::QueueToken Submit(MTL::CommandBuffer& buffer);
+        bool HasSubmitted(RHI::QueueToken token) const override
+        {
+            return m_Completion->HasSubmitted(token);
+        }
+
         bool IsComplete(const RHI::CompletionSet& uses) const override;
         void WaitForIdle() override;
 

@@ -368,6 +368,97 @@ namespace Mixture::Tests
         EXPECT_TRUE(observed.expired());
     }
 
+    TEST(RenderGraphTests, ImportAfterCacheHit)
+    {
+        struct Delayed final : HeadlessGraphicsContext
+        {
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            bool SupportsCompute(uint32_t) const override { return true; }
+            Vector<uint32_t> Waits;
+            uint64_t Serial = 8;
+            bool RejectConsumer = false;
+
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                const auto& batch = batches[accepted.size()];
+                Waits.clear();
+                for (auto wait : batch.Waits)
+                    Waits.push_back(accepted[wait.Producer].Queue);
+                if (RejectConsumer && !Waits.empty())
+                    throw std::runtime_error("injected consumer rejection");
+                return {batch.PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto buffer = CreateRef<MockBuffer>(RHI::BufferDesc{4, RHI::BufferUsage::Storage});
+        RenderGraph reader(context.GetDevice()), writer(context.GetDevice());
+        auto compile = [&](RenderGraph& graph, QueueKind queue, bool write)
+        {
+            graph.Clear();
+            const auto handle = graph.ImportResource("persistent", buffer);
+            graph.AddPass<int>("access", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetSideEffect();
+                builder.SetQueue(queue);
+                builder.Use(handle, RGStage::Transfer, write ? RGAccess::Write : RGAccess::Read,
+                            write ? RHI::ResourceState::CopyDest : RHI::ResourceState::CopySource);
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile(context.Queues());
+        };
+        compile(writer, QueueKind::Graphics, true);
+        EXPECT_THROW(writer.ExecuteBatches(context), std::invalid_argument);
+        const auto id = buffer->History();
+        RHI::ResourceHistory::Export(id, {RHI::ResourceState::CopyDest, RGStage::Transfer, RGAccess::Write, 0}, {0, 8});
+        compile(reader, QueueKind::Transfer, false);
+        ASSERT_EQ(reader.ExecuteBatches(context).size(), 1u);
+        EXPECT_EQ(context.Waits, Vector<uint32_t>{0});
+        compile(reader, QueueKind::Compute, false);
+        reader.ExecuteBatches(context);
+        EXPECT_GT(id->Readers.Value(2), 0u);
+        EXPECT_GT(id->Readers.Value(1), 0u);
+        compile(writer, QueueKind::Graphics, true);
+        EXPECT_TRUE(writer.ReusedPlan());
+        writer.ExecuteBatches(context);
+        std::sort(context.Waits.begin(), context.Waits.end());
+        EXPECT_EQ(context.Waits, (Vector<uint32_t>{1, 2}));
+        EXPECT_TRUE(id->Readers.Empty());
+
+        context.RejectConsumer = true;
+        EXPECT_THROW(reader.ExecuteBatches(context), std::runtime_error);
+        // A submitted ownership release without its acquire cannot be silently reused.
+        EXPECT_THROW(reader.ExecuteBatches(context), std::logic_error);
+    }
+
+    TEST(RenderGraphTests, RejectUnsubmittedReadiness)
+    {
+        HeadlessGraphicsContext context;
+        RenderGraph graph(context.GetDevice());
+        auto buffer = CreateRef<MockBuffer>(RHI::BufferDesc{4, RHI::BufferUsage::Storage});
+        RHI::ExternalState initial{{RHI::ResourceState::CopyDest, RGStage::Transfer, RGAccess::Write, 0}, {0, 17}};
+        auto data = graph.ImportResource("unpublished", buffer, initial);
+        graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.Use(data, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+            builder.SetSideEffect();
+        }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        graph.Compile();
+        EXPECT_THROW(graph.ExecuteBatches(context), std::invalid_argument);
+        EXPECT_FALSE(buffer->History()->Last);
+    }
+
+    TEST(RenderGraphTests, ResourceHistoryIsPerAllocation)
+    {
+        alignas(MockBuffer) std::byte bytes[sizeof(MockBuffer)];
+        auto* buffer = new (bytes) MockBuffer({4, RHI::BufferUsage::Storage});
+        const auto old = buffer->History();
+        RHI::ResourceHistory::Export(old, {RHI::ResourceState::CopyDest, RGStage::Transfer, RGAccess::Write, 0}, {0, 2});
+        std::destroy_at(buffer);
+        buffer = new (bytes) MockBuffer({4, RHI::BufferUsage::Storage});
+        EXPECT_NE(old, buffer->History());
+        EXPECT_FALSE(buffer->History()->Last);
+        std::destroy_at(buffer);
+    }
+
     TEST(RenderGraphTests, QueueHazards)
     {
         MockGraphicsDevice device;
@@ -1468,7 +1559,9 @@ namespace Mixture::Tests
         {
             throw std::runtime_error("rejected submission");
         }), std::runtime_error);
+        EXPECT_FALSE(frontier.HasSubmitted({graphics, 3}));
         EXPECT_EQ(submit(graphics).Value, 3u);
+        EXPECT_TRUE(frontier.HasSubmitted({graphics, 3}));
         for (int i = 4; i <= 6; ++i)
             submit(graphics);
         RHI::CompletionSet required;

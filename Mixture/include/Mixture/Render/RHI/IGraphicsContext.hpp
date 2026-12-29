@@ -111,6 +111,11 @@ namespace Mixture::RHI
         /** Submit this context's ended list once. Throws on failure. */
         QueueToken Submit(ICommandList& commands);
 
+        /** Submit pending immutable uploads before resolving persistent batch imports.
+         * Backends with CPU-visible initialization need no queue work.
+         */
+        virtual void FlushUploads() {}
+
         /** Physical queue IDs valid for this device, with aliases collapsed. */
         virtual QueueMapping Queues() const { return {}; }
         virtual bool SupportsCompute(uint32_t) const { return false; }

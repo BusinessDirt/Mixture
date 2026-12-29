@@ -170,6 +170,8 @@ namespace Mixture::RHI
                 if (!token.Value || token.Queue != batch.PhysicalQueue)
                     throw std::logic_error("Backend returned an invalid batch token");
                 accepted.push_back(token);
+                if (batch.Accepted)
+                    batch.Accepted(token);
             }
         }
         catch (...)

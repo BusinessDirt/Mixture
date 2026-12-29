@@ -80,7 +80,7 @@ namespace Mixture::Vulkan
                 {
                     vmaDestroyImage(allocator, handle, allocation);
                 });
-            Context::Get().EnqueueTransferUpload(
+            Context::Get().EnqueueTransferUpload(History(), finalState,
 				[stagingBuffer, destinationImage, width = m_Width, height = m_Height, aspect, finalMapping](vk::CommandBuffer cmd)
 				{
 					vk::ImageMemoryBarrier barrier{};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Render/RHI/ResourceHistory.hpp"
+
 /**
  * @file IBuffer.hpp
  * @brief Interface for GPU buffers.
@@ -80,7 +82,7 @@ namespace Mixture::RHI
 	/**
 	 * @brief Interface representing a GPU buffer.
 	 */
-	class IBuffer
+	class IBuffer : public TrackedResource
 	{
 	public:
 		/**

@@ -54,6 +54,13 @@ namespace Mixture::RHI
             return token;
         }
 
+        /** Query on the submission thread or under the native submission lock. */
+        bool HasSubmitted(QueueToken token) const
+        {
+            CheckActive();
+            return token.Value && token.Queue < m_Submitted.size() && token.Value <= m_Submitted[token.Queue];
+        }
+
         /** Report ordered GPU completion. Late callbacks must never move the frontier back. */
         void Signal(QueueToken token)
         {

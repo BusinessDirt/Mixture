@@ -66,6 +66,12 @@ namespace Mixture::Vulkan
 
         /** Wait for a token issued by this device. Throws on device loss. */
         void Wait(RHI::QueueToken token);
+        bool HasSubmitted(RHI::QueueToken token) const override
+        {
+            std::lock_guard lock(m_QueueMutex);
+            return m_Completion.HasSubmitted(token);
+        }
+
         bool IsComplete(const RHI::CompletionSet& uses) const override;
 
 		/**

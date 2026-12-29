@@ -104,7 +104,7 @@ namespace Mixture::Vulkan
                 {
                     vmaDestroyBuffer(allocator, handle, allocation);
                 });
-            Context::Get().EnqueueTransferUpload(
+            Context::Get().EnqueueTransferUpload(History(), RHI::ResourceState::CopyDest,
 				[stagingBuffer, destination, size = desc.Size](vk::CommandBuffer cmd)
 				{
 					vk::BufferCopy copyRegion;

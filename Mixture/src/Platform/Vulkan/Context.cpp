@@ -108,17 +108,32 @@ namespace Mixture::Vulkan
 		return m_DescriptorLayoutCache.get();
 	}
 
-	void Context::EnqueueTransferUpload(std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup)
+	void Context::EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
+                                       std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup)
 	{
         // Keep the recording closures until the transfer queue accepts this
         // batch. An abandoned command buffer must not lose pending uploads.
-        m_PendingTransferUploads.push_back({std::move(record), std::move(cleanup)});
+        m_PendingTransferUploads.push_back({std::move(record), std::move(cleanup), std::move(id), layout});
         if (m_ActiveTransferCommandBuffer)
         {
             m_PendingTransferUploads.back().Record(m_ActiveTransferCommandBuffer);
             ++m_RecordedUploadCount;
             m_QueueActivity[m_CurrentFrame].Transfer = true;
         }
+    }
+
+    void Context::FlushUploads()
+    {
+        if (HasLease())
+            throw std::logic_error("Offscreen upload submission requires an idle context");
+        if (m_PendingTransferUploads.empty())
+            return;
+        // Use the regular offscreen path so cleanup and replay follow the same
+        // slot and failure rules. This submits the uploads without waiting idle.
+        auto list = GetCommandBuffer();
+        list->Begin();
+        list->End();
+        Submit(*list);
     }
 
     void Context::BeginTransferUploads(vk::CommandBuffer commandBuffer)
@@ -325,9 +340,14 @@ namespace Mixture::Vulkan
         {
             auto& cleanups = m_TransferCleanups[m_CurrentFrame];
             cleanups.reserve(m_RecordedUploadCount);
-            m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
+            const auto token = m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
             for (size_t i = 0; i < m_RecordedUploadCount; ++i)
-                cleanups.push_back(std::move(m_PendingTransferUploads[i].Cleanup));
+            {
+                auto& upload = m_PendingTransferUploads[i];
+                const auto stages = upload.Layout == RHI::ResourceState::CopyDest ? RGStage::Transfer : RGStage::AllCommands;
+                RHI::ResourceHistory::Export(upload.Identity, {upload.Layout, stages, RGAccess::Write, token.Queue}, token);
+                cleanups.push_back(std::move(upload.Cleanup));
+            }
             m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
         }
         if (plan.SubmitCompute)

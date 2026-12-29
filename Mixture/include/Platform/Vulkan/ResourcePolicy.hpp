@@ -11,6 +11,7 @@ namespace Mixture::Vulkan
         using Stage = vk::PipelineStageFlagBits;
         vk::PipelineStageFlags result;
         auto includes = [stages](RGStage bit) { return (stages | bit) == stages; };
+        if (includes(RGStage::AllCommands)) result |= Stage::eAllCommands;
         if (includes(RGStage::Transfer)) result |= Stage::eTransfer;
         if (includes(RGStage::Compute)) result |= Stage::eComputeShader;
         if (includes(RGStage::VertexInput)) result |= Stage::eVertexInput;

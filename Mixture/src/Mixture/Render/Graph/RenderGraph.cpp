@@ -1,6 +1,7 @@
 #include "mxpch.hpp"
 #include <cstdlib>
 #include "Mixture/Render/Graph/RenderGraph.hpp"
+#include "Mixture/Render/Graph/ResourceHistory.hpp"
 #include "Mixture/Render/RenderStats.hpp"
 
 #include "Mixture/Core/Application.hpp"
@@ -412,6 +413,7 @@ namespace Mixture
 		m_ReusedPlan = false;
 		m_PassAllocator.Reset();
 		m_FrameResources.clear();
+        m_Imports.clear();
 		m_Plan.Passes.clear();
 		m_Plan.Resources.clear();
 		m_ResourceLookup.clear();
@@ -523,7 +525,9 @@ namespace Mixture
 	void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
 	{
 		if (!context)
-			throw std::invalid_argument("RenderGraph::Execute requires a graphics context");
+            throw std::invalid_argument("RenderGraph::Execute requires a graphics context");
+        if (!m_Imports.empty())
+            throw std::logic_error("Persistent imports require ExecuteBatches");
 		if (m_Plan.Releases.size() != m_Plan.Passes.size() || m_Plan.Submissions.Batches.size() != m_Plan.Passes.size())
 			throw std::logic_error("Compile the render graph before execution");
 		for (const auto& pass : m_Plan.Passes)
@@ -702,39 +706,85 @@ namespace Mixture
         if (batches.size() != m_Plan.Passes.size() || batches.size() != m_Plan.Releases.size())
             throw std::logic_error("Compile before submitting batches");
 
-        Vector<RHI::CommandBatch> commands;
-        commands.reserve(batches.size());
-        std::unordered_map<RHI::IBuffer*, uint32_t> owners;
+        if (!m_Imports.empty())
+            context.FlushUploads();
+
+        ResourceHandoffs handoffs(context.Queues());
+        Vector<Vector<RGBarrier>> incoming;
+        Vector<Vector<QueueWait>> waits(batches.size());
+        std::unordered_set<const RHI::ResourceHistory*> seen;
         for (size_t i = 0; i < batches.size(); ++i)
         {
-            const auto& batch = batches[i];
-            bool compute = false;
-            for (const auto& use : batch.Uses)
+            auto& barriers = incoming.emplace_back(m_Plan.Passes[i].Barriers);
+            for (const auto& use : batches[i].Uses)
             {
-                compute |= (use.Stages | RGStage::Compute) == use.Stages;
                 const auto& node = m_Plan.Resources.at(use.Resource.ID);
                 if (node.Type == RGResourceType::Texture && node.TextureDesc.InitialState != RHI::ResourceState::Undefined)
                     throw std::invalid_argument("Fresh batch textures must start in Undefined state");
-                if (node.Type == RGResourceType::ImportedTexture)
-                    throw std::logic_error("Imported textures require external batch state tracking");
-                if (node.Type != RGResourceType::ImportedBuffer)
+                if (node.Type != RGResourceType::ImportedTexture && node.Type != RGResourceType::ImportedBuffer)
                     continue;
-                const auto usage = node.BufferDesc.Usage;
-                if ((usage != RHI::BufferUsage::TransferSrc && usage != RHI::BufferUsage::TransferDst) ||
-                    !std::any_of(m_FrameResources.begin(), m_FrameResources.end(),
-                                 [&](const Ref<void>& pin) { return pin.get() == node.ExternalBuffer; }) ||
-                    owners.try_emplace(node.ExternalBuffer, batch.PhysicalQueue).first->second != batch.PhysicalQueue)
-                    throw std::logic_error("Offscreen import must be a retained, ready, single-queue host buffer");
+                const auto import = m_Imports.find(use.Resource.ID);
+                if (import == m_Imports.end())
+                    throw std::invalid_argument("Offscreen batch imports require shared ownership");
+                if (node.FirstPassIndex != static_cast<int32_t>(i))
+                    continue;
+                const auto& [id, initial] = import->second;
+                if (!id->Last && initial && initial->Submitted.Value &&
+                    !context.GetDevice().HasSubmitted(initial->Submitted))
+                    throw std::invalid_argument("External readiness token was never submitted");
+                if (!seen.insert(id.get()).second)
+                    throw std::invalid_argument("Import each allocation once per graph");
+                auto it = std::find_if(barriers.begin(), barriers.end(), [&](const RGBarrier& barrier)
+                {
+                    return barrier.Resource == use.Resource;
+                });
+                if (it == barriers.end())
+                    throw std::logic_error("Missing first transition for persistent import");
+                handoffs.Resolve(id, initial, *it, waits[i]);
             }
-            commands.push_back({m_Plan.Passes[i].Queue, batch.PhysicalQueue, compute, batch.Waits,
-                [this, i, &context](RHI::ICommandList& list)
+        }
+
+        Vector<RHI::CommandBatch> commands;
+        const auto prefix = handoffs.Sources.size();
+        commands.reserve(prefix + batches.size());
+        auto release = [this](const Vector<RGBarrier>& barriers)
+        {
+            for (const auto& barrier : barriers)
+                if (auto it = m_Imports.find(barrier.Resource.ID); it != m_Imports.end())
+                    it->second.Identity->Released = true;
+        };
+        for (const auto& source : handoffs.Sources)
+        {
+            commands.push_back({source.Queue, source.Physical, false, {},
+                [this, &source](RHI::ICommandList& list) { RecordBarriers(&list, source.Releases, true); },
+                [release, &source](RHI::QueueToken) { release(source.Releases); }});
+        }
+        for (size_t i = 0; i < batches.size(); ++i)
+        {
+            const auto& batch = batches[i];
+            for (auto wait : batch.Waits)
+                waits[i].push_back({prefix + wait.Producer, wait.Stages});
+            const auto compute = std::any_of(batch.Uses.begin(), batch.Uses.end(), [](const RGUsage& use)
+            {
+                return (use.Stages | RGStage::Compute) == use.Stages;
+            });
+            commands.push_back({m_Plan.Passes[i].Queue, batch.PhysicalQueue, compute, std::move(waits[i]),
+                [this, i, &context, &incoming](RHI::ICommandList& list)
                 {
                     const auto& pass = m_Plan.Passes[i];
                     list.Stats().RecordRenderPass();
-                    RecordBarriers(&list, pass.Barriers);
+                    RecordBarriers(&list, incoming[i]);
                     RecordPass(pass, &list, &context);
                     RecordBarriers(&list, m_Plan.Submissions.Batches[i].Releases, true);
                     ReleaseTransientHandles(i);
+                },
+                [this, &batch, release](RHI::QueueToken token)
+                {
+                    for (const auto& use : batch.Uses)
+                        if (auto it = m_Imports.find(use.Resource.ID); it != m_Imports.end())
+                            RHI::ResourceHistory::Export(it->second.Identity,
+                                {use.State, use.Stages, use.Access, batch.PhysicalQueue}, token);
+                    release(batch.Releases);
                 }});
         }
 
@@ -763,7 +813,9 @@ namespace Mixture
             }
         }
         RenderStats::Get().ResetGraphStats();
-        return context.Submit(commands, std::move(retained));
+        auto tokens = context.Submit(commands, std::move(retained));
+        tokens.erase(tokens.begin(), tokens.begin() + prefix);
+        return tokens;
     }
 
 	RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource)
@@ -784,7 +836,7 @@ namespace Mixture
 		node.TextureDesc.Height = resource->GetHeight();
 		node.TextureDesc.PixelFormat = resource->GetFormat();
 		node.TextureDesc.Samples = resource->GetSampleCount();
-		node.TextureDesc.InitialState = RHI::ResourceState::Undefined; // We don't track external state yet
+		node.TextureDesc.InitialState = RHI::ResourceState::Undefined; // Batch history patches the frame-local transition.
 
 		node.ExternalTexture = resource;
 

@@ -145,11 +145,27 @@ namespace Mixture
 
         /**
          * Submit self-contained offscreen passes in compiled order. Fresh textures
-         * must start in the Undefined state. Imported host buffers
-         * must be ready and retained, and may only be used on one physical queue.
+         * must start in the Undefined state. Use the shared import overloads for
+         * persistent resources. The result contains one token per graph pass,
+         * excluding internal synchronization commands.
          * Throws before dependent passes if recording or submission fails.
          */
         Vector<RHI::QueueToken> ExecuteBatches(RHI::IGraphicsContext& context);
+
+        /** Retain a persistent allocation for batch execution. The first use
+         * requires explicit readiness unless an upload already published it.
+         * Keep all subsequent GPU accesses in this context's batch path.
+         */
+        template<class T>
+            requires (std::derived_from<T, RHI::IBuffer> || std::derived_from<T, RHI::ITexture>)
+        RGResourceHandle ImportResource(const std::string& name, const Ref<T>& resource,
+                                        std::optional<RHI::ExternalState> initial = std::nullopt)
+        {
+            const auto handle = ImportResource(name, resource.get());
+            m_Imports.emplace(handle.ID, PersistentImport{resource->History(), initial});
+            Retain(resource);
+            return handle;
+        }
 
 		/**
 		 * @brief Imports an external texture resource (e.g., Swapchain Backbuffer) into the graph.
@@ -250,6 +266,12 @@ namespace Mixture
 
 		friend class RenderGraphBuilder;
 		Vector<Ref<void>> m_FrameResources;
+        struct PersistentImport
+        {
+            RHI::ResourceId Identity;
+            std::optional<RHI::ExternalState> Initial;
+        };
+        std::unordered_map<uint32_t, PersistentImport> m_Imports;
 
 		// A single structural plan. No external resources, callbacks or arena pointers.
 		struct CachedPass
