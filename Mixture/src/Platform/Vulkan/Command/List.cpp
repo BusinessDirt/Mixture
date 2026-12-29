@@ -366,6 +366,13 @@ namespace Mixture::Vulkan
         m_IsPipelineBound = true;
 		if (m_CurrentPipeline != vkPipeline)
         {
+            // A generic pipeline may have staged a combined sampler for set 3.
+            // Do not flush it into the material's separate image/sampler layout.
+            if (vkPipeline->Material().Mode != RHI::MaterialMode::None)
+                std::erase_if(m_Bindings, [&](const auto& entry)
+                {
+                    return vkPipeline->Material().ReservesSet(entry.first.first);
+                });
             m_DescriptorsDirty = !m_Bindings.empty();
             m_MaterialSet = nullptr;
         }
@@ -476,6 +483,8 @@ namespace Mixture::Vulkan
 	void CommandList::SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set)
     {
         RequireRecording();
+        if (m_CurrentPipeline && m_CurrentPipeline->Material().ReservesSet(set))
+            throw std::invalid_argument("Set 3 is reserved for BindMaterial on this pipeline");
 		m_Bindings[{set, binding}].Buffer = buffer;
 		m_Bindings[{set, binding}].Texture = nullptr;
 		m_Bindings[{set, binding}].Type = vk::DescriptorType::eUniformBuffer;
@@ -531,6 +540,8 @@ namespace Mixture::Vulkan
     void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
     {
         RequireRecording();
+        if (m_CurrentPipeline && m_CurrentPipeline->Material().ReservesSet(set))
+            throw std::invalid_argument("Set 3 is reserved for BindMaterial on this pipeline");
 		m_Bindings[{set, binding}].Buffer = nullptr;
 		m_Bindings[{set, binding}].Texture = texture;
 		m_Bindings[{set, binding}].Type = vk::DescriptorType::eCombinedImageSampler;

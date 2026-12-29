@@ -14,6 +14,9 @@ namespace Mixture::RHI
         MaterialMode Mode = MaterialMode::None;
         uint32_t NativeSlot = 0;
         uint32_t SamplerSlot = 0;
+
+        /** Generic setters cannot overwrite a material page or its sampler. */
+        bool ReservesSet(uint32_t set) const { return Mode != MaterialMode::None && set == 3; }
     };
 
 	/**

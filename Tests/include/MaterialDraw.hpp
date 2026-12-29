@@ -29,6 +29,19 @@ namespace Mixture::Tests
         auto cameraBuffer = makeUniform(camera), lightBuffer = makeUniform(lights);
         ASSERT_TRUE(geometry && cameraBuffer && lightBuffer);
         ::testing::Test::RecordProperty("MaterialIndexing", device.SupportsMaterialIndexing() ? "tested" : "unavailable");
+        // A generic pipeline may stage a combined image at set 3 before switching
+        // to a material pipeline with a different descriptor layout at that set.
+        const auto generic = ShaderCompiler::CompileDetailed(
+            "[[vk::binding(0, 3)]] Texture2D<float4> legacyTexture;\n" + source, api);
+        ASSERT_TRUE(generic.Succeeded()) << generic.Diagnostics;
+        auto stageShader = [&](RHI::ShaderStage stage)
+        {
+            return device.CreateShader(generic.Bytecode.data(), generic.Bytecode.size(), stage,
+                                       {4, 1, stage}, generic.Reflection);
+        };
+        auto genericVertex = stageShader(RHI::ShaderStage::Vertex);
+        auto genericFragment = stageShader(RHI::ShaderStage::Fragment);
+        ASSERT_TRUE(genericVertex && genericFragment);
         for (bool indexed : {false, true})
         {
             SCOPED_TRACE(indexed ? "Indexed" : "Conventional");
@@ -58,6 +71,10 @@ namespace Mixture::Tests
             desc.DepthStencil.depthTest = desc.DepthStencil.depthWrite = false;
             auto pipeline = device.CreatePipeline(desc);
             ASSERT_TRUE(pipeline);
+            desc.VertexShader = genericVertex.get();
+            desc.FragmentShader = genericFragment.get();
+            auto legacy = device.CreatePipeline(desc);
+            ASSERT_TRUE(legacy);
             RHI::TextureDesc color;
             color.Width = color.Height = 4;
             color.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::TransferSource;
@@ -85,6 +102,8 @@ namespace Mixture::Tests
             {
                 list.BeginRendering(pass);
                 list.SetViewport(0, 0, 4, 4);
+                list.BindPipeline(legacy.get());
+                list.SetTexture(0, a.get(), 3);
                 list.BindPipeline(pipeline.get());
                 list.BindVertexBuffer(geometry.get(), 0);
                 list.SetUniformBuffer(0, cameraBuffer.get(), 0);
@@ -94,6 +113,8 @@ namespace Mixture::Tests
                 list.PushConstants(pipeline.get(), RHI::ShaderStage::Vertex, &model, sizeof(model));
                 list.SetScissor(0, 0, 1, 4);
                 list.BindMaterial(original);
+                ASSERT_THROW(list.SetTexture(0, a.get(), 3), std::invalid_argument);
+                ASSERT_THROW(list.SetUniformBuffer(1, uniform.get(), 3), std::invalid_argument);
                 list.Draw(3, 1, 0, 0);
                 list.SetScissor(1, 0, 1, 4);
                 list.SetUniformBuffer(0, firstUniform.get(), 1);

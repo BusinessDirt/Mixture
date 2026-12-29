@@ -277,6 +277,8 @@ namespace Mixture::Metal
 	void CommandList::SetUniformBuffer(uint32_t binding, RHI::IBuffer* buffer, uint32_t set)
     {
         RequireRecording();
+        if (m_BoundPipeline && m_BoundPipeline->Material().ReservesSet(set))
+            throw std::invalid_argument("Set 3 is reserved for BindMaterial on this pipeline");
 		if (!m_Encoder || !buffer)
 			return;
 
@@ -351,6 +353,8 @@ namespace Mixture::Metal
     void CommandList::SetTexture(uint32_t binding, RHI::ITexture* texture, uint32_t set)
     {
         RequireRecording();
+        if (m_BoundPipeline && m_BoundPipeline->Material().ReservesSet(set))
+            throw std::invalid_argument("Set 3 is reserved for BindMaterial on this pipeline");
 		if (!m_Encoder || !texture || !m_BoundPipeline)
 			return;
 		auto* mtlTex = static_cast<Texture*>(texture);
