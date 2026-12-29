@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/Graph/SubmissionPlan.hpp"
+#include "Mixture/Render/Graph/ResourceHistory.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/RHI/Completion.hpp"
 
@@ -204,6 +205,46 @@ namespace Mixture
                            plan.Passes[edge.Consumer].Barriers[edge.Barrier]);
             }
         }
+    }
+
+    void ResourceHandoffs::ValidateExternal(const RHI::ExternalState& initial, const RGResourceNode& node,
+                                             const RHI::IGraphicsContext& context) const
+    {
+        const auto& state = initial.Access;
+        if (state.Access == RGAccess::None)
+        {
+            if (state.Layout != State::Undefined || state.Stages != RGStage::None || initial.Submitted.Value)
+                throw std::invalid_argument("Unowned allocations require host readiness and undefined layout");
+            return;
+        }
+        if (initial.Submitted.Value && (initial.Submitted.Queue != state.Owner ||
+            !context.GetDevice().HasSubmitted(initial.Submitted)))
+            throw std::invalid_argument("External readiness requires a submitted token from the owner queue");
+
+        // Aliased roles inherit the capabilities of the most capable physical queue.
+        const auto queue = state.Owner == m_Queues.Graphics ? QueueKind::Graphics :
+                           state.Owner == m_Queues.Compute ? QueueKind::Compute : QueueKind::Transfer;
+        if (m_Queues.Resolve(queue) != state.Owner ||
+            ((state.Stages | RGStage::Compute) == state.Stages && !context.SupportsCompute(state.Owner)))
+            throw std::invalid_argument("Unsupported external resource owner or stage");
+
+        const bool attachment = state.Layout == State::RenderTarget || state.Layout == State::DepthStencilWrite ||
+                                state.Layout == State::DepthStencilRead;
+        if (attachment)
+        {
+            const bool depth = state.Layout != State::RenderTarget;
+            const bool validAccess = state.Layout == State::DepthStencilRead ? state.Access == RGAccess::Read :
+                state.Access == RGAccess::Write || state.Access == RGAccess::ReadWrite;
+            if (queue != QueueKind::Graphics || !IsTexture(node) || !validAccess ||
+                depth != RHI::IsDepthFormat(node.TextureDesc.PixelFormat) ||
+                state.Stages != (depth ? RGStage::DepthStencil : RGStage::ColorOutput))
+                throw std::invalid_argument("Invalid external attachment access for " + node.Name);
+            return;
+        }
+
+        // Apply the same access, shader-stage and allocation rules as explicit graph uses.
+        if (!ValidUsage({node.Handle, state.Stages, state.Access, state.Layout}, queue, node))
+            throw std::invalid_argument("Invalid external resource access for " + node.Name);
     }
 
     void RGExecutionPlan::Compile(QueueMapping queues)

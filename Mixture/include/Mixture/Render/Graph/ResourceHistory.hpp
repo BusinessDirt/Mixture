@@ -8,6 +8,9 @@
 
 namespace Mixture
 {
+    struct RGResourceNode;
+    namespace RHI { class IGraphicsContext; }
+
     /** Frame-local specialization of a structural plan. Binary semaphores cannot
      * be attached retroactively to a producer, so enqueue one ordered signal
      * batch per prior queue. Include ownership releases there when required.
@@ -24,6 +27,12 @@ namespace Mixture
 
         explicit ResourceHandoffs(QueueMapping queues) : m_Queues(queues) {}
 
+        /** Check caller-supplied readiness before flushing uploads or issuing releases.
+         * Internally published states, including post-upload layouts, are authoritative.
+         */
+        void ValidateExternal(const RHI::ExternalState& initial, const RGResourceNode& node,
+                              const RHI::IGraphicsContext& context) const;
+
         /** Patch the first transition in the frame copy, preserving widened reader masks. */
         void Resolve(const RHI::ResourceId& id, const std::optional<RHI::ExternalState>& initial,
                      RGBarrier& barrier, Vector<QueueWait>& waits)
@@ -33,17 +42,8 @@ namespace Mixture
             if (!id->Last && !initial)
                 throw std::invalid_argument("Persistent import requires initial state and readiness");
             const auto state = id->Last ? *id->Last : initial->Access;
-            if (!id->Last && initial->Submitted.Value && initial->Submitted.Queue != state.Owner)
-                throw std::invalid_argument("External submission token belongs to another queue");
             if (state.Access == RGAccess::None)
-            {
-                if (state.Layout != RHI::ResourceState::Undefined || state.Stages != RGStage::None ||
-                    (!id->Last && initial->Submitted.Value))
-                    throw std::invalid_argument("Unowned allocations require host readiness and undefined layout");
                 return;
-            }
-            if (state.Stages == RGStage::None || state.Layout == RHI::ResourceState::Undefined)
-                throw std::invalid_argument("Incomplete external access state");
 
             barrier.Before = state.Layout;
             barrier.SourceStages = state.Stages;

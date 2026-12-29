@@ -706,10 +706,13 @@ namespace Mixture
         if (batches.size() != m_Plan.Passes.size() || batches.size() != m_Plan.Releases.size())
             throw std::logic_error("Compile before submitting batches");
 
+        ResourceHandoffs handoffs(context.Queues());
+        for (const auto& [index, import] : m_Imports)
+            if (!import.Identity->Last && import.Initial && m_Plan.Resources.at(index).FirstPassIndex >= 0)
+                handoffs.ValidateExternal(*import.Initial, m_Plan.Resources[index], context);
         if (!m_Imports.empty())
             context.FlushUploads();
 
-        ResourceHandoffs handoffs(context.Queues());
         Vector<Vector<RGBarrier>> incoming;
         Vector<Vector<QueueWait>> waits(batches.size());
         std::unordered_set<const RHI::ResourceHistory*> seen;
@@ -729,9 +732,6 @@ namespace Mixture
                 if (node.FirstPassIndex != static_cast<int32_t>(i))
                     continue;
                 const auto& [id, initial] = import->second;
-                if (!id->Last && initial && initial->Submitted.Value &&
-                    !context.GetDevice().HasSubmitted(initial->Submitted))
-                    throw std::invalid_argument("External readiness token was never submitted");
                 if (!seen.insert(id.get()).second)
                     throw std::invalid_argument("Import each allocation once per graph");
                 auto it = std::find_if(barriers.begin(), barriers.end(), [&](const RGBarrier& barrier)

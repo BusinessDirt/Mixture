@@ -429,6 +429,53 @@ namespace Mixture::Tests
         EXPECT_THROW(reader.ExecuteBatches(context), std::logic_error);
     }
 
+    TEST(RenderGraphTests, InvalidExternalStateNeverReleasesOwnership)
+    {
+        struct Tracking final : HeadlessGraphicsContext
+        {
+            int Submissions = 0;
+            int Flushes = 0;
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            void FlushUploads() override { ++Flushes; }
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                ++Submissions;
+                return {batches[accepted.size()].PhysicalQueue, static_cast<uint64_t>(Submissions)};
+            }
+        } context;
+        auto reject = [&](auto allocation, RHI::AccessState access)
+        {
+            RenderGraph graph(context.GetDevice());
+            const auto handle = graph.ImportResource("external", allocation, RHI::ExternalState{access, {}});
+            graph.AddPass<int>("consume", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetQueue(QueueKind::Transfer);
+                builder.Use(handle, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+                builder.SetSideEffect();
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile(context.Queues());
+            EXPECT_THROW(graph.ExecuteBatches(context), std::invalid_argument);
+            const auto history = allocation->History();
+            EXPECT_FALSE(history->Last);
+            EXPECT_FALSE(history->Released);
+            EXPECT_TRUE(history->Readers.Empty());
+            EXPECT_EQ(history->Writer.Value, 0u);
+            EXPECT_EQ(context.Submissions, 0);
+            EXPECT_EQ(context.Flushes, 0);
+        };
+        using State = RHI::ResourceState;
+        auto storage = [] { return CreateRef<MockBuffer>(RHI::BufferDesc{4, RHI::BufferUsage::Storage}); };
+        reject(storage(), {State::CopyDest, RGStage::Fragment, RGAccess::Write, 0});
+        reject(storage(), {State::CopyDest, RGStage::Transfer, RGAccess::Read, 0});
+        reject(storage(), {State::RenderTarget, RGStage::ColorOutput, RGAccess::Write, 0});
+        reject(storage(), {State::IndexBuffer, RGStage::VertexInput, RGAccess::Read, 0});
+        reject(storage(), {State::ShaderResource, RGStage::Fragment, RGAccess::Read, 1});
+        reject(storage(), {State::UnorderedAccess, RGStage::Compute, static_cast<RGAccess>(255), 0});
+        reject(CreateRef<MockTexture>(RHI::TextureDesc{}), {State::IndexBuffer, RGStage::VertexInput, RGAccess::Read, 0});
+        reject(CreateRef<MockTexture>(RHI::TextureDesc{}), {State::DepthStencilWrite, RGStage::DepthStencil, RGAccess::Write, 0});
+    }
+
     TEST(RenderGraphTests, RejectUnsubmittedReadiness)
     {
         HeadlessGraphicsContext context;
