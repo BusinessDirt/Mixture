@@ -9,7 +9,7 @@
 
 namespace Mixture
 {
-	SceneView SceneView::Extract(Scene& scene, float aspect)
+	auto SceneView::Extract(Scene& scene, float aspect) -> SceneView
 	{
 		SceneView view;
 		// Compute ViewProjection matrix from active camera in scene
@@ -18,7 +18,7 @@ namespace Mixture
 		glm::vec3 cameraPosition(0.0f, 0.0f, 5.0f);
 		bool foundCamera = false;
 
-		scene.Each([&](flecs::entity e, const CameraComponent& camera, const TransformComponent& transform)
+		scene.Each([&](flecs::entity e, const CameraComponent& camera, const TransformComponent& transform) -> void
 				   {
             if (camera.Primary && !foundCamera)
             {
@@ -40,7 +40,7 @@ namespace Mixture
 		camData.Position = glm::vec4(cameraPosition.x, cameraPosition.y, cameraPosition.z, 0.0f);
 
 		auto& lightingData = view.Lighting;
-		scene.Each([&](flecs::entity, const LightComponent& light, const TransformComponent& transform)
+		scene.Each([&](flecs::entity, const LightComponent& light, const TransformComponent& transform) -> void
 				   {
             if (!light.Enabled || lightingData.Header.x >= MaxSceneLights) return;
 
@@ -51,15 +51,15 @@ namespace Mixture
             gpuLight.ColorIntensity = glm::vec4(light.Color, light.Intensity);
             gpuLight.SpotAngles = glm::vec4(glm::cos(glm::radians(light.SpotAngle)), 0.0f, 0.0f, 0.0f); });
 
-		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform)
+		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
             if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({ transform.GetTransform(), mesh.MaterialAsset->GetData() }); });
+                view.Draws.push_back({ .Model = transform.GetTransform(), .Surface = mesh.MaterialAsset->GetData() }); });
 		return view;
 	}
 
-	bool SceneRenderer::AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
-								const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex)
+	auto SceneRenderer::AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
+								const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex) -> bool
 	{
 		m_DrewScene = false;
 		const auto& target = graph.GetTextureDesc(output);
@@ -69,7 +69,7 @@ namespace Mixture
 			m_Frames.resize(frameIndex + 1);
 		auto& frame = m_Frames[frameIndex];
 
-		auto update = [&](auto& buffer, auto& previous, const auto& current, const char* name)
+		auto update = [&](auto& buffer, auto& previous, const auto& current, const char* name) -> bool
 		{
 			if (buffer && std::memcmp(&previous, &current, sizeof(current)) == 0)
 				return true;
@@ -125,7 +125,7 @@ namespace Mixture
 				}
 				graph.Retain(uniform);
 			}
-			draws.push_back({draw.Model, uniform.get()});
+			draws.push_back({.Model = draw.Model, .Uniform = uniform.get()});
 		}
 		frame.Materials = std::move(used);
 		graph.Retain(vertices);
@@ -146,7 +146,7 @@ namespace Mixture
 
 		RGResourceHandle depthResource = graph.CreateResource("SceneDepth", depthDesc);
 
-		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data)
+		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data) -> void
 									 {
                 RGAttachmentInfo colorInfo;
                 colorInfo.Handle = output;
@@ -173,7 +173,7 @@ namespace Mixture
                 desc.DepthStencil.depthWrite = true;
                 desc.DepthStencil.depthCompareOp = RHI::CompareOp::Less;
                 desc.DepthAttachmentFormat = RHI::Format::D32_FLOAT;
-                data.Pipeline = desc.VertexShader && desc.FragmentShader ? builder.CreatePipeline(desc) : nullptr; }, [this, camera = frame.Camera.get(), lights = frame.Lights.get(), vertex = vertices.get(), count, draws = std::move(draws)](const RenderGraphRegistry&, const ScenePassData& data, RHI::ICommandList* cmd)
+                data.Pipeline = desc.VertexShader && desc.FragmentShader ? builder.CreatePipeline(desc) : nullptr; }, [this, camera = frame.Camera.get(), lights = frame.Lights.get(), vertex = vertices.get(), count, draws = std::move(draws)](const RenderGraphRegistry&, const ScenePassData& data, RHI::ICommandList* cmd) -> void
 									 {
                 if (!data.Pipeline) return;
                 cmd->BindPipeline(data.Pipeline);

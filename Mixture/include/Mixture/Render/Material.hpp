@@ -40,7 +40,7 @@ namespace Mixture
 	class Material : public IAsset
 	{
 	public:
-		Material(const std::string& name = "Default Material", UUID id = UUID());
+		Material(std::string name = "Default Material", UUID id = UUID());
 		~Material() override = default;
 
 		static Ref<Material> Create(const std::string& name = "Default Material", UUID id = UUID());

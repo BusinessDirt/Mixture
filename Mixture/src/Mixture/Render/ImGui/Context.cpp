@@ -10,7 +10,7 @@
 
 namespace Mixture
 {
-	Scope<ImGuiContext> ImGuiContext::Create(void* windowHandle, RHI::IGraphicsContext& graphicsContext)
+	auto ImGuiContext::Create(void* windowHandle, RHI::IGraphicsContext& graphicsContext) -> Scope<ImGuiContext>
 	{
 		switch (graphicsContext.GetAPI())
 		{

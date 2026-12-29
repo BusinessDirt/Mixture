@@ -1,19 +1,21 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/Material.hpp"
 
+#include <utility>
+
 namespace Mixture
 {
-	Material::Material(const std::string& name, UUID id)
-		: m_Name(name), m_ID(id)
+	Material::Material(std::string name, UUID id)
+		: m_Name(std::move(name)), m_ID(id)
 	{
 	}
 
-	Ref<Material> Material::Create(const std::string& name, UUID id)
+	auto Material::Create(const std::string& name, UUID id) -> Ref<Material>
 	{
 		return CreateRef<Material>(name, id);
 	}
 
-	RHI::IBuffer* Material::GetUniformBuffer(RHI::IGraphicsDevice& device, uint32_t frameIndex)
+	auto Material::GetUniformBuffer(RHI::IGraphicsDevice& device, uint32_t frameIndex) -> RHI::IBuffer*
 	{
 		const auto slot = frameIndex % FramesInFlight;
 		auto& buffer = m_UniformBuffers[slot];

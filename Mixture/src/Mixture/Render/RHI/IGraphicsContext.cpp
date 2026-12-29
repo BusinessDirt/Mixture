@@ -11,7 +11,7 @@
 
 namespace Mixture::RHI
 {
-	Scope<IGraphicsContext> IGraphicsContext::Create(const ApplicationDescription& appDescription, void* windowHandle)
+	auto IGraphicsContext::Create(const ApplicationDescription& appDescription, void* windowHandle) -> Scope<IGraphicsContext>
 	{
 		switch (appDescription.API)
 		{

@@ -3,7 +3,7 @@
 
 namespace Mixture
 {
-	RenderStats& RenderStats::Get()
+	auto RenderStats::Get() -> RenderStats&
 	{
 		static RenderStats instance;
 		return instance;

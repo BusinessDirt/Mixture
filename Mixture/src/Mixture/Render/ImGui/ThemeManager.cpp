@@ -12,7 +12,7 @@ namespace Mixture
 		SetTheme(dark);
 	}
 
-	ThemeManager& ThemeManager::Get()
+	auto ThemeManager::Get() -> ThemeManager&
 	{
 		static ThemeManager instance;
 		return instance;
@@ -30,7 +30,7 @@ namespace Mixture
 		}
 	}
 
-	bool ThemeManager::SetTheme(const std::string& name)
+	auto ThemeManager::SetTheme(const std::string& name) -> bool
 	{
 		for (const auto& theme : m_Themes)
 		{
