@@ -497,10 +497,12 @@ namespace Mixture
             {
                 std::scoped_lock lock(m_CacheMutex);
                 if (m_AssetCache.Contains(id) || m_LoadingAssets.contains(id))
-                    return true;
+                    return Admission::Existing;
             }
             const auto metadata = AssetRegistry::Get().GetMetadata(id);
-            return metadata.ID.IsValid() && EnqueueLoad({metadata.Type, metadata.FilePath, id, 0});
+            if (metadata.ID.IsValid() && EnqueueLoad({metadata.Type, metadata.FilePath, id, 0}))
+                return Admission::Started;
+            return Admission::Failed;
         });
     }
 

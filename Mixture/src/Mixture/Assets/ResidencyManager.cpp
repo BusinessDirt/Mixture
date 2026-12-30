@@ -134,10 +134,11 @@ namespace Mixture
         m_Demand.clear();
     }
 
-    void ResidencyManager::CollectDemand(const std::function<bool(UUID)>& start)
+    void ResidencyManager::CollectDemand(const std::function<Admission(UUID)>& start)
     {
         decltype(m_Demand) next;
         std::unordered_set<UUID> fresh;
+        std::unordered_multimap<UUID, Ref<Request>> outstanding;
         auto add = [&](Demand demand)
         {
             if (Validate(demand) != ResidencyStatus::Pending)
@@ -171,6 +172,8 @@ namespace Mixture
                 add(demand);
                 if (!request->Collected)
                     fresh.insert(demand.ID);
+                else if (request->Result == ResidencyStatus::Pending)
+                    outstanding.emplace(demand.ID, request);
                 request->Collected = true;
                 return false;
             });
@@ -185,13 +188,23 @@ namespace Mixture
         });
         for (UUID id : order)
         {
-            // Observe an outstanding decode before starting another one. A worker
-            // may already have removed a failed job from the loading map.
             const auto prior = m_Demand.find(id);
-            if (prior != m_Demand.end() && (prior->second.Pending ||
-                (prior->second.Failed && !fresh.contains(id))))
+            if (!fresh.contains(id) && prior != m_Demand.end() && (prior->second.Pending || prior->second.Failed))
                 continue;
-            next.at(id).Failed = !start(id);
+
+            const auto admission = start(id);
+            next.at(id).Failed = admission == Admission::Failed;
+            if (admission == Admission::Existing)
+                continue;
+
+            // No job or resident survived from the last boundary. A replacement
+            // read belongs to the new tickets alone, even if it completes inline.
+            const auto [begin, end] = outstanding.equal_range(id);
+            for (auto it = begin; it != end; ++it)
+            {
+                const auto& request = it->second;
+                request->Result = request->Released ? ResidencyStatus::Cancelled : ResidencyStatus::Failed;
+            }
         }
 
         std::scoped_lock lock(m_Mutex);
