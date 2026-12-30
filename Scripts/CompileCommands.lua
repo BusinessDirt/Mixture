@@ -11,11 +11,15 @@ newaction {
 
         local cfg = premake.project.getconfig(prj, "Release")
         local windows = cfg.system == "windows"
-        local args = windows and { "clang-cl", "/std:c++latest", "/O2" }
-            or { "clang++", "-std=" .. cfg.cppdialect:lower(), "-O2" }
+        local dialect = cfg.cppdialect:lower()
+        -- clang-cl may ignore /std:c++23. Forward the exact standard to Clang.
+        local windowsStandard = dialect == "c++23" and "/clang:-std=c++23" or "/std:" .. dialect
+        local args = windows and { "clang-cl", windowsStandard, "/O2" }
+            or { "clang++", "-std=" .. dialect, "-O2" }
         if cfg.system == "macosx" then
+            local arch = cfg.architecture:lower()
             table.insert(args, "-arch")
-            table.insert(args, cfg.architecture == "AARCH64" and "arm64" or "x86_64")
+            table.insert(args, (arch == "aarch64" or arch == "arm64") and "arm64" or "x86_64")
             table.insert(args, "-isysroot")
             local sdk = os.outputof("xcrun --sdk macosx --show-sdk-path")
             table.insert(args, (sdk:gsub("%s+$", "")))
