@@ -30,6 +30,9 @@ namespace Mixture
         RHI::ResourceState State;
         UseRange Range{};
         size_t Producer = SIZE_MAX;
+
+        /** Append every structural field, including an explicitly selected producer and range. */
+        void AppendKey(Vector<uint64_t>& key) const;
     };
 
     /** A cross-queue transition appears in both producer releases and consumer barriers. */

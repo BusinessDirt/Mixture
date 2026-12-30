@@ -6,6 +6,8 @@
  */
 
 #include "Mixture/Core/Base.hpp"
+#include "Mixture/Core/Time.hpp"
+#include "Mixture/Render/Graph/CompiledRenderGraph.hpp"
 #include "Mixture/Core/Memory/FrameArena.hpp"
 
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
@@ -26,8 +28,8 @@ namespace Mixture
 	class RenderGraph
 	{
 	public:
-		RenderGraph(RHI::IGraphicsDevice& device)
-			: m_PassAllocator(64 * 1024, 8 * 1024), m_Cache(device)
+		RenderGraph(RHI::IGraphicsDevice& device, GraphPlanCache::Hash hash = nullptr)
+			: m_PassAllocator(64 * 1024, 8 * 1024), m_Plans(hash), m_Cache(device)
 		{
 			m_Plan.Passes.reserve(64);
 			m_Plan.Resources.reserve(128);
@@ -56,7 +58,8 @@ namespace Mixture
 			if (!data)
 				throw std::bad_alloc();
 
-			auto& pass = m_Plan.Passes.emplace_back();
+            BeginDeclaration();
+            auto& pass = m_Plan.Passes.emplace_back();
 			pass.Name = name;
 			try
 			{
@@ -95,7 +98,8 @@ namespace Mixture
 			if (!data)
 				throw std::bad_alloc();
 
-			auto& pass = m_Plan.Passes.emplace_back();
+            BeginDeclaration();
+            auto& pass = m_Plan.Passes.emplace_back();
 			pass.Name = name;
 
 			RenderGraphBuilder builder(*this, pass);
@@ -109,9 +113,13 @@ namespace Mixture
 
 		/**
 		 * @brief Compiles the render graph.
-		 * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
+		 * On the owner thread, compile all declarations together. Advance capabilityEpoch
+         * when supported device operations change. Invalid declarations throw before caching.
 		 */
-		void Compile(QueueMapping queues = {});
+		void Compile(QueueMapping queues = {}, uint64_t capabilityEpoch = 0);
+
+        /** Last compile on the owner thread. Compilation is zero on cache hits. */
+        GraphTimings Timings() const { return m_Timings; }
 
         /** Opt in for this graph. Defaults to serial and persists across Clear().
          * Explicit offscreen ExecuteBatches submissions remain serial.
@@ -275,7 +283,13 @@ namespace Mixture
         size_t IndependentEnd(size_t first) const;
         void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList) const;
         void RecordBarriers(RHI::ICommandList* cmdList, std::span<const RGBarrier> barriers, bool release = false) const;
-		RGResourceHandle NextResourceHandle() const;
+		RGResourceHandle NextResourceHandle();
+
+        void BeginDeclaration()
+        {
+            if (m_Plan.Resources.empty() && m_Plan.Passes.empty())
+                m_DeclarationTimer.Reset();
+        }
 
 	private:
 		FrameArena m_PassAllocator;
@@ -289,27 +303,12 @@ namespace Mixture
         };
         std::unordered_map<uint32_t, PersistentImport> m_Imports;
 
-		// A single structural plan. No external resources, callbacks or arena pointers.
-		struct CachedPass
-		{
-			size_t RecordingIndex;
-			Vector<RGBarrier> Barriers;
-		};
-
-		struct CompiledLayout
-		{
-			Vector<uint64_t> Key;
-			Vector<CachedPass> Passes;
-            SubmissionPlan Submissions;
-			Vector<std::pair<int32_t, int32_t>> Lifetimes;
-			Vector<Vector<RGResourceHandle>> Releases;
-		};
-
-		CompiledLayout m_Layout;
-		Vector<uint64_t> m_Key;
+        Timer m_DeclarationTimer;
+        GraphTimings m_Timings;
+        GraphPlanCache m_Plans;
 		bool m_ReusedPlan = false;
         bool m_ParallelRecording = false;
-		RGExecutionPlan m_Plan;
+		GraphPlanCache::RenderGraphInstance m_Plan;
 		std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
 		std::unordered_map<std::string, std::string> m_Aliases;
 

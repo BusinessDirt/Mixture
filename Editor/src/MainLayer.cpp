@@ -183,9 +183,15 @@ namespace Mixture
         if (m_Workload.Parallel)
             graph.SetParallelRecording(true);
         const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
+        // Expand the same scene template for the primary view and any dynamic tiles.
+        // The graph consumes the combined declarations after all layers contribute.
+        const auto declareView = [&](RGResourceHandle destination, bool keepAlive = false)
+        {
+            m_Renderer->AddPass(graph, destination, view, m_VertexBuffer, m_VertexCount, slot, keepAlive);
+        };
         if (m_Workload.Draws == 1 || view.Draws.empty())
         {
-            m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount, slot);
+            declareView(output);
             return;
         }
 
@@ -198,11 +204,11 @@ namespace Mixture
         tile.Height = target.Height / 8 + (target.Height % 8 != 0);
         tile.PixelFormat = target.PixelFormat;
         tile.Usage = RHI::TextureUsage::ColorAttachment;
-        m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount, slot);
+        declareView(output);
         for (uint32_t i = 1; i < m_Workload.Passes; ++i)
         {
             const auto color = graph.CreateResource("BenchmarkColor" + std::to_string(i), tile);
-            m_Renderer->AddPass(graph, color, view, m_VertexBuffer, m_VertexCount, slot, true);
+            declareView(color, true);
         }
 	}
 } // namespace Mixture

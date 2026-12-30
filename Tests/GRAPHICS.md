@@ -237,3 +237,19 @@ loads, roots, conflicting versions, partial overwrites and cache invalidation.
 `SubmissionPlan::AdjacencyAllocations` counts growth of the flat predecessor
 array during compilation. Cache hits preserve the original count. Native
 barriers still cover the full allocation.
+
+### Immutable graph variants
+
+Run the Release cases `AlternatingAB`, `HashCollision`, `Resize`, `Rebind`
+and `EvictedPlanStaysPinnedUntilInstanceRelease` with plan reuse enabled.
+The owner thread declares scene views and dynamic passes before one compile.
+Each graph retains eight recent layouts. Instances pin their layout through
+recording. Frame callbacks, clear values, resource pins and import readiness
+must be supplied again after Clear. Advance the capability epoch on a device
+capability change within a graph.
+
+Read `RenderGraph::Timings()` after Compile. Declaration measures wall time
+from the first resource or pass to compilation, including intervening UI work.
+Key generation includes hashing. Lookup, compilation and instantiation are
+separate, with zero compilation time on hits. Compare cold and warm samples
+separately and use `MIXTURE_DISABLE_PLAN_REUSE=1` for a cold reference.

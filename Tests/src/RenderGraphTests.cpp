@@ -1022,6 +1022,109 @@ namespace Mixture::Tests
 		ExpectOrder(passes, {"First", "Second", "Third"});
 	}
 
+    TEST(RenderGraphTests, AlternatingAB)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        int calls = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            graph.Clear();
+            graph.AddPass<StatefulTestPass>("Base", calls);
+            if (i % 2)
+                graph.AddPass<StatefulTestPass>("Dynamic", calls);
+            graph.Compile();
+            EXPECT_EQ(graph.ReusedPlan(), i >= 2);
+            EXPECT_EQ(graph.GetPlan().Passes.size(), 1u + i % 2);
+        }
+    }
+
+    TEST(RenderGraphTests, HashCollision)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device, [](const Vector<uint64_t>&) -> size_t { return 0; });
+        int calls = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            graph.Clear();
+            graph.AddPass<StatefulTestPass>("Base", calls);
+            graph.Compile({static_cast<uint32_t>(i % 2), 0, 0});
+            EXPECT_EQ(graph.ReusedPlan(), i == 2);
+            EXPECT_EQ(graph.GetPlan().Submissions.Batches.at(0).PhysicalQueue, i % 2);
+        }
+    }
+
+    TEST(RenderGraphTests, EvictedPlanStaysPinnedUntilInstanceRelease)
+    {
+        GraphPlanCache cache;
+        bool hit = false;
+        GraphTimings timings;
+        auto record = [&](uint64_t epoch)
+        {
+            RGExecutionPlan frame;
+            frame.Passes.push_back(MakePass("Base"));
+            return cache.Resolve(frame, {}, epoch, timings, hit);
+        };
+        auto first = record(0);
+        std::weak_ptr<const CompiledRenderGraph> pinned = first.Plan;
+        for (uint64_t epoch = 1; epoch <= 8; ++epoch)
+            record(epoch);
+        auto replacement = record(0);
+        EXPECT_FALSE(hit);
+        EXPECT_NE(first.Plan, replacement.Plan);
+        ASSERT_EQ(first.Plan->Passes.size(), 1u);
+        first = {};
+        EXPECT_TRUE(pinned.expired());
+        record(0);
+        EXPECT_TRUE(hit);
+        EXPECT_EQ(timings.Compilation, 0.f);
+    }
+
+    TEST(RenderGraphTests, Resize)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            graph.Clear();
+            RHI::TextureDesc desc;
+            desc.Width = i ? 128 : 64;
+            graph.CreateResource("Output", desc);
+            graph.Compile({}, i == 2 ? 1 : 0);
+            EXPECT_FALSE(graph.ReusedPlan());
+        }
+    }
+
+    TEST(RenderGraphTests, Rebind)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        MockTexture first(RHI::TextureDesc{}), second(RHI::TextureDesc{});
+        int calls = 0;
+        for (auto* texture : {&first, &second})
+        {
+            graph.Clear();
+            auto color = graph.ImportResource("Scene", texture);
+            graph.AddPass<int>("Draw", [&](RenderGraphBuilder& builder, int&)
+            {
+                RGAttachmentInfo info;
+                info.Handle = color;
+                info.ClearColor[0] = texture == &first ? 0.f : 1.f;
+                builder.Write(info);
+            }, [texture, &first, &calls](const RenderGraphRegistry&, const int&, RHI::ICommandList*)
+            {
+                calls += texture == &first ? 1 : 2;
+            });
+            graph.Compile();
+            EXPECT_EQ(graph.ReusedPlan(), texture == &second);
+            EXPECT_EQ(graph.GetPlan().Resources.at(0).ExternalTexture, texture);
+            const auto& pass = graph.GetPlan().Passes.at(0);
+            EXPECT_EQ(pass.Writes.at(0).ClearColor[0], texture == &first ? 0.f : 1.f);
+            pass.Execute(RenderGraphRegistry{}, nullptr);
+        }
+        EXPECT_EQ(calls, 3);
+    }
+
 	TEST(RenderGraphTests, ReusesOnlyLayoutAndRefreshesImportsAndCallbacks)
 	{
 		MockGraphicsDevice device;

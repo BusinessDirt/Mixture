@@ -12,6 +12,12 @@
 
 namespace Mixture
 {
+    void RGUsage::AppendKey(Vector<uint64_t>& key) const
+    {
+        key.insert(key.end(), {Resource.ID, static_cast<uint64_t>(Stages), static_cast<uint64_t>(Access),
+                               static_cast<uint64_t>(State), Range.Offset, Range.Count, Producer});
+    }
+
     uint32_t QueueMapping::Resolve(QueueKind queue) const
     {
         switch (queue)
