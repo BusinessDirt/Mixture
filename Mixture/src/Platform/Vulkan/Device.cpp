@@ -232,13 +232,20 @@ namespace Mixture::Vulkan
         RHI::CompletionSet required;
         required.Include(token);
         Ref<vk::UniqueFence> fence;
+        size_t slot = 0;
         {
             std::lock_guard lock(m_QueueMutex);
             if (m_Completion.IsComplete(required))
                 return;
-            for (const auto& submission : m_Submissions)
+            for (; slot < m_Submissions.size(); ++slot)
+            {
+                const auto& submission = m_Submissions[slot];
                 if (submission.Token.Queue == token.Queue && submission.Token.Value == token.Value)
+                {
                     fence = submission.Fence;
+                    break;
+                }
+            }
         }
         if (!fence)
             throw std::invalid_argument("Cannot wait on an unknown Vulkan submission");
@@ -248,6 +255,9 @@ namespace Mixture::Vulkan
         std::lock_guard lock(m_QueueMutex);
         m_Completion.CheckActive();
         m_Completion.Signal(token);
+        // Slots can move when the vector grows, but never change index. Our
+        // fence reference prevents reuse even if another waiter polled first.
+        m_Submissions[slot].Token = {};
         fence.reset();
     }
     catch (const vk::DeviceLostError&)

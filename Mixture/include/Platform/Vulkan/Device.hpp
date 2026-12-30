@@ -15,6 +15,8 @@
 #include <mutex>
 #include <vector>
 
+namespace Mixture::Tests { class VulkanGraphicsTests; }
+
 namespace Mixture::Vulkan
 {
 	/**
@@ -120,6 +122,7 @@ namespace Mixture::Vulkan
         void WaitForIdle() override;
 
 	private:
+        friend class Mixture::Tests::VulkanGraphicsTests;
         struct Submission
         {
             Ref<vk::UniqueFence> Fence;

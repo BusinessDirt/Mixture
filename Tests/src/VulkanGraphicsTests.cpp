@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace Mixture::Tests
@@ -23,6 +24,16 @@ namespace Mixture::Tests
     class VulkanGraphicsTests : public ::testing::Test
     {
     protected:
+        // Inspect without polling, which would retire the slot and hide a missed release.
+        static bool HasPendingSlot(const Vulkan::Device& device, RHI::QueueToken token)
+        {
+            std::lock_guard lock(device.m_QueueMutex);
+            for (const auto& slot : device.m_Submissions)
+                if (slot.Token.Queue == token.Queue && slot.Token.Value == token.Value)
+                    return true;
+            return false;
+        }
+
         void SetUp() override
         {
             directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
@@ -49,6 +60,22 @@ namespace Mixture::Tests
         std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window{nullptr, glfwDestroyWindow};
         ApplicationDescription app;
     };
+
+    TEST_F(VulkanGraphicsTests, WaitReleasesSubmissionWithoutPolling)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
+        const auto queue = context.GetGraphicsQueue().GetHandle();
+        const auto first = device.Submit(queue, {});
+        ASSERT_TRUE(HasPendingSlot(device, first));
+        device.Wait(first);
+        EXPECT_FALSE(HasPendingSlot(device, first));
+        const auto next = device.Submit(queue, {});
+        device.Wait(first);
+        EXPECT_TRUE(HasPendingSlot(device, next));
+        device.Wait(next);
+        EXPECT_FALSE(HasPendingSlot(device, next));
+    }
 
     TEST_F(VulkanGraphicsTests, GraphPresentationUsesOneInitialTransition)
     {
