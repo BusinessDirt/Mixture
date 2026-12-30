@@ -1,3 +1,6 @@
+#include "RecordingList.hpp"
+#include "Mixture/Core/Threading/TaskSystem.hpp"
+#include <atomic>
 #include <gtest/gtest.h>
 #include "Mixture/Core/FrameCoordinator.hpp"
 #include "Mixture/Render/RHI/UploadArena.hpp"
@@ -9,7 +12,7 @@
 
 namespace Mixture::Tests
 {
-    class AdmissionContext final : public RHI::IGraphicsContext
+    class AdmissionContext : public RHI::IGraphicsContext
     {
     public:
         RHI::CompletionFrontier Completion;
@@ -34,6 +37,51 @@ namespace Mixture::Tests
             return {0, 1};
         }
     };
+
+    TEST(GraphicsTests, RecordingThrows)
+    {
+        struct Context final : AdmissionContext
+        {
+            Scope<RHI::ICommandList> CreateList() override { return CreateScope<RecordingList>(); }
+            RecordingGroup PrepareParallel(size_t) override
+            {
+                return {[](size_t, const RecordCommands& record)
+                {
+                    RecordingList worker;
+                    record(worker);
+                }, [] { ADD_FAILURE() << "Appended failed recording"; }};
+            }
+        } context;
+        TaskSystem::Init(2);
+        struct Stop { ~Stop() { TaskSystem::Shutdown(); } } stop;
+        auto list = context.GetCommandBuffer();
+        RenderStats stats;
+        list->SetStats(stats);
+        list->Begin();
+        std::atomic<unsigned> completed{};
+        EXPECT_THROW(context.RecordParallel(*list, 4, [&](auto&, size_t first, size_t)
+        {
+            if (!first)
+                throw std::runtime_error("recording failed");
+            ++completed;
+        }), std::runtime_error);
+        EXPECT_EQ(completed.load(), 3u);
+#if !defined(OPAL_DIST)
+        EXPECT_GT(stats.GetStats().WorkerScratchPeakBytes, 0u);
+#endif
+        auto pin = CreateRef<int>(1);
+        std::weak_ptr<int> observer = pin;
+        RHI::CommandBatch batch;
+        batch.Record = [](auto&) {};
+        batch.Accepted = [](auto) { throw std::runtime_error("after acceptance"); };
+        EXPECT_THROW(context.Submit(std::span(&batch, 1), {std::move(pin)}), std::runtime_error);
+        FrameCoordinator coordinator(context);
+        EXPECT_FALSE(coordinator.TryAdmit());
+        EXPECT_FALSE(observer.expired());
+        context.Completion.Signal({0, 1});
+        EXPECT_TRUE(coordinator.TryAdmit());
+        EXPECT_TRUE(observer.expired());
+    }
 
     TEST(GraphicsTests, FlushThenSkip)
     {

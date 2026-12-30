@@ -19,6 +19,7 @@
 
 #include <stdexcept>
 #include <optional>
+#include <chrono>
 
 int Entrypoint(int argc, char** argv);
 
@@ -205,6 +206,7 @@ namespace Mixture
 		bool m_Running = true;
         mutable FrameClock m_Clock;
         mutable TickInput m_Input;
+        mutable std::optional<std::chrono::steady_clock::time_point> m_OldestInput;
         mutable float m_Alpha = 0;
 		// Release layer-owned worlds before shutting down TaskSystem.
 		LayerStack m_LayerStack;

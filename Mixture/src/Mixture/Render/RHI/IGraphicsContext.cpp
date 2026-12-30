@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <exception>
-#include <future>
 #include <iterator>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
@@ -213,13 +212,14 @@ namespace Mixture::RHI
                 return false;
 
             std::array<RenderStats, MaxWorkers> counters;
-            std::array<std::future<void>, MaxWorkers> jobs;
+            std::array<JobToken, MaxWorkers> jobs;
+            size_t scheduled = 0;
             std::exception_ptr failure;
             try
             {
                 for (size_t lane = 0; lane < count; ++lane)
                 {
-                    jobs[lane] = TaskSystem::SubmitFuture([&, lane]
+                    jobs[lane] = TaskSystem::Submit([&, lane]
                     {
                         group.Record(lane, [&](ICommandList& list)
                         {
@@ -231,7 +231,8 @@ namespace Mixture::RHI
                             record(list, begin, begin + width + (lane < extra));
                             list.End();
                         });
-                    });
+                    }, Priority::Critical);
+                    ++scheduled;
                 }
             }
             catch (...)
@@ -239,23 +240,24 @@ namespace Mixture::RHI
                 // Scheduling itself may fail after earlier workers have started.
                 failure = std::current_exception();
             }
-            for (auto& job : jobs)
+            // Lane-local counters are stack scratch. Drain even after rejection or
+            // exceptions before unwinding the group or invalidating any borrowed data.
+            bool incomplete = false;
+            using Milliseconds = std::chrono::duration<double, std::milli>;
+            for (size_t lane = 0; lane < scheduled; ++lane)
             {
-                if (!job.valid())
-                    continue;
-                try
-                {
-                    job.get();
-                }
-                catch (...)
-                {
-                    if (!failure)
-                        failure = std::current_exception();
-                }
+                const auto result = TaskSystem::Join(jobs[lane]);
+                primary.Stats().RecordJoin(Milliseconds(result.JoinTime).count(),
+                    Milliseconds(result.QueueDelay).count(), sizeof(counters) + sizeof(jobs));
+                if (!failure && result.Error)
+                    failure = result.Error;
+                incomplete |= result.Status != JobStatus::Completed;
             }
             if (failure)
                 std::rethrow_exception(failure);
 
+            if (incomplete)
+                throw std::runtime_error("Recording job rejected or cancelled");
             group.Append();
             for (size_t lane = 0; lane < count; ++lane)
                 primary.Stats().MergeRecording(counters[lane]);

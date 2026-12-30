@@ -146,3 +146,21 @@ discontinuous edits between ticks. After progression the editor freezes an
 owned view with interpolated transforms and the current primary camera look.
 Real-time updates and ImGui continue when simulation pauses. Rendering uses
 the frozen view even if the next simulation tick is several frames away.
+
+### Frame storage and timing
+
+The last fixed layer returns after Flecs merge. Only then can EndTick clear
+edge scratch. Recording jobs borrow lane counters and graph declarations.
+The application joins every accepted job before rethrowing a failure or
+releasing the stack arrays. Graph declarations have a 64 KiB primary arena
+and one lazy 8 KiB spill block. The frame scope clears them on return or
+unwind. Keep GPU references in graph Retain calls so Execute transfers pins
+to the context before this clear. Only admission of a retired slot releases
+submitted pins and permits backend pool and descriptor reuse.
+
+Editor benchmark MIX_RUNTIME rows report milliseconds for slot wait,
+drawable acquisition, longest ready queue delay, summed worker joins,
+publication including callbacks and first input callback to present return
+(-1 when absent). That last sample is a proxy for display latency. The last
+four columns are worker scratch and declaration high-water bytes followed
+by lifetime spill and exhaustion counts. RAM and VRAM sample once per second.

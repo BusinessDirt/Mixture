@@ -6,7 +6,7 @@
  */
 
 #include "Mixture/Core/Base.hpp"
-#include "Mixture/Core/Memory/ArenaAllocator.hpp"
+#include "Mixture/Core/Memory/FrameArena.hpp"
 
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphBuilder.hpp"
@@ -27,7 +27,7 @@ namespace Mixture
 	{
 	public:
 		RenderGraph(RHI::IGraphicsDevice& device)
-			: m_PassAllocator(64 * 1024), m_Cache(device)
+			: m_PassAllocator(64 * 1024, 8 * 1024), m_Cache(device)
 		{
 			m_Plan.Passes.reserve(64);
 			m_Plan.Resources.reserve(128);
@@ -37,9 +37,12 @@ namespace Mixture
 
 		/**
 		 * @brief Resets the render graph, clearing all passes and resources.
-		 * Should be called at the start of each frame.
+		 * Call after all CPU recorders join. Submitted resources remain pinned by the context.
 		 */
 		void Clear();
+
+        /** Owner-thread lifetime metrics, borrowed until graph destruction. */
+        const FrameArena& DeclarationArena() const { return m_PassAllocator; }
 
 		/** Adds a stateful, class-based pass while retaining arena ownership. */
 		template <typename PassT, typename... Args>
@@ -275,7 +278,7 @@ namespace Mixture
 		RGResourceHandle NextResourceHandle() const;
 
 	private:
-		ArenaAllocator m_PassAllocator;
+		FrameArena m_PassAllocator;
 
 		friend class RenderGraphBuilder;
 		Vector<Ref<void>> m_FrameResources;

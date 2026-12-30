@@ -123,6 +123,9 @@ namespace Mixture
 	{
 		auto last = std::chrono::steady_clock::now();
 
+#if !defined(OPAL_DIST)
+        auto nextMemorySample = last;
+#endif
         FrameCoordinator coordinator(*m_Context);
         const auto pump = [this]
         {
@@ -145,27 +148,33 @@ namespace Mixture
 			m_Stats.UpdateFrameTiming(frameTimeMs, fps);
 
 #if !defined(OPAL_DIST)
-			const auto ramMB = Util::ResidentMemoryMB();
-			float vramMB = 0.0f;
-			if (m_Context)
-			{
-				if (auto* vkDevice = dynamic_cast<const Vulkan::Device*>(&m_Context->GetDevice()))
+            if (now >= nextMemorySample)
+            {
+                nextMemorySample = now + std::chrono::seconds(1);
+				const auto ramMB = Util::ResidentMemoryMB();
+				float vramMB = 0.0f;
+				if (m_Context)
 				{
-					if (VmaAllocator allocator = vkDevice->GetAllocator())
+					if (auto* vkDevice = dynamic_cast<const Vulkan::Device*>(&m_Context->GetDevice()))
 					{
-						VmaTotalStatistics vmaStats{};
-						vmaCalculateStatistics(allocator, &vmaStats);
-						vramMB = static_cast<float>(vmaStats.total.statistics.allocationBytes) / (1024.0f * 1024.0f);
+						if (VmaAllocator allocator = vkDevice->GetAllocator())
+						{
+							VmaTotalStatistics vmaStats{};
+							vmaCalculateStatistics(allocator, &vmaStats);
+							vramMB = static_cast<float>(vmaStats.total.statistics.allocationBytes) / (1024.0f * 1024.0f);
+						}
 					}
 				}
-			}
-			m_Stats.SetMemoryUsage(vramMB, ramMB);
+				m_Stats.SetMemoryUsage(vramMB, ramMB);
+            }
 #endif // !defined(OPAL_DIST)
 
             if (!pump())
                 break;
-			AssetManager::Get().PublishPending();
+            Timer publication;
+            AssetManager::Get().PublishPending();
 			AssetManager::Get().DispatchReloadCallbacks();
+            const double publicationMs = publication.ElapsedMillis();
 
 			for (const auto& layer : m_LayerStack)
                 layer->OnFrameBoundary();
@@ -177,13 +186,12 @@ namespace Mixture
             {
                 for (const auto& layer : m_LayerStack)
                     layer->OnFixedUpdate(static_cast<float>(FrameClock::TickSeconds), m_Input);
+                // Each synchronous Flecs progression has merged and all layers have read the edges.
                 m_Input.EndTick();
             }
 
 			for (const auto& layer : m_LayerStack)
 				layer->OnUpdate(timestep);
-
-			m_RenderGraph->Clear();
 
             // Publication or simulation may have consumed our reservation offscreen.
             if (!*slot)
@@ -194,6 +202,7 @@ namespace Mixture
                     break;
                 slotMs += admission.ElapsedMillis();
             }
+            m_Stats.RecordPublication(publicationMs);
             Timer imageTimer;
             auto frame = m_Context->Acquire(std::move(*slot));
             m_Stats.RecordAcquisition(slotMs, imageTimer.ElapsedMillis());
@@ -204,7 +213,17 @@ namespace Mixture
             }
 			{
 				Timer renderTimer{};
-				m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
+                struct Declarations
+                {
+                    RenderGraph& Graph;
+                    RenderStats& Stats;
+                    ~Declarations()
+                    {
+                        Stats.RecordDeclarations(Graph.DeclarationArena());
+                        Graph.Clear();
+                    }
+                } declarations{*m_RenderGraph, m_Stats};
+                m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
 				m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
 				if (m_ImGuiContext)
@@ -236,6 +255,14 @@ namespace Mixture
                 m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), slotMs);
                 m_Context->Submit(*commandList);
                 m_Context->Present(std::move(*frame));
+                std::optional<double> latency;
+                if (m_OldestInput)
+                {
+                    latency = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - *m_OldestInput).count();
+                    m_OldestInput.reset();
+                }
+                m_Stats.RecordPresentation(latency);
                 const double gpu = m_Context->LastGpuMilliseconds();
                 m_Stats.RecordSubmission(m_Context->SubmissionMilliseconds(), gpu > 0 ? std::optional(gpu) : std::nullopt);
 				m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
@@ -245,6 +272,8 @@ namespace Mixture
 
 	void Application::OnEvent(Event& event)
 	{
+        if (!m_OldestInput && event.IsInCategory(EventCategoryInput))
+            m_OldestInput = std::chrono::steady_clock::now();
 		EventDispatcher dispatcher(event);
         dispatcher.Dispatch<KeyPressedEvent>([this](KeyPressedEvent& key)
         {

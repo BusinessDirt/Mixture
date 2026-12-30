@@ -415,7 +415,6 @@ namespace Mixture
 	void RenderGraph::Clear()
 	{
 		m_ReusedPlan = false;
-		m_PassAllocator.Reset();
 		m_FrameResources.clear();
         m_Imports.clear();
 		m_Plan.Passes.clear();
@@ -425,6 +424,8 @@ namespace Mixture
 		m_Plan.Releases.clear();
         m_Plan.Submissions.Batches.clear();
 		m_Registry.Clear();
+        // No GPU-visible storage lives here. Execute joins readers and pins resources separately.
+        m_PassAllocator.TryReset(true, {});
 		// Note: m_Cache is NOT cleared here, to support persistence across frames.
 	}
 
