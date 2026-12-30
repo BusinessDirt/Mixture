@@ -36,6 +36,8 @@ namespace Mixture
 		 */
 		void BeginFrame(std::optional<uint32_t> completedSlot, Vector<Ref<void>> retained = {});
 
+        bool SupportsColorImageReuse() const { return m_Device.SupportsColorImageReuse(); }
+
         /** Like BeginFrame, but a second graph in the same recording must
          * not reuse allocations pinned by the first graph.
          */

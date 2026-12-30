@@ -147,6 +147,9 @@ namespace Mixture
 			return m_Cache.FrameAllocations();
 		}
 
+        /** Enable whole-image reuse on capable devices for subsequent pooled recordings. */
+        void SetTransientReuse(bool enabled) { m_ReuseColorImages = enabled; }
+
 		/** Valid until the next graph mutation or Clear. */
 		bool ReusedPlan() const
 		{
@@ -326,6 +329,8 @@ namespace Mixture
 
         Timer m_DeclarationTimer;
         GraphTimings m_Timings;
+        Vector<bool> m_Activations;
+        bool m_ReuseColorImages = false;
         GraphPlanCache m_Plans;
 		bool m_ReusedPlan = false;
         bool m_ParallelRecording = false;

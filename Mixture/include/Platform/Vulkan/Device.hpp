@@ -99,6 +99,8 @@ namespace Mixture::Vulkan
 		Ref<RHI::IBuffer> CreateBuffer(const RHI::BufferDesc& desc,
 									   std::span<const std::byte> initialData = {}) override;
 
+        bool SupportsColorImageReuse() const override { return true; }
+
 		/**
 		 * @brief Creates a Vulkan texture.
 		 *

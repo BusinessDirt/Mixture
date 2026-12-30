@@ -1,3 +1,4 @@
+#include "TransientClear.hpp"
 #include "Mixture/Core/FrameCoordinator.hpp"
 #include "MaskedDraw.hpp"
 #include "MaterialDraw.hpp"
@@ -436,6 +437,57 @@ namespace Mixture::Tests
 								  &readback.Memory, &mapped),
 				  VK_SUCCESS);
 		ASSERT_NE(mapped.pMappedData, nullptr);
+        auto readPixels = [&](auto& list, auto& target, size_t size)
+        {
+            using State = RHI::ResourceState;
+            list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
+            auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
+            vk::BufferImageCopy copy;
+            copy.imageSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
+            copy.imageExtent = vk::Extent3D(4, 4, 1);
+            cmd.copyImageToBuffer(static_cast<Vulkan::Texture&>(target).GetImage(),
+                vk::ImageLayout::eTransferSrcOptimal, readback.Buffer, copy);
+            vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
+            list->End();
+            EXPECT_NE(context.Submit(*list).Value, 0u);
+            device.WaitForIdle();
+            ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, size), VK_SUCCESS);
+        };
+        auto allocatedBytes = [&]()
+        {
+            VmaTotalStatistics totals{};
+            vmaCalculateStatistics(device.GetAllocator(), &totals);
+            return totals.total.statistics.allocationBytes;
+        };
+        VkDeviceSize pooledBytes = 0;
+        for (bool reuse : {false, true})
+        {
+            RenderGraph graph(device);
+            auto commands = context.GetCommandBuffer();
+            commands->Begin();
+            const auto before = allocatedBytes();
+            auto targets = RecordClears(graph, context, *commands, reuse);
+            ASSERT_NE(targets[1], nullptr);
+            EXPECT_EQ(targets[0] == targets[1], reuse);
+            auto& target = static_cast<Vulkan::Texture&>(*targets[1]);
+            const auto bytes = allocatedBytes() - before;
+            EXPECT_GT(bytes, 0u);
+            EXPECT_EQ(graph.FrameAllocations(), reuse ? 1u : 2u);
+            if (reuse)
+                EXPECT_EQ(bytes * 2, pooledBytes);
+            else
+                pooledBytes = bytes;
+            size_t barriers = 0;
+            for (const auto& pass : graph.GetPlan().Passes)
+                barriers += pass.Barriers.size();
+            EXPECT_EQ(barriers, 2u);
+            RecordProperty(reuse ? "ReuseBytes" : "PooledBytes", bytes);
+            RecordProperty(reuse ? "ReuseBarriers" : "PooledBarriers", barriers);
+            readPixels(commands, target, 64);
+            for (size_t i = 0; i < 16; ++i)
+                EXPECT_EQ(static_cast<const uint32_t*>(mapped.pMappedData)[i], 0xff00ff00u);
+        }
 		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode, bool graph = false)
 						{
             // This readback pass has no presentation dependency.
@@ -463,19 +515,7 @@ namespace Mixture::Tests
 #if !defined(OPAL_DIST)
             EXPECT_EQ(stats.GetStats().DrawCalls, (graph || pass.DepthAttachment) ? 2u : 3u);
 #endif
-            list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
-            auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
-            vk::BufferImageCopy copy;
-            copy.imageSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
-            copy.imageExtent = vk::Extent3D(4, 4, 1);
-            cmd.copyImageToBuffer(static_cast<Vulkan::Texture&>(target).GetImage(),
-                vk::ImageLayout::eTransferSrcOptimal, readback.Buffer, copy);
-            vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
-            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
-            list->End();
-            EXPECT_NE(context.Submit(*list).Value, 0u);
-            device.WaitForIdle();
-            ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, sizeof(pixels)), VK_SUCCESS);
+            readPixels(list, target, sizeof(pixels));
             std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels));
         };
         CheckMaskedDraw(device, vertex, fragment, draw);

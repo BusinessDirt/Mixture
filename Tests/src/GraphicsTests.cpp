@@ -1,3 +1,4 @@
+#include "TransientClear.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "RecordingList.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
@@ -380,6 +381,32 @@ namespace Mixture::Tests
             kernel void increment(device uint& value [[buffer(0)]]) { value++; }
         )";
         ComputeCopyChain(context, source.data(), source.size(), "increment", context.Queues());
+    }
+
+    TEST(MetalFrameTests, Unsupported)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        for (bool reuse : {false, true})
+        {
+            RenderGraph graph(context.GetDevice());
+            auto commands = context.GetCommandBuffer();
+            commands->Begin();
+            auto targets = RecordClears(graph, context, *commands, reuse);
+            ASSERT_NE(targets[1], nullptr);
+            ASSERT_NE(targets[0], targets[1]);
+            commands->End();
+            context.Submit(*commands);
+            context.GetDevice().WaitForIdle();
+            std::array<uint32_t, 16> pixels{};
+            auto* output = static_cast<Metal::Texture*>(targets[1])->GetHandle();
+            output->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0);
+            for (auto pixel : pixels)
+                EXPECT_EQ(pixel, 0xff00ff00u);
+        }
     }
 
     TEST(MetalFrameTests, PrimaryRecordingResumesAfterParallelGroups)

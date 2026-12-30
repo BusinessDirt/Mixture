@@ -1,4 +1,5 @@
 #include "RecordingList.hpp"
+#include "Mixture/Render/Graph/TransientPlan.hpp"
 #include <gtest/gtest.h>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <array>
@@ -972,6 +973,70 @@ namespace Mixture::Tests
     TEST(RenderGraphTests, Cycle)
     {
         ExpectVersionError({0, 8}, true, "cycle");
+    }
+
+    static CompiledRenderGraph ClearPair(RGRoot firstRoot = RGRoot::None)
+    {
+        RGExecutionPlan frame;
+        for (uint32_t id : {0u, 1u})
+        {
+            auto& resource = frame.Resources.emplace_back();
+            resource.Handle = {id};
+            resource.Type = RGResourceType::Texture;
+            resource.TextureDesc.Usage = RHI::TextureUsage::ColorAttachment;
+            auto& pass = frame.Passes.emplace_back(MakePass(id ? "Green" : "Red"));
+            if (!id)
+                pass.Root = firstRoot;
+            pass.HasSideEffects = true;
+            RGAttachmentInfo clear;
+            clear.Handle = {id};
+            pass.Writes.push_back(clear);
+        }
+        GraphPlanCache cache;
+        GraphTimings timings;
+        bool hit = false;
+        return *cache.Resolve(frame, {}, 0, timings, hit).Plan;
+    }
+
+    TEST(TransientPlanTests, Overlap)
+    {
+        auto graph = ClearPair();
+        graph.Submissions.Batches.at(1).PhysicalQueue = 1;
+        EXPECT_TRUE(PlanRegions(graph, {true}).Aliases.empty());
+        graph.Submissions.Batches.at(1).PhysicalQueue = 0;
+        graph.Lifetimes.at(0).second = 1;
+        graph.Submissions.Batches.at(1).Uses.push_back(graph.Submissions.Batches.front().Uses.front());
+        EXPECT_TRUE(PlanRegions(graph, {true}).Aliases.empty());
+    }
+
+    TEST(TransientPlanTests, OrderedReuse)
+    {
+        auto graph = ClearPair();
+        EXPECT_TRUE(PlanRegions(graph, {}).Aliases.empty());
+        EXPECT_TRUE(PlanRegions(ClearPair(RGRoot::Export), {true}).Aliases.empty());
+        EXPECT_TRUE(PlanRegions(ClearPair(RGRoot::Readback), {true}).Aliases.empty());
+        auto plan = PlanRegions(graph, {true});
+        ASSERT_EQ(plan.Aliases.size(), 1u);
+        EXPECT_EQ(plan.Aliases.front().Previous.ID, 0u);
+        EXPECT_EQ(plan.Aliases.front().Next.ID, 1u);
+        graph.Attachments.at(1).Width++;
+        EXPECT_TRUE(PlanRegions(graph, {true}).Aliases.empty());
+    }
+
+    TEST(TransientPlanTests, RejectLoad)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        auto handle = graph.CreateResource("Uninitialized", RHI::TextureDesc{});
+        graph.AddPass<int>("Load", [=](RenderGraphBuilder& builder, int&)
+        {
+            RGAttachmentInfo output;
+            output.Handle = handle;
+            output.LoadOp = RHI::LoadOp::Load;
+            builder.Write(output);
+            builder.SetSideEffect();
+        }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        EXPECT_THROW(graph.Compile(), std::invalid_argument);
     }
 
     TEST(RenderGraphTests, MissingProducer)

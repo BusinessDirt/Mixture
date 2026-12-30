@@ -29,6 +29,8 @@ namespace Mixture
 
         Vector<Pass> Passes;
         SubmissionPlan Submissions;
+        /** Eligible whole-image clears only. Empty descriptors exclude pinned and imported resources. */
+        Vector<RHI::TextureDesc> Attachments;
         Vector<std::pair<int32_t, int32_t>> Lifetimes;
         Vector<Vector<RGResourceHandle>> Releases;
     };

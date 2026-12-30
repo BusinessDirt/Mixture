@@ -111,6 +111,24 @@ namespace Mixture
             plan->Passes.push_back({pass.RecordingIndex, std::move(pass.Barriers)});
         for (const auto& node : scratch.Resources)
             plan->Lifetimes.emplace_back(node.FirstPassIndex, node.LastPassIndex);
+        plan->Attachments.resize(scratch.Resources.size());
+        for (const auto& node : scratch.Resources)
+        {
+            if (node.Type != RGResourceType::Texture || node.FirstPassIndex < 0)
+                continue;
+            const auto& first = scratch.Passes[node.FirstPassIndex];
+            // A smaller companion attachment could restrict the clear area.
+            if (first.Writes.size() != 1 || first.Writes.front().Handle != node.Handle ||
+                first.Writes.front().LoadOp != RHI::LoadOp::Clear || first.Writes.front().ResolveOnly)
+                continue;
+            auto& desc = plan->Attachments[node.Handle.ID];
+            desc = node.TextureDesc;
+            desc.DebugName = {};
+        }
+        for (const auto& pass : scratch.Passes)
+            if (pass.Root == RGRoot::Export || pass.Root == RGRoot::Readback || pass.Root == RGRoot::Presentation)
+                for (const auto& write : pass.Writes)
+                    plan->Attachments[write.Handle.ID] = {};
         plan->Releases = std::move(scratch.Releases);
         plan->Submissions = std::move(scratch.Submissions);
         return plan;

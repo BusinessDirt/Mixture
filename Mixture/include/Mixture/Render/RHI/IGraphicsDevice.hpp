@@ -65,6 +65,9 @@ namespace Mixture::RHI
 		 */
 		virtual ~IGraphicsDevice() = default;
 
+        /** True only if same-image color writes support explicit activation barriers. */
+        virtual bool SupportsColorImageReuse() const { return false; }
+
         /** True when the fixed material page and dynamically uniform index are supported. */
         virtual bool SupportsMaterialIndexing() const { return false; }
 

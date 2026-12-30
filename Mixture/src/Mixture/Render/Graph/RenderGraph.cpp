@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include "Mixture/Render/Graph/TransientPlan.hpp"
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/Graph/ResourceHistory.hpp"
 #include "Mixture/Render/RenderStats.hpp"
@@ -239,6 +240,23 @@ namespace Mixture
         // Keep recording pins separate from the graph's reusable input list.
         auto pins = m_FrameResources;
 
+        m_Activations.clear();
+        Vector<Ref<RHI::ITexture>> regions;
+        if (pooled && m_ReuseColorImages && m_Cache.SupportsColorImageReuse())
+        {
+            const auto plan = PlanRegions(*m_Plan.Plan, {true});
+            m_Activations.resize(m_Plan.Resources.size());
+            regions.resize(m_Plan.Resources.size());
+            for (const auto& [previous, next] : plan.Aliases)
+            {
+                if (!regions[previous.ID])
+                    regions[previous.ID] = m_Cache.GetOrCreateTexture(m_Plan.Resources[previous.ID].TextureDesc);
+                if (!regions[previous.ID])
+                    throw std::runtime_error("Cannot allocate transient color region");
+                m_Activations[next.ID] = true;
+                regions[next.ID] = regions[previous.ID];
+            }
+        }
         // Realize Resources (Allocation Phase)
         for (const auto& node : m_Plan.Resources)
         {
@@ -255,7 +273,8 @@ namespace Mixture
             }
             else if (node.Type == RGResourceType::Texture)
             {
-                auto texture = pooled ? m_Cache.GetOrCreateTexture(node.TextureDesc) :
+                auto texture = !regions.empty() && regions[node.Handle.ID] ? regions[node.Handle.ID] :
+                    pooled ? m_Cache.GetOrCreateTexture(node.TextureDesc) :
                     context.GetDevice().CreateTexture(node.TextureDesc);
                 if (!texture)
                     throw std::runtime_error("Cannot allocate graph texture " + node.Name);
@@ -405,9 +424,14 @@ namespace Mixture
         {
             const auto type = m_Plan.Resources.at(barrier.Resource.ID).Type;
             const bool texture = type == RGResourceType::Texture || type == RGResourceType::ImportedTexture;
+            // Replace the first Undefined transition with a same-layout WAW
+            // dependency. Keep cached and frame-local logical barriers intact.
+            const bool activate = !m_Activations.empty() && m_Activations[barrier.Resource.ID] &&
+                                  barrier.SourceStages == RGStage::None;
             resolved.push_back({texture ? nullptr : m_Registry.GetBuffer(barrier.Resource),
                                 texture ? m_Registry.GetTexture(barrier.Resource) : nullptr,
-                                barrier.Before, barrier.After, barrier.SourceStages, barrier.DestinationStages,
+                                activate ? RHI::ResourceState::RenderTarget : barrier.Before, barrier.After,
+                                activate ? RGStage::ColorOutput : barrier.SourceStages, barrier.DestinationStages,
                                 barrier.SourceQueue, barrier.DestinationQueue, release, barrier.Range.Offset, barrier.Range.Count});
         }
         list->Barriers(resolved);
