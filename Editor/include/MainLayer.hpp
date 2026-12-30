@@ -6,6 +6,7 @@
  */
 
 #include "Mixture.hpp"
+#include "Mixture/Assets/ResidencyManager.hpp"
 #include "BenchmarkOptions.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
@@ -60,6 +61,7 @@ namespace Mixture
 		bool m_DrewScene = false;
 		Ref<Scene> m_Scene;
         SceneView m_View;
+        ResidencyManager::Subscription m_MeshDemand;
 		Ref<RHI::IBuffer> m_VertexBuffer;
 		uint32_t m_VertexCount = 0;
 		Scope<SceneRenderer> m_Renderer;

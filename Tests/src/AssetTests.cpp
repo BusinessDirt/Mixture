@@ -1008,7 +1008,15 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
 	EXPECT_EQ(request().ID, first.ID);
 	EXPECT_EQ(queue->jobs.size(), 1u);
 	std::ofstream(file, std::ios::trunc).close();
-	manager.WaitForIdle();
+    auto demand = manager.RequestAsset(first.ID);
+    manager.PublishPending();
+    ASSERT_TRUE(manager.QueryResidency(first.ID).Pending);
+    queue->WaitForIdle();
+    manager.PublishPending();
+    EXPECT_EQ(demand.Status(), ResidencyStatus::Failed);
+    EXPECT_TRUE(queue->jobs.empty());
+    manager.CancelRequest(demand);
+    manager.WaitForIdle();
 	EXPECT_EQ(published, 0);
 	EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
 	std::ofstream(file) << "second";
@@ -1137,4 +1145,73 @@ TEST(AssetSerializerTests, RejectsInvalidRuntimeFixtures)
                       std::string(Triangle.substr(0, Triangle.size() - 1)),
                       std::string(Triangle) + " 0"})
         EXPECT_FALSE(serializer.Load(FixtureBytes(text), {43, AssetType::Mesh, "triangle"})) << text;
+}
+
+TEST_F(AssetManagerTests, SharedDemand)
+{
+    auto& assets = AssetManager::Get();
+    const UUID id;
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(id));
+    std::filesystem::create_directories(root / "Shader");
+    std::ofstream(root / "Shader/a.spv", std::ios::binary).write("\x03\x02\x23\x07", 4);
+    assets.SetAssetRoot(root);
+    ASSERT_TRUE(AssetRegistry::Get().RegisterAsset({id, AssetType::Shader, "a.spv"}));
+    auto first = assets.RequestAsset(id, 9);
+    auto second = assets.RequestAsset(id, 1);
+    std::thread worker([&] {
+        assets.CancelRequest(first);
+        assets.CancelRequest(first);
+        assets.SetStreamingPriority(second, 4);
+    });
+    worker.join();
+    EXPECT_EQ(first.Status(), ResidencyStatus::Pending);
+    assets.WaitForIdle();
+    EXPECT_EQ(first.Status(), ResidencyStatus::Cancelled);
+    EXPECT_EQ(second.Status(), ResidencyStatus::Published);
+    auto snapshot = assets.QueryResidency(id);
+    EXPECT_EQ(snapshot.Priority, 4);
+    EXPECT_EQ(snapshot.DemandCount, 1u);
+    EXPECT_TRUE(snapshot.Active);
+    EXPECT_TRUE(snapshot.Pin);
+    EXPECT_GT(snapshot.Revision, 0u);
+    assets.CancelRequest(second);
+    assets.PublishPending();
+    EXPECT_EQ(second.Status(), ResidencyStatus::Published);
+    EXPECT_EQ(assets.QueryResidency(id).DemandCount, 0u);
+    assets.Shutdown();
+    std::filesystem::remove_all(root);
+}
+
+TEST_F(AssetManagerTests, MockSpatialProvider)
+{
+    auto& assets = AssetManager::Get();
+    const UUID id;
+    EXPECT_FALSE(assets.GetStreamingCapabilities().MipRanges);
+    EXPECT_EQ(assets.RequestMipRange(id, 0, 0).Status(), ResidencyStatus::Invalid);
+    EXPECT_EQ(assets.RequestMeshLOD(id, 2).Status(), ResidencyStatus::Unsupported);
+    EXPECT_EQ(assets.RequestMipRange(id, 1, 3).Status(), ResidencyStatus::Unsupported);
+    auto ticket = assets.RequestMeshLOD(id, 2, 1, FallbackPolicy::Whole);
+    EXPECT_EQ(ticket.Effective(), ResidencyDetail{});
+    auto subscription = assets.RegisterDemandProvider([id] {
+        return std::vector<Demand>{{id, {DetailKind::Mips, 1, 3}, 7, FallbackPolicy::Whole}};
+    });
+    assets.PublishPending();
+    const auto state = assets.QueryResidency(id);
+    EXPECT_EQ(state.DemandCount, 2u);
+    EXPECT_EQ(state.Priority, 7);
+    EXPECT_EQ(state.Effective, ResidencyDetail{});
+    EXPECT_EQ(ticket.Status(), ResidencyStatus::Failed);
+}
+
+TEST_F(AssetManagerTests, Detach)
+{
+    auto& assets = AssetManager::Get();
+    int calls = 0;
+    auto subscription = assets.RegisterDemandProvider([&] {
+        ++calls;
+        return std::vector<Demand>{};
+    });
+    subscription.reset();
+    assets.PublishPending();
+    EXPECT_EQ(calls, 0);
 }

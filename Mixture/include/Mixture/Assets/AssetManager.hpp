@@ -8,6 +8,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Assets/ResidencyManager.hpp"
 #include "Mixture/Assets/AssetExecutor.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Assets/AssetFileResolver.hpp"
@@ -35,7 +36,7 @@ namespace Mixture
 	 * Handles loading assets from disk, caching them, and providing access via handles.
 	 * Uses a dedicated I/O thread to prevent blocking the main TaskSystem.
 	 */
-	class AssetManager
+	class AssetManager : public ResidencyManager
 	{
 	public:
 		/**
@@ -87,6 +88,9 @@ namespace Mixture
         {
             m_SubmitUploads = std::move(submit);
         }
+
+        /** Thread-safe. Last collected demand plus live cache state. Pin holds the selected revision. */
+        ResidencySnapshot QueryResidency(UUID id);
 
         void PublishPending(size_t limit = 8);
 
@@ -215,7 +219,11 @@ namespace Mixture
 		}
 
 	private:
-		struct LoadRequest;
+        void CollectResidency();
+        void PublishReady(size_t limit);
+        uint64_t m_NextRevision = 1;
+        std::unordered_map<UUID, uint64_t> m_Revisions;
+        struct LoadRequest;
 
 		void OnAssetChange(const std::filesystem::path& path, FileAction action);
 		bool EnqueueLoad(LoadRequest request, bool replace = false);

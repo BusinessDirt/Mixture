@@ -27,11 +27,13 @@ namespace Mixture
         m_Serializers[AssetType::Mesh] = CreateScope<RuntimeAssetSerializer>();
         m_Serializers[AssetType::Material] = CreateScope<RuntimeAssetSerializer>();
 
-		m_AssetCache.SetEvictionCallback([](const UUID& id, const Ref<IAsset>& asset) -> void
-										 { OPAL_LOG_DEBUG("AssetManager", "Evicting Asset '{}' (ID: {}) Size: {} bytes",
-														  asset ? asset->GetName() : "Unknown",
-														  (uint64_t)id,
-														  asset ? asset->GetMemoryUsage() : 0); });
+        m_AssetCache.SetEvictionCallback([this](const UUID& id, const Ref<IAsset>& asset)
+        {
+            m_Revisions.erase(id);
+            OPAL_LOG_DEBUG("AssetManager", "Evicting Asset '{}' (ID: {}) Size: {} bytes",
+                           asset ? asset->GetName() : "Unknown", static_cast<uint64_t>(id),
+                           asset ? asset->GetMemoryUsage() : 0);
+        });
 
 		if (!executor)
 			executor = IAssetExecutor::Create();
@@ -39,7 +41,8 @@ namespace Mixture
 			std::scoped_lock lock(m_CacheMutex);
 			m_Executor = std::move(executor);
 		}
-		m_Initialized = true;
+		StartResidency();
+        m_Initialized = true;
 		m_MetadataFileAccessCount = 0;
 	}
 
@@ -49,7 +52,8 @@ namespace Mixture
 		if (!m_Initialized)
 			return;
 
-		if (m_FileWatcher)
+		StopResidency();
+        if (m_FileWatcher)
 		{
 			m_FileWatcher->Stop();
 			m_FileWatcher.reset();
@@ -69,6 +73,7 @@ namespace Mixture
 		{
 			std::scoped_lock lock(m_CacheMutex);
 			m_AssetCache.Clear();
+            m_Revisions.clear();
 		}
 		{
 			std::scoped_lock lock(m_CallbackMutex);
@@ -85,6 +90,7 @@ namespace Mixture
 
 	void AssetManager::WaitForIdle()
 	{
+        CollectResidency();
 		Ref<IAssetExecutor> executor;
 		{
 			std::scoped_lock lock(m_CacheMutex);
@@ -92,7 +98,7 @@ namespace Mixture
 		}
 		if (executor)
 			executor->WaitForIdle();
-		PublishPending(SIZE_MAX);
+		PublishReady(SIZE_MAX);
 	}
 
 	auto AssetManager::CancelLoad(UUID id) -> bool
@@ -468,7 +474,43 @@ namespace Mixture
 		m_AssetCache.SetMaxMemory(resident);
 	}
 
-	void AssetManager::PublishPending(size_t limit)
+	ResidencySnapshot AssetManager::QueryResidency(UUID id)
+    {
+        auto snapshot = DemandSnapshot(id);
+        snapshot.Pending.reset();
+        std::scoped_lock lock(m_CacheMutex);
+        if (m_LoadingAssets.contains(id))
+            snapshot.Pending = ResidencyDetail{};
+        if (auto asset = m_AssetCache.Get(id))
+        {
+            snapshot.Active = ResidencyDetail{};
+            snapshot.Pin = asset;
+            snapshot.Revision = m_Revisions.at(id);
+        }
+        return snapshot;
+    }
+
+    void AssetManager::CollectResidency()
+    {
+        CollectDemand([this](UUID id)
+        {
+            {
+                std::scoped_lock lock(m_CacheMutex);
+                if (m_AssetCache.Contains(id) || m_LoadingAssets.contains(id))
+                    return true;
+            }
+            const auto metadata = AssetRegistry::Get().GetMetadata(id);
+            return metadata.ID.IsValid() && EnqueueLoad({metadata.Type, metadata.FilePath, id, 0});
+        });
+    }
+
+    void AssetManager::PublishPending(size_t limit)
+    {
+        CollectResidency();
+        PublishReady(limit);
+    }
+
+    void AssetManager::PublishReady(size_t limit)
 	{
 		while (limit--)
 		{
@@ -519,10 +561,18 @@ namespace Mixture
 				if (!commit || candidate.Bytes > m_AssetCache.GetMaxMemory())
 					continue;
 				m_AssetCache.Put(request->ID, candidate.Asset, candidate.Bytes);
+                m_Revisions[request->ID] = m_NextRevision++;
 			}
 			commit();
 			Notify(request->Type, request->ID);
-		}
+        }
+        CompleteDemand([this](UUID id)
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            if (m_AssetCache.Contains(id))
+                return ResidencyStatus::Published;
+            return m_LoadingAssets.contains(id) ? ResidencyStatus::Pending : ResidencyStatus::Failed;
+        });
 	}
 
 	void AssetManager::Notify(AssetType type, UUID id)

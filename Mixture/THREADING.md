@@ -182,3 +182,19 @@ publication including callbacks and first input callback to present return
 (-1 when absent). That last sample is a proxy for display latency. The last
 four columns are worker scratch and declaration high-water bytes followed
 by lifetime spill and exhaustion counts. RAM and VRAM sample once per second.
+
+## Residency demand
+
+Any thread may request a catalog UUID, adjust priority, cancel or poll a ticket.
+Keep the ticket alive to maintain demand after publication. Release is idempotent.
+Admission errors are immediate. The application thread collects providers and
+ticket changes in PublishPending or WaitForIdle and resolves accepted tickets
+once there or at shutdown. A failed demand can be retried with a new ticket.
+The last collected desired details and priority are independent of the cache.
+QueryResidency pins the active revision even if demand later drops.
+
+Register and reset provider subscriptions on the application thread before
+destroying captured state. Providers run without service locks and return owned
+demand values. The editor reads enabled mesh paths and primary camera distance
+at this boundary. Partial detail is unsupported unless the caller explicitly
+accepts a whole-asset fallback.

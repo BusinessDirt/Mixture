@@ -1,9 +1,13 @@
 #include "MainLayer.hpp"
+#include "Mixture/Assets/AssetManager.hpp"
+#include "Mixture/Assets/AssetRegistry.hpp"
+#include <vector>
 
 #include "Mixture/Core/Application.hpp"
 #include "Mixture/Scene/Components.hpp"
 #include "Mixture/Scene/Entity.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string>
@@ -123,11 +127,37 @@ namespace Mixture
 		m_VertexBuffer = device.CreateBuffer(desc, std::as_bytes(std::span(cubeVertices)));
 
 		m_Renderer = CreateScope<SceneRenderer>(device);
+        m_MeshDemand = AssetManager::Get().RegisterDemandProvider([this]
+        {
+            std::vector<Demand> demands;
+            glm::vec3 eye(0, 0, 5);
+            bool found = false;
+            m_Scene->Each([&](const CameraComponent& camera, const TransformComponent& pose)
+            {
+                if (camera.Primary && !found)
+                {
+                    eye = pose.Position;
+                    found = true;
+                }
+            });
+            // Match SceneView visibility. Procedural geometry has no catalog entry.
+            m_Scene->Each([&](const MeshRendererComponent& mesh, const TransformComponent& pose)
+            {
+                if (!mesh.Enabled || !mesh.MaterialAsset || mesh.MeshPath.empty())
+                    return;
+                const auto id = AssetRegistry::Get().FindByPath(AssetType::Mesh, mesh.MeshPath).ID;
+                const auto distance = glm::distance(eye, pose.Position);
+                if (id.IsValid() && std::isfinite(distance))
+                    demands.push_back({id, {}, static_cast<uint32_t>(65535.f / (1.f + distance))});
+            });
+            return demands;
+        });
 	}
 
 	void MainLayer::OnDetach()
 	{
 		OPAL_INFO("Client", "MainLayer::OnDetach()");
+        m_MeshDemand.reset();
 		m_View = {};
         m_Renderer.reset();
 		m_VertexBuffer.reset();
