@@ -140,7 +140,12 @@ namespace Mixture::Metal
         commands.Begin();
         batches[accepted.size()].Record(commands);
         commands.End();
-        return SubmitList(false);
+        const auto previousMs = m_SubmissionMs;
+        const auto token = SubmitList(false);
+        m_SubmissionMs += previousMs;
+        if (accepted.empty())
+            m_FirstInFlight[m_CurrentFrame] = m_InFlight[m_CurrentFrame];
+        return token;
     }
 
     Context::RecordingGroup Context::PrepareParallel(size_t count)

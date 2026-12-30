@@ -209,6 +209,7 @@ namespace Mixture::Vulkan
 		static Context& Get();
 
         void FlushUploads() override;
+        RHI::QueueToken FlushFrameUploads() override;
         QueueMapping Queues() const override;
         Queue& PhysicalQueue(uint32_t index) const;
         bool SupportsCompute(uint32_t queue) const override;
@@ -274,6 +275,7 @@ namespace Mixture::Vulkan
         void* m_WindowHandle = nullptr; // GLFW window outlives this context.
         bool m_NeedsRecreate = false;
         bool m_AcquirePending = false;
+        uint32_t m_AcquireSlot = 0;
         bool m_SubmissionFailed = false;
         size_t m_RecordedUploadCount = 0;
 		bool m_IsFrameStarted = false;
@@ -295,6 +297,7 @@ namespace Mixture::Vulkan
             RHI::ResourceState Layout;
         };
 
+        RHI::QueueToken SubmitUploads(Vector<vk::Semaphore> signals);
         void RecordTransfer(const PendingTransferUpload& upload);
         static constexpr size_t UploadCapacity = 4 * 1024 * 1024;
         RHI::UploadArena m_UploadArena{UploadCapacity};

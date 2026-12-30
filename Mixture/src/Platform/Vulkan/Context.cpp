@@ -212,6 +212,40 @@ namespace Mixture::Vulkan
         Submit(*list);
     }
 
+    RHI::QueueToken Context::FlushFrameUploads()
+    {
+        if (!HasLease() || m_RecordedUploadCount)
+            throw std::logic_error("Frame uploads require an unrecorded drawable");
+        if (m_PendingTransferUploads.empty())
+            return {};
+        // Uploads use the graphics queue. The first graph batch on that
+        // queue follows this submission, including any ownership releases.
+        auto buffer = m_UploadQueue->GetBuffer(m_CurrentFrame);
+        buffer.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        BeginTransferUploads(buffer);
+        EndTransferUploads();
+        buffer.end();
+        return SubmitUploads({});
+    }
+
+    RHI::QueueToken Context::SubmitUploads(Vector<vk::Semaphore> signals)
+    {
+        auto& lifetimes = m_TransferLifetimes[m_CurrentFrame];
+        lifetimes.reserve(m_RecordedUploadCount);
+        const auto token = m_UploadQueue->Submit(m_CurrentFrame, std::move(signals));
+        m_Batches[m_CurrentFrame].Pending.Include(token);
+        for (size_t i = 0; i < m_RecordedUploadCount; ++i)
+        {
+            auto& upload = m_PendingTransferUploads[i];
+            const auto stages = upload.Layout == RHI::ResourceState::CopyDest ? RGStage::Transfer : RGStage::AllCommands;
+            RHI::ResourceHistory::Export(upload.Identity, {upload.Layout, stages, RGAccess::Write, token.Queue}, token);
+            upload.Slice.Submit(token);
+            lifetimes.push_back(std::move(upload.Lifetime));
+        }
+        m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
+        return token;
+    }
+
     void Context::BeginTransferUploads(vk::CommandBuffer commandBuffer)
     {
         m_ActiveTransferCommandBuffer = commandBuffer;
@@ -279,13 +313,13 @@ namespace Mixture::Vulkan
         // The WSI signal may still be pending even when all queues are idle.
         // Drain it explicitly before destroying or reusing the binary semaphore.
         vk::SubmitInfo drain;
-        const auto available = m_ImageAvailableSemaphores->Get(m_CurrentFrame);
+        const auto available = m_ImageAvailableSemaphores->Get(m_AcquireSlot);
         const vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eAllCommands;
         drain.setWaitSemaphores(available);
         drain.setWaitDstStageMask(stage);
         const auto token = m_Device->Submit(m_GraphicsQueue->GetHandle(), drain);
         m_AcquirePending = false;
-        m_InFlight[m_CurrentFrame] = token;
+        m_InFlight[m_AcquireSlot] = token;
     }
 
     bool Context::SlotReady()
@@ -321,6 +355,7 @@ namespace Mixture::Vulkan
             return nullptr;
         if (!m_Swapchain->AcquireNextImage(&m_ImageIndex, m_ImageAvailableSemaphores->Get(m_CurrentFrame), m_NeedsRecreate))
             return nullptr;
+        m_AcquireSlot = m_CurrentFrame;
         m_AcquirePending = true;
         return m_Swapchain->GetTexture(m_ImageIndex);
     }
@@ -376,13 +411,25 @@ namespace Mixture::Vulkan
         FrameCommandContext frame{};
         frame.graphicsCommandBuffer = buffer;
         frame.PhysicalQueue = batch.PhysicalQueue;
-        CommandList list(frame, {});
+        const auto graphics = Queues().Graphics;
+        const bool drawable = HasLease() && batch.PhysicalQueue == graphics;
+        frame.BeginDrawable = drawable && m_AcquirePending;
+        frame.EndDrawable = drawable && std::ranges::none_of(batches.subspan(index + 1),
+            [graphics](const auto& next) { return next.PhysicalQueue == graphics; });
+        CommandList list(frame, drawable ? m_Swapchain->GetImages()[m_ImageIndex] : vk::Image{});
         list.Begin();
         batch.Record(list);
         list.End();
 
         Vector<vk::Semaphore> signals, waits;
         Vector<vk::PipelineStageFlags> stages;
+        if (frame.BeginDrawable)
+        {
+            waits.push_back(m_ImageAvailableSemaphores->Get(m_CurrentFrame));
+            stages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+        }
+        if (frame.EndDrawable)
+            signals.push_back(m_RenderFinishedSemaphores->Get(m_ImageIndex));
         for (const auto& edge : slot.Edges)
         {
             if (edge.Producer == index)
@@ -398,7 +445,11 @@ namespace Mixture::Vulkan
         }
         vk::SubmitInfo submit;
         submit.setCommandBuffers(buffer).setSignalSemaphores(signals).setWaitSemaphores(waits).setWaitDstStageMask(stages);
+        Timer submitTimer;
         const auto token = m_Device->Submit(queue.GetHandle(), submit);
+        m_SubmissionMs += submitTimer.ElapsedMillis();
+        if (frame.BeginDrawable)
+            m_AcquirePending = false;
         slot.Pending.Include(token);
         return token;
     }
@@ -410,19 +461,7 @@ namespace Mixture::Vulkan
         const auto plan = BuildFrameSubmissionPlan(m_QueueActivity[m_CurrentFrame]);
         if (plan.SubmitTransfer)
         {
-            auto& lifetimes = m_TransferLifetimes[m_CurrentFrame];
-            lifetimes.reserve(m_RecordedUploadCount);
-            const auto token = m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
-            m_Batches[m_CurrentFrame].Pending.Include(token);
-            for (size_t i = 0; i < m_RecordedUploadCount; ++i)
-            {
-                auto& upload = m_PendingTransferUploads[i];
-                const auto stages = upload.Layout == RHI::ResourceState::CopyDest ? RGStage::Transfer : RGStage::AllCommands;
-                RHI::ResourceHistory::Export(upload.Identity, {upload.Layout, stages, RGAccess::Write, token.Queue}, token);
-                upload.Slice.Submit(token);
-                lifetimes.push_back(std::move(upload.Lifetime));
-            }
-            m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
+            SubmitUploads({m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
         }
         if (plan.SubmitCompute)
             m_Batches[m_CurrentFrame].Pending.Include(

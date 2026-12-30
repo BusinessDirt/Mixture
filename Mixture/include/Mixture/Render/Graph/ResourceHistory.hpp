@@ -34,14 +34,16 @@ namespace Mixture
                               const RHI::IGraphicsContext& context) const;
 
         /** Patch the first transition in the frame copy, preserving widened reader masks. */
-        void Resolve(const RHI::ResourceId& id, const std::optional<RHI::ExternalState>& initial,
+        void Resolve(const RHI::RangeHistory* id, const std::optional<RHI::ExternalState>& initial,
                      RGBarrier& barrier, Vector<QueueWait>& waits)
         {
-            if (id->Released)
-                throw std::logic_error("Incomplete ownership transfer after rejected submission");
-            if (!id->Last && !initial)
+            if (id->Released && (id->Released->Destination.Owner != barrier.DestinationQueue ||
+                id->Released->Destination.Layout != barrier.After))
+                throw std::logic_error("Retry the pending acquire on its original queue and layout");
+            if (!id->Released && !id->Last && !initial)
                 throw std::invalid_argument("Persistent import requires initial state and readiness");
-            const auto state = id->Last ? *id->Last : initial->Access;
+            const auto state = id->Released ? id->Released->Source :
+                (id->Last ? *id->Last : initial->Access);
             if (state.Access == RGAccess::None)
                 return;
 
@@ -63,7 +65,9 @@ namespace Mixture
                 waits.push_back({index, barrier.DestinationStages});
                 return Sources[index];
             };
-            if (state.Owner != barrier.DestinationQueue)
+            if (id->Released)
+                depend(id->Released->Token.Queue); // Ordered signal only. Never release twice.
+            else if (barrier.CrossesQueue())
                 depend(state.Owner).Releases.push_back(barrier);
 
             // A queue signal follows every previously accepted value on that

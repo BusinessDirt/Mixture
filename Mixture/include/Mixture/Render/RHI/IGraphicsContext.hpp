@@ -159,16 +159,23 @@ namespace Mixture::RHI
          */
         virtual void FlushUploads() {}
 
+        /** Flush pending uploads for graph batches without consuming the live drawable. */
+        virtual QueueToken FlushFrameUploads() { return {}; }
+
+        /** Borrow the current drawable while recording on the application thread. */
+        ITexture* Drawable() const { return m_Lease ? m_Lease->Image() : nullptr; }
+
         /** Physical queue IDs valid for this device, with aliases collapsed. */
         virtual QueueMapping Queues() const { return {}; }
         virtual bool SupportsCompute(uint32_t) const { return false; }
 
         /**
-         * Record and submit ordered offscreen batches on the application thread.
+         * Record and submit ordered batches (optionally under the active drawable lease) on the application thread.
          * Keep resources until the slot drains, including on partial failure.
          * A rejection throws and no later batch is recorded or submitted.
          */
-        Vector<QueueToken> Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained);
+        Vector<QueueToken> Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained,
+                                  bool presenting = false);
 
         /** Consume a submitted lease on the application thread. */
         void Present(FrameLease&& frame);

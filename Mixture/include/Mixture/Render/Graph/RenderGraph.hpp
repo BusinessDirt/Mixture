@@ -21,6 +21,16 @@
 
 namespace Mixture
 {
+    class RenderStats;
+
+    /** Accepted physical queue frontiers and one token per live pass in graph order. */
+    struct SubmissionReceipt
+    {
+        RHI::CompletionSet Accepted;
+        Vector<RHI::QueueToken> Tokens;
+        double RecordingMs = 0;
+    };
+
 
 	/**
 	 * @brief Manages the render graph, including pass creation, compilation, and execution.
@@ -168,6 +178,12 @@ namespace Mixture
          */
         Vector<RHI::QueueToken> ExecuteBatches(RHI::IGraphicsContext& context);
 
+        /** Submit the current instance on the application thread, preserving an
+         * active lease for Present. Rejection throws after publishing the accepted
+         * prefix. All worker callbacks finish before their submission.
+         */
+        SubmissionReceipt ExecuteFrame(RHI::IGraphicsContext& context, RenderStats* stats = nullptr);
+
         /** Retain a persistent allocation for batch execution. The first use
          * requires explicit readiness unless an upload already published it.
          * Keep all subsequent GPU accesses in this context's batch path.
@@ -279,6 +295,11 @@ namespace Mixture
 		void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
 
     private:
+        enum class Execution { Borrowed, Frame, Offscreen };
+        SubmissionReceipt ExecuteFrame(GraphPlanCache::RenderGraphInstance& instance, RHI::IGraphicsContext& context,
+                                       Execution mode, RHI::ICommandList* borrowed, RenderStats* stats);
+        Vector<Ref<void>> Realize(RHI::IGraphicsContext& context, bool pooled);
+        void RecordOne(size_t index, RHI::ICommandList* list, std::span<const RGBarrier> incoming) const;
         void ReleaseTransientHandles(size_t passIndex);
         size_t IndependentEnd(size_t first) const;
         void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList) const;

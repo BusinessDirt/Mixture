@@ -240,20 +240,12 @@ namespace Mixture
 					layer->OnRender(*m_RenderGraph);
 
 				Timer compileTimer{};
-				m_RenderGraph->Compile();
+				m_RenderGraph->Compile(m_Context->Queues());
 				m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
 				m_Stats.ResetFrameStats();
-                Timer recordingTimer{};
-                auto commandList = m_Context->GetCommandBuffer();
-                if (!commandList)
-                    throw std::runtime_error("Graphics context could not create a command list");
-                commandList->SetStats(m_Stats);
-                commandList->Begin();
-                m_RenderGraph->Execute(commandList.get(), m_Context.get());
-                commandList->End();
-                m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), slotMs);
-                m_Context->Submit(*commandList);
+                const auto receipt = m_RenderGraph->ExecuteFrame(*m_Context, &m_Stats);
+                m_Stats.RecordRecording(receipt.RecordingMs, slotMs);
                 m_Context->Present(std::move(*frame));
                 std::optional<double> latency;
                 if (m_OldestInput)

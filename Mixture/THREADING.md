@@ -81,6 +81,18 @@ are unchanged.
 
 ## Recording ownership
 
+After compiling with the context's queue mapping, call `ExecuteFrame` on the
+application thread and present the same lease on success. A submission receipt
+contains pass tokens in graph order and the highest accepted value per physical
+queue. Graphics passes on one primary list share a token. The legacy `Execute`
+borrows a primary list and `ExecuteBatches` submits offscreen.
+
+Persistent imports use shared ownership. Each byte interval tracks its writer,
+readers and accepted ownership release. After a rejected acquire, retry the same
+destination queue and layout. The source signals after its accepted release
+without repeating that release. History publication happens after each accepted
+batch, and the slot pins resources through completion even on partial failure.
+
 Graphics frame recording defaults to serial. With `SetParallelRecording(true)`,
 the application thread freezes the registry, resolves resources and groups
 contiguous independent passes marked `AllowParallelRecording()`. Only these

@@ -1,3 +1,4 @@
+#include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "RecordingList.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <atomic>
@@ -102,6 +103,27 @@ namespace Mixture::Tests
         EXPECT_FALSE(context.Acquire(std::move(*slot)));
         EXPECT_EQ(context.Resets, 2u);
         EXPECT_EQ(context.Releases, 2u);
+    }
+
+    TEST(GraphicsTests, CollapsedQueues)
+    {
+        RGExecutionPlan plan;
+        auto& resource = plan.Resources.emplace_back();
+        resource.Handle = {0};
+        resource.Type = RGResourceType::Buffer;
+        resource.BufferDesc = {4, RHI::BufferUsage::Storage};
+        auto& upload = plan.Passes.emplace_back();
+        upload.Queue = QueueKind::Transfer;
+        upload.BufferWrites.push_back(resource.Handle);
+        upload.ExplicitUses.push_back({resource.Handle, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest});
+        auto& consume = plan.Passes.emplace_back();
+        consume.Reads.push_back(resource.Handle);
+        plan.Compile({2, 2, 2});
+        ASSERT_EQ(plan.Passes.size(), 2u);
+        ASSERT_EQ(plan.Passes.back().Barriers.size(), 1u);
+        EXPECT_FALSE(plan.Passes.back().Barriers.front().CrossesQueue());
+        EXPECT_TRUE(plan.Submissions.Batches.front().Releases.empty());
+        EXPECT_TRUE(plan.Submissions.Batches.back().Waits.empty());
     }
 
     TEST(GraphicsTests, DelayedQueues)

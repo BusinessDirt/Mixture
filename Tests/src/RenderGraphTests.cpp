@@ -576,7 +576,7 @@ namespace Mixture::Tests
         EXPECT_TRUE(observed.expired());
     }
 
-    TEST(RenderGraphTests, ImportAfterCacheHit)
+    void ExerciseHistory(bool retry)
     {
         struct Delayed final : HeadlessGraphicsContext
         {
@@ -631,10 +631,72 @@ namespace Mixture::Tests
         EXPECT_EQ(context.Waits, (Vector<uint32_t>{1, 2}));
         EXPECT_TRUE(id->Readers.Empty());
 
+        compile(reader, QueueKind::Compute, false);
+        ASSERT_TRUE(reader.ReusedPlan());
+        ASSERT_EQ(reader.ExecuteFrame(context).Tokens.size(), 1u);
+        EXPECT_EQ(context.Waits, Vector<uint32_t>{0});
+        if (!retry)
+            return;
+        writer.ExecuteBatches(context);
         context.RejectConsumer = true;
         EXPECT_THROW(reader.ExecuteBatches(context), std::runtime_error);
-        // A submitted ownership release without its acquire cannot be silently reused.
-        EXPECT_THROW(reader.ExecuteBatches(context), std::logic_error);
+        ASSERT_TRUE(id->Released);
+        const auto released = id->Released->Token.Value;
+        EXPECT_EQ(released, context.Serial);
+        EXPECT_THROW(reader.ExecuteBatches(context), std::runtime_error);
+        ASSERT_TRUE(id->Released);
+        EXPECT_EQ(id->Released->Token.Value, released);
+        context.RejectConsumer = false;
+        const auto receipt = reader.ExecuteFrame(context);
+        EXPECT_EQ(context.Waits, Vector<uint32_t>{0});
+        EXPECT_FALSE(id->Released);
+        EXPECT_EQ(receipt.Accepted.Value(1), context.Serial);
+        EXPECT_GT(receipt.Accepted.Value(0), released);
+    }
+
+    TEST(RenderGraphTests, RetryAcquire)
+    {
+        ExerciseHistory(true);
+    }
+
+    TEST(RenderGraphTests, CacheHitNewWriter)
+    {
+        ExerciseHistory(false);
+    }
+
+    TEST(RenderGraphTests, DisjointPersistentRangesKeepSeparateOwners)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            bool SupportsCompute(uint32_t) const override { return true; }
+            uint64_t Serial = 0;
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                const auto& batch = batches[accepted.size()];
+                EXPECT_TRUE(batch.Waits.empty());
+                return {batch.PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto buffer = CreateRef<MockBuffer>(RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        RenderGraph graph(context.GetDevice());
+        const auto data = graph.ImportResource("storage", buffer, RHI::ExternalState::HostReady());
+        auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        graph.AddPass<int>("first", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {0, 8}); }, execute);
+        graph.AddPass<int>("second", [&](RenderGraphBuilder& b, int&)
+        {
+            b.SetQueue(QueueKind::Compute);
+            b.WriteVersion(data, {8, 8});
+        }, execute);
+        graph.Compile(context.Queues());
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            const auto receipt = graph.ExecuteFrame(context);
+            EXPECT_EQ(buffer->History()->Writer.Value, receipt.Accepted.Value(0));
+            EXPECT_EQ(buffer->History()->Boundaries.at(8).Writer.Value, receipt.Accepted.Value(1));
+            EXPECT_EQ(context.Serial, 2 * (i + 1));
+        }
     }
 
     TEST(RenderGraphTests, InvalidExternalStateNeverReleasesOwnership)

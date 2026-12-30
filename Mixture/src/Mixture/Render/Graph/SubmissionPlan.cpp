@@ -390,10 +390,22 @@ namespace Mixture
             };
             Vector<Handoff> handoffs;
             auto& batches = plan.Submissions.Batches;
-            Vector<PreviousUse> history(plan.Resources.size());
-            for (size_t i = 0; i < plan.Resources.size(); ++i)
-                if (IsTexture(plan.Resources[i]))
-                    history[i].Layout = plan.Resources[i].TextureDesc.InitialState;
+            Vector<Boundary> bounds;
+            for (const auto& batch : batches)
+                for (const auto& use : batch.Uses)
+                {
+                    bounds.push_back({use.Resource.ID, use.Range.Offset});
+                    bounds.push_back({use.Resource.ID, use.Range.Offset + use.Range.Count});
+                }
+            std::ranges::sort(bounds);
+            bounds.erase(std::unique(bounds.begin(), bounds.end()), bounds.end());
+            Vector<PreviousUse> history(bounds.size());
+            for (size_t i = 0; i < bounds.size(); ++i)
+            {
+                const auto& node = plan.Resources[bounds[i].Resource];
+                if (IsTexture(node))
+                    history[i].Layout = node.TextureDesc.InitialState;
+            }
 
             for (size_t i = 0; i < batches.size(); ++i)
             {
@@ -402,35 +414,40 @@ namespace Mixture
                 barriers.clear();
                 for (const auto& use : batch.Uses)
                 {
-                    auto& prev = history[use.Resource.ID];
-                    const auto source = prev.Batch ? batches[*prev.Batch].PhysicalQueue : batch.PhysicalQueue;
-                    const bool handoff = source != batch.PhysicalQueue;
-                    const bool preparedDrawable = plan.Resources[use.Resource.ID].Type == RGResourceType::ImportedTexture &&
-                                                  prev.Layout == State::RenderTarget;
-                    if (!prev.Batch && prev.Layout == use.State &&
-                        (preparedDrawable || (use.Access == RGAccess::Read && RHI::IsReadOnly(use.State))))
+                    auto start = std::lower_bound(bounds.begin(), bounds.end(), Boundary{use.Resource.ID, use.Range.Offset});
+                    for (auto it = start; it->Offset < use.Range.Offset + use.Range.Count; ++it)
                     {
-                        // The primary list transitions an acquired image before graph recording.
-                        // Only skip the first use. Subsequent writes still need ordering.
-                        prev = {i, use.State, use.Access, use.Stages, std::nullopt, 0};
-                        continue;
-                    }
-                    // One dependency must cover every same-state reader on this queue.
-                    // The next producer must also wait for all their stages.
-                    if (!handoff && prev.Layout == use.State && prev.Access == RGAccess::Read && use.Access == RGAccess::Read)
-                    {
-                        prev.Stages = prev.Stages | use.Stages;
-                        if (prev.IncomingPass)
-                            plan.Passes[*prev.IncomingPass].Barriers[prev.IncomingBarrier].DestinationStages = prev.Stages;
-                        prev.Batch = i;
-                        continue;
-                    }
+                        auto& prev = history[it - bounds.begin()];
+                        const auto source = prev.Batch ? batches[*prev.Batch].PhysicalQueue : batch.PhysicalQueue;
+                        const bool handoff = source != batch.PhysicalQueue;
+                        const bool preparedDrawable = plan.Resources[use.Resource.ID].Type == RGResourceType::ImportedTexture &&
+                                                      prev.Layout == State::RenderTarget;
+                        if (!prev.Batch && prev.Layout == use.State &&
+                            (preparedDrawable || (use.Access == RGAccess::Read && RHI::IsReadOnly(use.State))))
+                        {
+                            // The primary list transitions an acquired image before graph recording.
+                            // Only skip the first use. Subsequent writes still need ordering.
+                            prev = {i, use.State, use.Access, use.Stages, std::nullopt, 0};
+                            continue;
+                        }
+                        // One dependency must cover every same-state reader on this queue.
+                        // The next producer must also wait for all their stages.
+                        if (!handoff && prev.Layout == use.State && prev.Access == RGAccess::Read && use.Access == RGAccess::Read)
+                        {
+                            prev.Stages = prev.Stages | use.Stages;
+                            if (prev.IncomingPass)
+                                plan.Passes[*prev.IncomingPass].Barriers[prev.IncomingBarrier].DestinationStages = prev.Stages;
+                            prev.Batch = i;
+                            continue;
+                        }
 
-                    if (handoff)
-                        handoffs.push_back({*prev.Batch, i, barriers.size()});
-                    barriers.push_back({use.Resource, prev.Layout, use.State, prev.Stages, use.Stages,
-                                        prev.Access, use.Access, source, batch.PhysicalQueue});
-                    prev = {i, use.State, use.Access, use.Stages, i, barriers.size() - 1};
+                        if (handoff)
+                            handoffs.push_back({*prev.Batch, i, barriers.size()});
+                        barriers.push_back({use.Resource, prev.Layout, use.State, prev.Stages, use.Stages,
+                                            prev.Access, use.Access, source, batch.PhysicalQueue,
+                                            {it->Offset, (it + 1)->Offset - it->Offset}});
+                        prev = {i, use.State, use.Access, use.Stages, i, barriers.size() - 1};
+                    }
                 }
             }
             // Materialize release pairs only after all reader masks are known.

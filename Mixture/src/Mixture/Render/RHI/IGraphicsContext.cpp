@@ -306,10 +306,11 @@ namespace Mixture::RHI
         }
     }
 
-    Vector<QueueToken> IGraphicsContext::Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained)
+    Vector<QueueToken> IGraphicsContext::Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained,
+                                               bool presenting)
     {
-        if (m_List || m_Lease || m_Batching)
-            throw std::logic_error("Offscreen batches require an idle recording context");
+        if (m_List || HasLease() != presenting || m_Batching || m_Submitted)
+            throw std::logic_error("Invalid batch recording or drawable lease state");
         if (batches.empty())
             return {};
         const auto queues = Queues();
@@ -327,7 +328,11 @@ namespace Mixture::RHI
 
         Vector<QueueToken> accepted;
         accepted.reserve(batches.size());
-        BeginOffscreen();
+        if (!presenting)
+            BeginOffscreen();
+        else if (std::ranges::none_of(batches, [&](const auto& batch) { return batch.PhysicalQueue == queues.Graphics; }))
+            throw std::logic_error("Presentation requires a graphics batch");
+        m_SubmissionMs = 0;
         m_Batching = true;
         try
         {
@@ -350,7 +355,10 @@ namespace Mixture::RHI
             Release();
             throw;
         }
-        Release();
+        if (!presenting)
+            Release();
+        else
+            m_Batching = false;
         return accepted;
     }
 

@@ -47,6 +47,8 @@ namespace Mixture
         RGAccess DestinationAccess;
         uint32_t SourceQueue;
         uint32_t DestinationQueue;
+        UseRange Range{};
+        bool CrossesQueue() const { return SourceQueue != DestinationQueue; }
     };
 
     /** One batch per sorted pass. Predecessors include same-queue hazards.

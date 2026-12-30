@@ -25,6 +25,8 @@ namespace Mixture::Vulkan
 		FrameQueueActivity* Activity = nullptr;
         std::optional<uint32_t> PhysicalQueue;
         DescriptorAllocator* WorkerDescriptors = nullptr;
+        bool BeginDrawable = true;
+        bool EndDrawable = true;
 	};
 
 	/**

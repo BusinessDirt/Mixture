@@ -5,6 +5,8 @@
 
 #include <stdexcept>
 #include <optional>
+#include <map>
+#include <iterator>
 
 namespace Mixture::RHI
 {
@@ -36,38 +38,80 @@ namespace Mixture::RHI
     struct ResourceHistory;
     using ResourceId = Ref<ResourceHistory>;
 
-    /** No resource pointer is stored. Each allocation generation has a distinct
-     * shared identity, so a delayed upload cannot update a recycled address.
-     */
-    struct ResourceHistory
+    struct PendingAcquire
+    {
+        AccessState Source;
+        AccessState Destination;
+        QueueToken Token;
+    };
+
+    struct RangeHistory
     {
         std::optional<AccessState> Last;
         CompletionSet Readers;
         QueueToken Writer;
-        bool Released = false;
+        std::optional<PendingAcquire> Released;
 
-        /** Publish after successful native submission. A release remains unusable
-         * after partial failure until its paired acquire is accepted.
-         */
-        static void Export(const ResourceId& id, const AccessState& access, QueueToken token)
+        /** Publish an accepted use. Callers preallocate every affected segment. */
+        void Publish(AccessState state, QueueToken token)
         {
-            auto state = access;
-            if (!id || !token.Value || token.Queue != state.Owner || token.Queue >= CompletionSet::Capacity)
-                throw std::invalid_argument("Resource history requires the owner's submitted token");
             if (state.Access == RGAccess::Read)
             {
-                id->Readers.Include(token);
-                if (id->Last && id->Last->Access == RGAccess::Read &&
-                    id->Last->Owner == state.Owner && id->Last->Layout == state.Layout)
-                    state.Stages = state.Stages | id->Last->Stages;
+                Readers.Include(token);
+                if (Last && Last->Access == RGAccess::Read &&
+                    Last->Owner == state.Owner && Last->Layout == state.Layout)
+                    state.Stages = state.Stages | Last->Stages;
             }
             else
             {
-                id->Readers = {};
-                id->Writer = token;
+                Readers = {};
+                Writer = token;
             }
-            id->Last = state;
-            id->Released = false;
+            Last = state;
+            Released.reset();
+        }
+    };
+
+    /** One identity per allocation generation. The base covers byte zero and
+     * each additional boundary starts a disjoint interval of identical history.
+     */
+    struct ResourceHistory : RangeHistory
+    {
+        std::map<uint64_t, RangeHistory> Boundaries;
+
+        void Split(uint64_t offset)
+        {
+            if (offset)
+            {
+                auto next = Boundaries.lower_bound(offset);
+                if (next == Boundaries.end() || next->first != offset)
+                    Boundaries.emplace_hint(next, offset, next == Boundaries.begin()
+                        ? static_cast<const RangeHistory&>(*this) : std::prev(next)->second);
+            }
+        }
+
+        /** Visit an already partitioned, nonempty half-open range. */
+        void Visit(uint64_t offset, uint64_t count, auto visit)
+        {
+            auto next = Boundaries.upper_bound(offset);
+            RangeHistory* current = next == Boundaries.begin() ? this : &std::prev(next)->second;
+            const auto end = offset + count;
+            while (next != Boundaries.end() && next->first < end)
+            {
+                visit(*current, offset, next->first - offset);
+                offset = next->first;
+                current = &next++->second;
+            }
+            visit(*current, offset, end - offset);
+        }
+
+        /** Whole-allocation publication by a native uploader. */
+        static void Export(const ResourceId& id, const AccessState& state, QueueToken token)
+        {
+            if (!id || !token.Value || token.Queue != state.Owner || token.Queue >= CompletionSet::Capacity)
+                throw std::invalid_argument("Resource history requires the owner's submitted token");
+            id->Boundaries.clear();
+            id->Publish(state, token);
         }
     };
 

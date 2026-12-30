@@ -68,6 +68,8 @@ namespace Mixture
             uint32_t SourceQueue;
             uint32_t DestinationQueue;
             bool Release;
+            uint64_t Offset = 0;
+            uint64_t Count = UINT64_MAX;
         };
 
         /** Ordered, offscreen commands. Waits reference earlier batch indices. */

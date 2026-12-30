@@ -135,14 +135,98 @@ namespace Mixture::Tests
         desc.InitialState = RHI::ResourceState::ShaderResource;
         const auto image = graph.CreateResource("Uninitialized", desc);
         bool recorded = false;
-        graph.AddPass<int>("Sample", [&](RenderGraphBuilder& builder, int&)
+        graph.AddPass<int>("Clear", [&](RenderGraphBuilder& builder, int&)
         {
-            builder.Read(image);
+            builder.Write(image);
             builder.SetSideEffect();
         }, [&](const RenderGraphRegistry&, const int&, RHI::ICommandList*) { recorded = true; });
         graph.Compile(context.Queues());
         EXPECT_THROW(graph.ExecuteBatches(context), std::invalid_argument);
         EXPECT_FALSE(recorded);
+    }
+
+    TEST_F(VulkanGraphicsTests, RetryAcquire)
+    {
+        Vulkan::Context context(app, window.get());
+        if (context.Queues().Transfer == context.Queues().Graphics)
+            GTEST_SKIP() << "Separate transfer queue required for a native ownership transfer";
+        auto& device = context.GetDevice();
+        const uint32_t value = 73;
+        auto input = device.CreateBuffer({4, RHI::BufferUsage::Storage}, std::as_bytes(std::span(&value, 1)));
+        auto output = device.CreateBuffer({4, RHI::BufferUsage::TransferDst});
+        ASSERT_TRUE(input && output);
+        RenderGraph graph(device);
+        const auto source = graph.ImportResource("upload", input, RHI::ExternalState::HostReady());
+        const auto target = graph.ImportResource("result", output, RHI::ExternalState::HostReady());
+        bool reject = true;
+        graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.SetQueue(QueueKind::Transfer);
+            builder.Use(source, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+            builder.Use(target, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+        }, [&](const RenderGraphRegistry& registry, const int&, RHI::ICommandList* list)
+        {
+            if (reject)
+                throw std::runtime_error("reject after release");
+            list->CopyBuffer(*registry.GetBuffer(source), *registry.GetBuffer(target), 4);
+        });
+        graph.Compile(context.Queues());
+        EXPECT_THROW(graph.ExecuteFrame(context), std::runtime_error);
+        ASSERT_TRUE(input->History()->Released);
+        reject = false;
+        graph.ExecuteFrame(context);
+        EXPECT_FALSE(input->History()->Released);
+        device.WaitForIdle();
+        uint32_t result = 0;
+        output->Readback(std::as_writable_bytes(std::span(&result, 1)));
+        EXPECT_EQ(result, value);
+    }
+
+    TEST_F(VulkanGraphicsTests, SerialParity)
+    {
+        Vulkan::Context context(app, window.get());
+        const auto queues = context.Queues();
+        RenderGraph graph(context.GetDevice());
+        for (auto mapping : {QueueMapping{queues.Graphics, queues.Graphics, queues.Graphics}, queues})
+        {
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            graph.Clear();
+            const uint32_t value = 42;
+            auto input = context.GetDevice().CreateBuffer({4, RHI::BufferUsage::Storage},
+                std::as_bytes(std::span(&value, 1)));
+            auto output = context.GetDevice().CreateBuffer({4, RHI::BufferUsage::TransferDst});
+            ASSERT_TRUE(input && output);
+            const auto source = graph.ImportResource("upload", input, RHI::ExternalState::HostReady());
+            const auto target = graph.ImportResource("result", output, RHI::ExternalState::HostReady());
+            const auto drawable = graph.ImportResource("drawable", *frame);
+            Vector<int> order;
+            graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetQueue(QueueKind::Transfer);
+                builder.Use(source, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+                builder.Use(target, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+            }, [&](const RenderGraphRegistry& registry, const int&, RHI::ICommandList* list)
+            {
+                order.push_back(1);
+                list->CopyBuffer(*registry.GetBuffer(source), *registry.GetBuffer(target), 4);
+            });
+            graph.AddPass<int>("clear", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.Write(drawable);
+            }, [&](const RenderGraphRegistry&, const int&, RHI::ICommandList*) { order.push_back(2); });
+            graph.Compile(mapping);
+            const auto receipt = graph.ExecuteFrame(context);
+            ASSERT_EQ(receipt.Tokens.size(), 2u);
+            EXPECT_EQ(receipt.Tokens.front().Queue, mapping.Transfer);
+            EXPECT_EQ(receipt.Tokens.back().Queue, mapping.Graphics);
+            EXPECT_EQ(order, (Vector<int>{1, 2}));
+            context.Present(std::move(*frame));
+            context.GetDevice().WaitForIdle();
+            uint32_t result = 0;
+            output->Readback(std::as_writable_bytes(std::span(&result, 1)));
+            EXPECT_EQ(result, value);
+        }
     }
 
     TEST_F(VulkanGraphicsTests, ComputeCopyChain)

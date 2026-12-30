@@ -97,7 +97,7 @@ namespace Mixture::Vulkan
         }
 		m_CommandContext.graphicsCommandBuffer.begin(beginInfo);
 
-        if (m_SwapchainImage)
+        if (m_SwapchainImage && m_CommandContext.BeginDrawable)
         {
             Stats().RecordBarrier();
             Utils::InsertImageBarrier(
@@ -117,7 +117,7 @@ namespace Mixture::Vulkan
         RequireRecording();
         if (m_Rendering)
             throw std::logic_error("EndRendering required before End");
-        if (m_SwapchainImage)
+        if (m_SwapchainImage && m_CommandContext.EndDrawable)
         {
             Stats().RecordBarrier();
             Utils::InsertImageBarrier(
@@ -364,8 +364,14 @@ namespace Mixture::Vulkan
             const bool acquire = transfer && !barrier.Release;
             const auto before = MapResourceState(barrier.Before);
             const auto after = MapResourceState(barrier.After);
-            const auto srcFamily = transfer ? context.PhysicalQueue(barrier.SourceQueue).GetFamilyIndex() : VK_QUEUE_FAMILY_IGNORED;
-            const auto dstFamily = transfer ? context.PhysicalQueue(barrier.DestinationQueue).GetFamilyIndex() : VK_QUEUE_FAMILY_IGNORED;
+            const auto from = transfer ? context.PhysicalQueue(barrier.SourceQueue).GetFamilyIndex() : VK_QUEUE_FAMILY_IGNORED;
+            const auto to = transfer ? context.PhysicalQueue(barrier.DestinationQueue).GetFamilyIndex() : VK_QUEUE_FAMILY_IGNORED;
+            const auto srcFamily = from != to ? from : VK_QUEUE_FAMILY_IGNORED;
+            const auto dstFamily = from != to ? to : VK_QUEUE_FAMILY_IGNORED;
+            // A semaphore orders separate queues in one family. Transition the
+            // layout once, on the consumer, without an ownership operation.
+            if (barrier.Release && from == to)
+                continue;
             const bool initial = barrier.SourceStages == RGStage::None;
             sources |= acquire || initial ? vk::PipelineStageFlagBits::eTopOfPipe : BatchStages(barrier.SourceStages);
             destinations |= barrier.Release ? vk::PipelineStageFlagBits::eBottomOfPipe : BatchStages(barrier.DestinationStages);
@@ -379,13 +385,15 @@ namespace Mixture::Vulkan
             const auto dstAccess = barrier.Release ? vk::AccessFlags{} : access(after, barrier.After, barrier.DestinationStages);
             // A same-state write still needs visibility. Never elide it based on layout alone.
             if (auto* buffer = dynamic_cast<Buffer*>(barrier.Buffer))
-                buffers.emplace_back(srcAccess, dstAccess, srcFamily, dstFamily, buffer->GetHandle(), 0, VK_WHOLE_SIZE);
+                buffers.emplace_back(srcAccess, dstAccess, srcFamily, dstFamily, buffer->GetHandle(), barrier.Offset, barrier.Count);
             else if (auto* texture = dynamic_cast<Texture*>(barrier.Texture))
                 images.emplace_back(srcAccess, dstAccess, before.Layout, after.Layout, srcFamily, dstFamily, texture->GetImage(),
                                     vk::ImageSubresourceRange(GetImageAspect(texture->GetFormat()), 0, 1, 0, 1));
             else
                 throw std::invalid_argument("Missing Vulkan batch barrier resource");
         }
+        if (buffers.empty() && images.empty())
+            return;
         Stats().RecordBarrier();
         m_CommandContext.graphicsCommandBuffer.pipelineBarrier(sources, destinations, {}, {}, buffers, images);
     }
