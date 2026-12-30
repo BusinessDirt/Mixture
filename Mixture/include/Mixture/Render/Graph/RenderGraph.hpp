@@ -66,7 +66,7 @@ namespace Mixture
 				throw;
 			}
 
-			pass.Execute = [data](RenderGraphRegistry& registry, RHI::ICommandList* commandList)
+			pass.Execute = [data](const RenderGraphRegistry& registry, RHI::ICommandList* commandList)
 			{
 				data->Execute(registry, commandList);
 			};
@@ -98,7 +98,7 @@ namespace Mixture
 			RenderGraphBuilder builder(*this, pass);
 			setup(builder, *data);
 
-			pass.Execute = [=](RenderGraphRegistry& registry, RHI::ICommandList* cmdList)
+			pass.Execute = [=](const RenderGraphRegistry& registry, RHI::ICommandList* cmdList)
 			{
 				execute(registry, *data, cmdList);
 			};
@@ -108,7 +108,12 @@ namespace Mixture
 		 * @brief Compiles the render graph.
 		 * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
 		 */
-		void Compile();
+		void Compile(QueueMapping queues = {});
+
+        /** Opt in for this graph. Defaults to serial and persists across Clear().
+         * Explicit offscreen ExecuteBatches submissions remain serial.
+         */
+        void SetParallelRecording(bool enabled) { m_ParallelRecording = enabled; }
 
 		/** Keep a resource alive until this frame slot is safe to reuse. */
 		void Retain(Ref<void> resource)
@@ -143,8 +148,39 @@ namespace Mixture
 		 */
 		void Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context);
 
-		/**
-		 * @brief Imports an external texture resource (e.g., Swapchain Backbuffer) into the graph.
+        /**
+         * Submit self-contained offscreen passes in compiled order. Fresh textures
+         * must start in the Undefined state. Use the shared import overloads for
+         * persistent resources. The result contains one token per graph pass,
+         * excluding internal synchronization commands.
+         * Throws before dependent passes if recording or submission fails.
+         */
+        Vector<RHI::QueueToken> ExecuteBatches(RHI::IGraphicsContext& context);
+
+        /** Retain a persistent allocation for batch execution. The first use
+         * requires explicit readiness unless an upload already published it.
+         * Keep all subsequent GPU accesses in this context's batch path.
+         */
+        template<class T>
+            requires (std::derived_from<T, RHI::IBuffer> || std::derived_from<T, RHI::ITexture>)
+        RGResourceHandle ImportResource(const std::string& name, const Ref<T>& resource,
+                                        std::optional<RHI::ExternalState> initial = std::nullopt)
+        {
+            const auto handle = ImportResource(name, resource.get());
+            m_Imports.emplace(handle.ID, PersistentImport{resource->History(), initial});
+            Retain(resource);
+            return handle;
+        }
+
+        /** Import the current drawable for color output. The context's primary
+         * list owns both presentation transitions. Record within the lease.
+         */
+        RGResourceHandle ImportResource(const std::string& name, const RHI::FrameLease& frame);
+
+        /**
+         * @brief Imports an external texture resource into the graph.
+         * The caller owns its lifetime and the initial layout is undefined.
+         * Use the lease overload for acquired drawables.
 		 * Returns a handle that passes can use to Write() to it.
 		 *
 		 * @param name The name of the resource.
@@ -231,7 +267,11 @@ namespace Mixture
 		const RGResourceNode& GetResourceNode(RGResourceHandle handle) const;
 		void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
 
-	private:
+    private:
+        void ReleaseTransientHandles(size_t passIndex);
+        size_t IndependentEnd(size_t first) const;
+        void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList) const;
+        void RecordBarriers(RHI::ICommandList* cmdList, std::span<const RGBarrier> barriers, bool release = false) const;
 		RGResourceHandle NextResourceHandle() const;
 
 	private:
@@ -239,6 +279,12 @@ namespace Mixture
 
 		friend class RenderGraphBuilder;
 		Vector<Ref<void>> m_FrameResources;
+        struct PersistentImport
+        {
+            RHI::ResourceId Identity;
+            std::optional<RHI::ExternalState> Initial;
+        };
+        std::unordered_map<uint32_t, PersistentImport> m_Imports;
 
 		// A single structural plan. No external resources, callbacks or arena pointers.
 		struct CachedPass
@@ -251,6 +297,7 @@ namespace Mixture
 		{
 			Vector<uint64_t> Key;
 			Vector<CachedPass> Passes;
+            SubmissionPlan Submissions;
 			Vector<std::pair<int32_t, int32_t>> Lifetimes;
 			Vector<Vector<RGResourceHandle>> Releases;
 		};
@@ -258,6 +305,7 @@ namespace Mixture
 		CompiledLayout m_Layout;
 		Vector<uint64_t> m_Key;
 		bool m_ReusedPlan = false;
+        bool m_ParallelRecording = false;
 		RGExecutionPlan m_Plan;
 		std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
 		std::unordered_map<std::string, std::string> m_Aliases;

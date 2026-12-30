@@ -144,7 +144,8 @@ namespace Mixture::Vulkan
 			}
 		}
 
-		ImGui_ImplVulkan_RenderDrawData(drawData, vulkanCommandList->GetGraphicsCommandBuffer());
+        vulkanCommandList->InvalidateGraphicsState();
+        ImGui_ImplVulkan_RenderDrawData(drawData, vulkanCommandList->GetGraphicsCommandBuffer());
 	}
 
 	auto ImGuiContext::GetTextureID(RHI::ITexture* texture) const -> void*

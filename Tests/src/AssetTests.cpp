@@ -8,6 +8,7 @@
 #include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Util/FileStreamReader.hpp"
 #include <fstream>
+#include <stdexcept>
 #include <thread>
 #include <chrono>
 #include <mutex>
@@ -893,6 +894,51 @@ TEST(AssetExecutorTests, DrainAcceptedJobsAndRejectLateWork)
 	EXPECT_EQ(completed.load(), 32);
 	EXPECT_FALSE(executor->Submit([] {}));
 	executor->WaitForIdle();
+}
+
+TEST(AssetExecutorTests, SubmitUploadsBeforePublication)
+{
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+    std::filesystem::create_directories(root / "Shader");
+    const auto file = root / "Shader/Submit.spv";
+    std::ofstream(file) << "candidate";
+    AssetManager manager;
+    manager.Init();
+    manager.SetAssetRoot(root);
+    bool reject = true, submitted = false, committed = false, notified = false;
+    manager.SetUploadSubmission([&]
+    {
+        if (reject)
+            throw std::runtime_error("submission failed");
+        submitted = true;
+    });
+    manager.SetUploader(AssetType::Shader, [&](const Ref<IAsset>&) -> AssetManager::CommitUpload
+    {
+        return [&]
+        {
+            EXPECT_TRUE(submitted);
+            committed = true;
+        };
+    });
+    const auto callback = manager.AddReloadCallback([&](AssetType, UUID)
+    {
+        EXPECT_TRUE(committed);
+        notified = true;
+    });
+    const auto first = manager.GetAsset(AssetType::Shader, file.filename());
+    manager.WaitForIdle();
+    manager.DispatchReloadCallbacks();
+    EXPECT_FALSE(committed);
+    EXPECT_FALSE(notified);
+    EXPECT_FALSE(manager.IsAssetLoaded(first.ID));
+    reject = false;
+    EXPECT_EQ(manager.GetAsset(AssetType::Shader, file.filename()).ID, first.ID);
+    manager.WaitForIdle();
+    manager.DispatchReloadCallbacks();
+    EXPECT_TRUE(notified);
+    EXPECT_TRUE(manager.RemoveReloadCallback(callback));
+    manager.Shutdown();
+    std::filesystem::remove_all(root);
 }
 
 TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingStaleJobs)

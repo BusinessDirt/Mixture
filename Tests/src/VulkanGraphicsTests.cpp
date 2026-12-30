@@ -1,9 +1,13 @@
 #include "MaskedDraw.hpp"
+#include "MaterialDraw.hpp"
+#include "FrameRecovery.hpp"
+#include "ComputeCopyChain.hpp"
 #include "Mixture/Core/Application.hpp"
 #include "Mixture/Util/FileStreamReader.hpp"
 #include "Platform/Vulkan/Command/List.hpp"
 #include "Platform/Vulkan/Context.hpp"
 #include "Platform/Vulkan/Device.hpp"
+#include "Platform/Vulkan/Queue.hpp"
 #include "Platform/Vulkan/Resources/AllocationPolicy.hpp"
 #include "Platform/Vulkan/Resources/Texture.hpp"
 
@@ -12,34 +16,281 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 namespace Mixture::Tests
 {
-	TEST(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
-	{
-		const auto* directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
-		if (!directory)
-			GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
-		ASSERT_TRUE(glfwInit());
+    class VulkanGraphicsTests : public ::testing::Test
+    {
+    protected:
+        // Inspect without polling, which would retire the slot and hide a missed release.
+        static bool HasPendingSlot(const Vulkan::Device& device, RHI::QueueToken token)
+        {
+            std::lock_guard lock(device.m_QueueMutex);
+            for (const auto& slot : device.m_Submissions)
+                if (slot.Token.Queue == token.Queue && slot.Token.Value == token.Value)
+                    return true;
+            return false;
+        }
 
-		struct Terminate
-		{
-			~Terminate()
-			{
-				glfwTerminate();
-			}
-		} terminate;
+        void SetUp() override
+        {
+            directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
+            if (!directory)
+                GTEST_SKIP() << "Set MIXTURE_VULKAN_TEST_SHADERS per Tests/GRAPHICS.md";
+            ASSERT_TRUE(glfwInit());
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            window.reset(glfwCreateWindow(64, 64, "Vulkan hardware test", nullptr, nullptr));
+            ASSERT_TRUE(window);
+            app.Width = app.Height = 64;
+        }
 
-		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-		std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-			glfwCreateWindow(64, 64, "Vulkan attachment test", nullptr, nullptr), glfwDestroyWindow);
-		ASSERT_TRUE(window);
-		ApplicationDescription app;
-		app.Width = app.Height = 64;
-		Vulkan::Context context(app, window.get());
+        void TearDown() override
+        {
+            if (directory)
+            {
+                window.reset();
+                glfwTerminate();
+            }
+        }
+
+        const char* directory = nullptr;
+        std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window{nullptr, glfwDestroyWindow};
+        ApplicationDescription app;
+    };
+
+    TEST_F(VulkanGraphicsTests, WaitReleasesSubmissionWithoutPolling)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
+        const auto queue = context.GetGraphicsQueue().GetHandle();
+        const auto first = device.Submit(queue, {});
+        ASSERT_TRUE(HasPendingSlot(device, first));
+        device.Wait(first);
+        EXPECT_FALSE(HasPendingSlot(device, first));
+        const auto next = device.Submit(queue, {});
+        device.Wait(first);
+        EXPECT_TRUE(HasPendingSlot(device, next));
+        device.Wait(next);
+        EXPECT_FALSE(HasPendingSlot(device, next));
+    }
+
+    TEST_F(VulkanGraphicsTests, GraphPresentationUsesOneInitialTransition)
+    {
+        Vulkan::Context context(app, window.get());
+        RenderGraph graph(context.GetDevice());
+        for (int i = 0; i < 4; ++i)
+        {
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            graph.Clear();
+            const auto output = graph.ImportResource("SwapchainBackbuffer", *frame);
+            graph.AddPass<int>("Clear", [output](RenderGraphBuilder& builder, int&)
+            {
+                builder.Write(output);
+                builder.SetSideEffect();
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile();
+            ASSERT_EQ(graph.GetPlan().Passes.size(), 1u);
+            EXPECT_TRUE(graph.GetPlan().Passes.front().Barriers.empty());
+            auto commands = context.GetCommandBuffer();
+            commands->Begin();
+            graph.Execute(commands.get(), &context);
+            commands->End();
+            context.Submit(*commands);
+            context.Present(std::move(*frame));
+        }
+    }
+
+    TEST_F(VulkanGraphicsTests, RejectsNonPortableWorkgroups)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = context.GetDevice();
+        constexpr auto stage = RHI::ShaderStage::Compute;
+        ShaderReflectionData reflection;
+        reflection.EntryPoints[stage] = "main";
+        reflection.StorageBuffers.push_back({"Data", ShaderReflectionData::ResourceType::StorageBuffer, 0, 0, 4, 1});
+        for (const auto* name : {"nonunit.spv", "specialized.spv"})
+        {
+            SCOPED_TRACE(name);
+            FileStreamReader file(std::filesystem::path(directory) / name);
+            const auto bytes = file.GetFileSize();
+            ASSERT_TRUE(bytes && bytes <= 65536 && bytes % 4 == 0);
+            Vector<uint32_t> words(bytes / 4);
+            ASSERT_TRUE(file.ReadRaw(words.data(), bytes));
+            auto shader = device.CreateShader(words.data(), bytes, stage, {17, 1, stage}, reflection);
+            ASSERT_TRUE(shader);
+            EXPECT_THROW(device.CreateComputePipeline(*shader), std::invalid_argument);
+        }
+    }
+
+    TEST_F(VulkanGraphicsTests, RejectsPreinitializedBatchTextureBeforeRecording)
+    {
+        Vulkan::Context context(app, window.get());
+        RenderGraph graph(context.GetDevice());
+        RHI::TextureDesc desc;
+        desc.InitialState = RHI::ResourceState::ShaderResource;
+        const auto image = graph.CreateResource("Uninitialized", desc);
+        bool recorded = false;
+        graph.AddPass<int>("Sample", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.Read(image);
+            builder.SetSideEffect();
+        }, [&](const RenderGraphRegistry&, const int&, RHI::ICommandList*) { recorded = true; });
+        graph.Compile(context.Queues());
+        EXPECT_THROW(graph.ExecuteBatches(context), std::invalid_argument);
+        EXPECT_FALSE(recorded);
+    }
+
+    TEST_F(VulkanGraphicsTests, ComputeCopyChain)
+    {
+        Vulkan::Context context(app, window.get());
+        FileStreamReader file(std::filesystem::path(directory) / "comp.spv");
+        const auto bytes = file.GetFileSize();
+        ASSERT_TRUE(bytes && bytes <= 65536 && bytes % 4 == 0);
+        Vector<uint32_t> words(bytes / 4);
+        ASSERT_TRUE(file.ReadRaw(words.data(), bytes));
+        const auto queues = context.Queues();
+        RecordProperty("graphicsQueue", static_cast<int>(queues.Graphics));
+        RecordProperty("computeQueue", static_cast<int>(queues.Compute));
+        RecordProperty("transferQueue", static_cast<int>(queues.Transfer));
+        ComputeCopyChain(context, words.data(), bytes, "main", queues);
+        if (context.SupportsCompute(queues.Graphics) && (queues.Transfer != queues.Graphics || queues.Compute != queues.Graphics))
+            ComputeCopyChain(context, words.data(), bytes, "main", {queues.Graphics, queues.Graphics, queues.Graphics});
+    }
+
+    TEST_F(VulkanGraphicsTests, StagingAllocationsSurviveReplay)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = context.GetLogicalDevice();
+        auto allocations = [&]
+        {
+            VmaTotalStatistics stats{};
+            vmaCalculateStatistics(device.GetAllocator(), &stats);
+            return stats.total.statistics.allocationCount;
+        };
+        const auto baseline = allocations();
+        auto discarded = context.GetCommandBuffer();
+        discarded->Begin();
+        std::array<std::byte, 4> pixel{};
+        auto image = device.CreateTexture({}, pixel);
+        auto buffer = device.CreateBuffer({pixel.size(), RHI::BufferUsage::Storage}, pixel);
+        ASSERT_TRUE(image && buffer);
+        // Two destinations share one staging allocation.
+        EXPECT_EQ(allocations(), baseline + 3);
+        std::vector<std::byte> large(4 * 1024 * 1024 + 4);
+        auto overflow = device.CreateBuffer({large.size(), RHI::BufferUsage::Vertex}, large);
+        ASSERT_TRUE(overflow);
+        EXPECT_EQ(allocations(), baseline + 5);
+        discarded->End();
+        discarded.reset();
+        EXPECT_FALSE(image->History()->Last);
+        EXPECT_FALSE(buffer->History()->Last);
+        context.FlushUploads();
+        ASSERT_NE(image->History()->Writer.Value, 0u);
+        EXPECT_EQ(image->History()->Writer.Value, buffer->History()->Writer.Value);
+        EXPECT_EQ(image->History()->Writer.Value, overflow->History()->Writer.Value);
+        device.WaitForIdle();
+
+        // Cycle the two slots. Only the dedicated staging buffer is released.
+        for (int i = 0; i < 2; ++i)
+        {
+            auto list = context.GetCommandBuffer();
+            list->Begin();
+            list->End();
+            context.Submit(*list);
+        }
+        EXPECT_EQ(allocations(), baseline + 4);
+        auto another = device.CreateTexture({}, pixel);
+        ASSERT_TRUE(another);
+        EXPECT_EQ(allocations(), baseline + 5);
+    }
+
+    TEST_F(VulkanGraphicsTests, OffscreenUploadsCannotConsumeAnActiveLease)
+    {
+        Vulkan::Context context(app, window.get());
+        auto frame = context.Acquire();
+        ASSERT_TRUE(frame);
+        std::array<std::byte, 4> pixel{};
+        auto image = context.GetDevice().CreateTexture({}, pixel);
+        ASSERT_TRUE(image);
+        ASSERT_THROW(context.FlushUploads(), std::logic_error);
+        EXPECT_FALSE(image->History()->Last);
+        auto list = context.GetCommandBuffer();
+        list->Begin();
+        list->End();
+        context.Submit(*list);
+        context.Present(std::move(*frame));
+        EXPECT_TRUE(image->History()->Last);
+    }
+
+    TEST_F(VulkanGraphicsTests, SeparateStreamsStencilAndResolve)
+    {
+        Vulkan::Context context(app, window.get());
 		auto& device = static_cast<Vulkan::Device&>(context.GetDevice());
-		ShaderReflectionData reflection;
+        const auto graphics = context.GetGraphicsQueue().GetHandle();
+        const auto transfer = context.GetTransferQueue().GetHandle();
+        const auto first = device.Submit(graphics, {});
+        EXPECT_THROW(device.Submit(vk::Queue{}, {}), std::invalid_argument);
+        const auto second = device.Submit(transfer, {});
+        EXPECT_EQ(first.Queue == second.Queue, graphics == transfer);
+        EXPECT_EQ(second.Value, graphics == transfer ? first.Value + 1 : 1u);
+        RHI::CompletionSet uses;
+        uses.Include(first);
+        uses.Include(second);
+        device.Wait(second);
+        device.Wait(first);
+        EXPECT_TRUE(device.IsComplete(uses));
+        const auto next = device.Submit(graphics, {});
+        EXPECT_EQ(next.Value, graphics == transfer ? second.Value + 1 : first.Value + 1);
+        uses.Include(next);
+        device.WaitForIdle();
+        EXPECT_TRUE(device.IsComplete(uses));
+
+        // Unsubmitted recordings can be discarded with queued transfer copies.
+        // A subsequent retry must not refer to a destroyed native destination.
+        {
+            auto abandoned = context.GetCommandBuffer();
+            abandoned->Begin();
+            std::array<std::byte, 4> data{};
+            auto upload = device.CreateBuffer({.Size = data.size()}, data);
+            ASSERT_TRUE(upload);
+            abandoned->End();
+            abandoned.reset();
+            EXPECT_FALSE(context.CompletedFrameSlot());
+        }
+        CheckAbandonedList(context, [](RHI::ICommandList& list)
+        {
+            return static_cast<Vulkan::CommandList&>(list).GetGraphicsCommandBuffer();
+        });
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            auto abandoned = context.Acquire();
+            ASSERT_TRUE(abandoned);
+            if (i % 2)
+            {
+                auto list = context.GetCommandBuffer();
+                list->Begin();
+                list->End();
+                EXPECT_NE(context.Submit(*list).Value, 0u);
+            }
+            abandoned.reset();
+            EXPECT_FALSE(context.CompletedFrameSlot());
+            if (i == 0)
+                context.OnResize(64, 64);
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            auto list = context.GetCommandBuffer();
+            list->Begin();
+            list->End();
+            EXPECT_NE(context.Submit(*list).Value, 0u);
+            context.Present(std::move(*frame));
+            EXPECT_EQ(frame->Image(), nullptr);
+        }
+
+        ShaderReflectionData reflection;
 		reflection.EntryPoints[RHI::ShaderStage::Vertex] = "main";
 		reflection.EntryPoints[RHI::ShaderStage::Fragment] = "main";
 		reflection.InputAttributes = {{"position", 0, RHI::Format::R32G32_FLOAT, 8, 0},
@@ -89,26 +340,32 @@ namespace Mixture::Tests
 								  &readback.Memory, &mapped),
 				  VK_SUCCESS);
 		ASSERT_NE(mapped.pMappedData, nullptr);
-		CheckMaskedDraw(device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
+		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode, bool graph = false)
 						{
-            ASSERT_NE(context.BeginFrame(), nullptr);
+            // This readback pass has no presentation dependency.
             RenderStats stats;
             auto list = context.GetCommandBuffer();
             list->SetStats(stats);
             list->Begin();
             using State = RHI::ResourceState;
             auto& color = pass.ColorAttachments.front();
-            list->PipelineBarrier(color.Image, State::Undefined, State::RenderTarget);
+            if (!graph)
+                list->PipelineBarrier(color.Image, State::Undefined, State::RenderTarget);
             if (color.Resolve) list->PipelineBarrier(color.Resolve, State::Undefined, State::RenderTarget);
-            list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
+            if (pass.DepthAttachment)
+                list->PipelineBarrier(pass.DepthAttachment->Image, State::Undefined, State::DepthStencilWrite);
             encode(*list);
             // The fixture pipeline has no descriptor sets. Both attempts must be suppressed.
-            list->SetTexture(0, &target, 9);
-            list->Draw(3, 1, 0, 0);
-            list->Draw(3, 1, 0, 0);
-            list->EndRendering();
+            if (pass.DepthAttachment)
+            {
+                list->SetTexture(0, &target, 9);
+                list->Draw(3, 1, 0, 0);
+                list->Draw(3, 1, 0, 0);
+            }
+            if (!graph)
+                list->EndRendering();
 #if !defined(OPAL_DIST)
-            EXPECT_EQ(stats.GetStats().DrawCalls, 2u);
+            EXPECT_EQ(stats.GetStats().DrawCalls, (graph || pass.DepthAttachment) ? 2u : 3u);
 #endif
             list->PipelineBarrier(&target, State::RenderTarget, State::CopySource);
             auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
@@ -120,9 +377,12 @@ namespace Mixture::Tests
             vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
             cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
             list->End();
-            context.EndFrame();
+            EXPECT_NE(context.Submit(*list).Value, 0u);
             device.WaitForIdle();
             ASSERT_EQ(vmaInvalidateAllocation(readback.Allocator, readback.Memory, 0, sizeof(pixels)), VK_SUCCESS);
-            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels)); });
+            std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels));
+        };
+        CheckMaskedDraw(device, vertex, fragment, draw);
+        CheckMaterialDraw(context, draw, device.GetPhysicalDevice().GetProperties().limits.maxBoundDescriptorSets > 4);
 	}
 } // namespace Mixture::Tests

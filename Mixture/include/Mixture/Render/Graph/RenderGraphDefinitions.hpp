@@ -8,6 +8,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include "Mixture/Render/Graph/RenderGraphHandle.hpp"
+#include "Mixture/Render/Graph/SubmissionPlan.hpp"
 #include "Mixture/Render/RHI/RHI.hpp"
 
 #include <string>
@@ -36,17 +37,6 @@ namespace Mixture
 	public:
 		virtual void Setup(RenderGraphBuilder& builder) = 0;
 		virtual void Execute(const RenderGraphRegistry& registry, RHI::ICommandList* commandList) const = 0;
-	};
-
-	/**
-	 * @brief Represents a resource barrier to transition resource states between passes.
-	 */
-	struct RGBarrier
-	{
-		RGResourceHandle Resource;
-		RHI::ResourceState Before;
-		RHI::ResourceState After;
-		// Flags like "Flush L2 Cache" or "Memory Access" can be added here
 	};
 
 	/**
@@ -107,9 +97,11 @@ namespace Mixture
 		std::string Name;
 
 		// Dependencies (Built during Setup phase)
+        QueueKind Queue = QueueKind::Graphics;
+        Vector<RGUsage> ExplicitUses;
 		Vector<RGResourceHandle> Reads;
 		Vector<RGAttachmentInfo> Writes;	   // Texture Attachments
-		Vector<RGResourceHandle> BufferWrites; // Buffer/Storage writes
+		Vector<RGResourceHandle> BufferWrites; // Non-attachment writes
 
 		Vector<RGBarrier> Barriers;
 
@@ -117,13 +109,14 @@ namespace Mixture
 		 * @brief Prevents culling when the pass performs work outside declared resources.
 		 */
 		bool HasSideEffects = false;
+        bool ParallelRecording = false;
 		size_t RecordingIndex = 0;
 
 		/**
 		 * @brief The actual execution logic (Recorded lambda).
 		 * We pass the Registry so you can look up the REAL texture later.
 		 */
-		std::function<void(RenderGraphRegistry&, RHI::ICommandList*)> Execute;
+		std::function<void(const RenderGraphRegistry&, RHI::ICommandList*)> Execute;
 	};
 
 	/** CPU-only frame plan. Callbacks and imported handles belong to this frame. */
@@ -134,10 +127,9 @@ namespace Mixture
 		Vector<Vector<RGResourceHandle>> Releases;
 
 		/** Validate and compile in place without touching a device or recording commands. */
-		void Compile();
+		void Compile(QueueMapping queues = {});
 
-	private:
-		void CalculateBarriers();
+        SubmissionPlan Submissions;
 	};
 
 	namespace RenderGraphAlgorithms
@@ -159,9 +151,10 @@ namespace Mixture
 		 * that are simultaneously ready.
 		 *
 		 * @param passes Passes to sort in-place.
+         * @param submissions Optional output for predecessor indices in sorted order.
 		 * @return true when a complete ordering was produced.
 		 */
-		bool SortPasses(Vector<RGPassNode>& passes);
+		bool SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions = nullptr);
 
 		/**
 		 * @brief Calculates first and last pass use for every virtual resource.

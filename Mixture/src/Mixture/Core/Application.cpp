@@ -57,7 +57,8 @@ namespace Mixture
 				m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
 			}
 
-			PipelineCache::Init(m_Context->GetDevice());
+            AssetManager::Get().SetUploadSubmission([this] { m_Context->FlushUploads(); });
+            PipelineCache::Init(m_Context->GetDevice());
 			ShaderLibrary::Init(m_Context->GetDevice());
 			m_RenderGraph = CreateScope<RenderGraph>(m_Context->GetDevice());
 		}
@@ -98,7 +99,8 @@ namespace Mixture
 		// Renderer services own device resources and must stop before the device.
 		ShaderLibrary::Shutdown();
 		PipelineCache::Shutdown();
-		m_Context.reset();
+        AssetManager::Get().SetUploadSubmission({});
+        m_Context.reset();
 		m_Window.reset();
 
 		AssetManager::Get().Shutdown();
@@ -150,10 +152,10 @@ namespace Mixture
 
 			m_RenderGraph->Clear();
 
-			if (RHI::ITexture* backbufferTex = m_Context->BeginFrame())
+			if (auto frame = m_Context->Acquire())
 			{
 				Timer renderTimer{};
-				m_RenderGraph->ImportResource("SwapchainBackbuffer", backbufferTex);
+				m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
 				m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
 				if (m_ImGuiContext)
@@ -173,15 +175,20 @@ namespace Mixture
 				m_RenderGraph->Compile();
 				m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
-				if (auto commandList = m_Context->GetCommandBuffer())
-				{
-					commandList->SetStats(m_Stats);
-					commandList->Begin();
-					m_RenderGraph->Execute(commandList.get(), m_Context.get());
-					commandList->End();
-				}
-
-				m_Context->EndFrame();
+				m_Stats.ResetFrameStats();
+                Timer recordingTimer{};
+                auto commandList = m_Context->GetCommandBuffer();
+                if (!commandList)
+                    throw std::runtime_error("Graphics context could not create a command list");
+                commandList->SetStats(m_Stats);
+                commandList->Begin();
+                m_RenderGraph->Execute(commandList.get(), m_Context.get());
+                commandList->End();
+                m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), m_Context->FrameWaitMilliseconds());
+                m_Context->Submit(*commandList);
+                m_Context->Present(std::move(*frame));
+                const double gpu = m_Context->LastGpuMilliseconds();
+                m_Stats.RecordSubmission(m_Context->SubmissionMilliseconds(), gpu > 0 ? std::optional(gpu) : std::nullopt);
 				m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
 			}
 		}

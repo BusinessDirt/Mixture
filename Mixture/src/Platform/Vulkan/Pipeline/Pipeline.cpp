@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include <algorithm>
+#include <utility>
 #include "Platform/Vulkan/Pipeline/Pipeline.hpp"
 
 #include "Platform/Vulkan/Pipeline/Shader.hpp"
@@ -49,7 +50,9 @@ namespace Mixture::Vulkan
 						result.Sets.resize(resource.Set + 1);
 					auto& bindings = result.Sets[resource.Set];
 					const auto existing = std::ranges::find(bindings, resource.Binding, &vk::DescriptorSetLayoutBinding::binding);
-					const vk::DescriptorType type = MapDescriptorType(resource.Type);
+					const auto type = reflection->Material.Mode != RHI::MaterialMode::None &&
+                                      resource.Set == 3 && resource.Binding == 0
+                                      ? vk::DescriptorType::eSampledImage : MapDescriptorType(resource.Type);
 					if (existing == bindings.end())
 					{
 						bindings.push_back(vk::DescriptorSetLayoutBinding(
@@ -86,6 +89,17 @@ namespace Mixture::Vulkan
 		return result;
 	}
 
+    bool Pipeline::AcceptsDescriptor(uint32_t set, uint32_t binding, vk::DescriptorType type) const
+    {
+        if (set >= m_DescriptorBindings.size() || m_Material.ReservesSet(set))
+            return false;
+        const auto& entries = m_DescriptorBindings[set];
+        const auto it = std::lower_bound(entries.begin(), entries.end(), binding,
+            [](const auto& entry, uint32_t target) { return entry.binding < target; });
+        return it != entries.end() && it->binding == binding &&
+               it->descriptorType == type && it->descriptorCount == 1;
+    }
+
 	Pipeline::Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc)
 		: m_Device(std::move(device))
 	{
@@ -107,7 +121,16 @@ namespace Mixture::Vulkan
 			throw std::invalid_argument("Pipeline shaders must belong to the pipeline device");
 		}
 
-		shaderStages.push_back(vertexShader->CreateInfo());
+		if (fragmentShader)
+        {
+            const auto& reflection = fragmentShader->GetReflectionData();
+            if (!reflection.ValidMaterialLayout() || reflection.Material.Mode != fragmentShader->GetIdentity().Material)
+                throw std::invalid_argument("Vulkan material shader and logical layout disagree");
+            m_Material = reflection.Material;
+            if (m_Material.Mode == RHI::MaterialMode::Indexed && !m_Device->SupportsMaterialIndexing())
+                throw std::invalid_argument("Vulkan sampled image array indexing unavailable");
+        }
+        shaderStages.push_back(vertexShader->CreateInfo());
 		if (fragmentShader)
 			shaderStages.push_back(fragmentShader->CreateInfo());
 
@@ -218,11 +241,12 @@ namespace Mixture::Vulkan
 			{&vertexShader->GetReflectionData(), RHI::ShaderStage::Vertex}};
 		if (fragmentShader)
 			reflectedShaders.emplace_back(&fragmentShader->GetReflectionData(), RHI::ShaderStage::Fragment);
-		const auto layoutDescription = BuildPipelineLayoutDescription(reflectedShaders);
+		auto layoutDescription = BuildPipelineLayoutDescription(reflectedShaders);
+        m_DescriptorBindings = std::move(layoutDescription.Sets);
 
 		try
 		{
-			for (const auto& bindings : layoutDescription.Sets)
+			for (const auto& bindings : m_DescriptorBindings)
 			{
 				vk::DescriptorSetLayoutCreateInfo setInfo({}, bindings);
 				m_DescriptorSetLayouts.push_back(vkDevice.createDescriptorSetLayout(setInfo));
@@ -230,7 +254,7 @@ namespace Mixture::Vulkan
 
 			vk::PipelineLayoutCreateInfo pipelineLayoutInfo;
 			pipelineLayoutInfo.setSetLayouts(m_DescriptorSetLayouts);
-			m_PushConstantRanges = layoutDescription.PushConstants;
+			m_PushConstantRanges = std::move(layoutDescription.PushConstants);
 			pipelineLayoutInfo.setPushConstantRanges(m_PushConstantRanges);
 
 			m_Layout = vkDevice.createPipelineLayout(pipelineLayoutInfo);

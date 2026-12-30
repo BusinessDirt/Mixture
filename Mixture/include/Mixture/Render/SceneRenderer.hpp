@@ -3,6 +3,7 @@
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/Material.hpp"
 #include <array>
+#include <atomic>
 #include <map>
 
 namespace Mixture
@@ -37,6 +38,7 @@ namespace Mixture
 	{
 		glm::mat4 Model;
 		MaterialData Surface;
+        RHI::MaterialSnapshot AlbedoMaps{};
 	};
 
 	/** A frame-local snapshot. Recording never traverses or retains the ECS world. */
@@ -54,8 +56,9 @@ namespace Mixture
 	public:
 		explicit SceneRenderer(RHI::IGraphicsDevice& device) : m_Device(device) {}
 
+        /** Retain unconsumed offscreen passes only when explicitly requested by the caller. */
 		bool AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
-					 const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex);
+					 const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex, bool keepAlive = false);
 
 		bool DrewScene() const
 		{
@@ -77,6 +80,6 @@ namespace Mixture
 
 		RHI::IGraphicsDevice& m_Device;
 		Vector<Frame> m_Frames;
-		bool m_DrewScene = false;
+		std::atomic_bool m_DrewScene = false;
 	};
 } // namespace Mixture

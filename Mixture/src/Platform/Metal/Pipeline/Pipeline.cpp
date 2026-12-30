@@ -228,7 +228,30 @@ namespace Mixture::Metal
 			return;
 		}
 
-		MTL::RenderPipelineDescriptor* pipeDesc = MTL::RenderPipelineDescriptor::alloc()->init();
+		if (auto* fragment = dynamic_cast<Shader*>(desc.FragmentShader))
+        {
+            const auto& reflection = *fragment->GetReflectionData();
+            if (!reflection.ValidMaterialLayout() || reflection.Material.Mode != fragment->GetIdentity().Material)
+                throw std::invalid_argument("Metal material shader and logical layout disagree");
+            m_Material = reflection.Material;
+            if (m_Material.Mode == RHI::MaterialMode::Indexed && !m_Device->SupportsMaterialIndexing())
+                throw std::invalid_argument("Metal tier 2 argument buffers unavailable");
+            if (m_Material.Mode != RHI::MaterialMode::None)
+            {
+                m_MaterialFunction = NS::RetainPtr(fragment->GetFunction());
+                auto sampler = NS::TransferPtr(MTL::SamplerDescriptor::alloc()->init());
+                sampler->setSupportArgumentBuffers(m_Material.Mode == RHI::MaterialMode::Indexed);
+                sampler->setMinFilter(MTL::SamplerMinMagFilterLinear);
+                sampler->setMagFilter(MTL::SamplerMinMagFilterLinear);
+                sampler->setSAddressMode(MTL::SamplerAddressModeRepeat);
+                sampler->setTAddressMode(MTL::SamplerAddressModeRepeat);
+                m_MaterialSampler = NS::TransferPtr(m_Device->GetHandle()->newSamplerState(sampler.get()));
+                if (!m_MaterialSampler)
+                    throw std::runtime_error("Cannot create Metal material sampler");
+            }
+        }
+
+        MTL::RenderPipelineDescriptor* pipeDesc = MTL::RenderPipelineDescriptor::alloc()->init();
 		auto vertexDesc = NS::TransferPtr(MTL::VertexDescriptor::alloc()->init());
 
 		if (!desc.VertexShader)

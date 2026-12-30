@@ -6,7 +6,9 @@
 #include "SmokeLayer.hpp"
 #include "BenchmarkOptions.hpp"
 #include "Panels/ViewportPanel.hpp"
+#include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <chrono>
 
 namespace Mixture
@@ -28,24 +30,35 @@ namespace Mixture
 			if (m_FirstUpdate == Clock::time_point{})
 			{
 				m_FirstUpdate = Clock::now();
-				std::printf("MIX_BENCHMARK_V2 %.3f\n",
+				std::printf("MIX_BENCHMARK_V3 %.3f\n",
 							std::chrono::duration<double, std::milli>(m_FirstUpdate - EditorStart).count());
 			}
-			if (!m_Scene.HasDrawnScene())
+			if (!m_Scene.HasDrawnScene() || m_LastSubmission == stats.SubmittedFrames)
 				return;
-			if (m_Frames == 0)
+			if (m_LastSubmission == 0)
 				std::printf("MIX_FIRST_DRAW %.3f\n",
 							std::chrono::duration<double, std::milli>(Clock::now() - m_FirstUpdate).count());
-			if (++m_Frames <= 120)
-				return;
-			m_Samples[m_Frames - 121] = {stats.FrameTimeMs, stats.GraphCompileMs,
-										 stats.HasSystemRAMUsage ? stats.SystemRAMUsageMB : -1.0f, stats.DrawCalls, stats.RenderPassCount,
-										 stats.RenderCpuMs, app.GetContext().LastGpuMilliseconds(), stats.TransientAllocations};
-			if (m_Frames != 120 + m_Samples.size())
-				return;
-			for (const auto& sample : m_Samples)
-				std::printf("MIX_FRAME %.6f %.6f %.3f %u %u %.6f %.6f %zu\n", sample.FrameMs, sample.CompileMs,
-							sample.RamMB, sample.Draws, sample.Passes, sample.CpuMs, sample.GpuMs, sample.Allocations);
+            m_LastSubmission = stats.SubmittedFrames;
+            const auto index = m_Window.Next();
+            if (!index)
+                return;
+            m_Samples[*index] = stats;
+            if (!m_Window.Complete())
+                return;
+            std::printf("MIX_API %s\n", stats.GraphicsAPI.c_str());
+            for (const auto& sample : m_Samples)
+            {
+                std::printf("MIX_WORKER_PASSES %u\n", sample.ParallelPassCount);
+                std::printf("MIX_STATE_CALLS %zu\n", sample.NativeStateCalls);
+            }
+            for (const auto& sample : m_Samples)
+                std::printf("MIX_FRAME %.6f %.6f %.3f %u %u %.6f %.6f %zu %.6f %.6f %zu %zu %zu %.6f\n",
+                            sample.FrameTimeMs, sample.GraphCompileMs,
+                            sample.HasSystemRAMUsage ? sample.SystemRAMUsageMB : -1.0f,
+                            sample.DrawCalls, sample.RenderPassCount, sample.RenderCpuMs,
+                            sample.GpuMs.value_or(-1), sample.TransientAllocations, sample.RecordingMs,
+                            sample.SubmissionMs, sample.DescriptorAllocations, sample.StagingBytes,
+                            sample.BarrierCalls, sample.FrameWaitMs);
 			app.Close();
 		}
 
@@ -53,17 +66,9 @@ namespace Mixture
 		const MainLayer& m_Scene;
 		Clock::time_point m_FirstUpdate{};
 
-		struct Sample
-		{
-			float FrameMs, CompileMs, RamMB;
-			uint32_t Draws, Passes;
-			float CpuMs;
-			double GpuMs;
-			size_t Allocations;
-		};
-
-		std::array<Sample, 600> m_Samples{};
-		size_t m_Frames = 0;
+        std::array<RenderStatsData, BenchmarkWindow::Samples> m_Samples{};
+        BenchmarkWindow m_Window;
+        uint64_t m_LastSubmission = 0;
 	};
 
 	static void PopulateMaterialGrid(Scene& scene, bool distinct)
@@ -90,6 +95,8 @@ namespace Mixture
 		{
 			bool smokeTest = false, benchmark = false, stress = false;
 			bool grid = false, distinct = false;
+            auto workload = BenchmarkWorkload::Small();
+            bool parallel = false;
 			for (int i = 1; i < appDescription.Args.Count; ++i)
 			{
 				const std::string_view arg(appDescription.Args[i]);
@@ -101,10 +108,17 @@ namespace Mixture
 					grid = true;
 				if (arg == "--distinct-grid")
 					grid = distinct = true;
-				if (arg == "--benchmark")
+				if (arg == "--parallel-recording")
+                    parallel = true;
+                if (arg == "--single-pass")
+                    workload = BenchmarkWorkload::Single();
+                if (arg == "--many-pass")
+                    workload = BenchmarkWorkload::Many();
+                if (arg == "--benchmark")
 					benchmark = true;
 			}
-			auto& scene = PushLayer<MainLayer>(smokeTest);
+            workload.Parallel = parallel;
+            auto& scene = PushLayer<MainLayer>(smokeTest, benchmark ? workload : BenchmarkWorkload::Small());
 			const bool runBenchmark = ShouldRunBenchmark(benchmark, grid);
 			if (runBenchmark && grid)
 				PopulateMaterialGrid(*scene.GetScene(), distinct);
@@ -129,9 +143,21 @@ namespace Mixture
 		desc.API = RHI::GraphicsAPI::Vulkan;
 #endif
 		desc.EnableImGui = true;
-		for (int i = 1; i < args.Count; ++i)
-			if (std::string_view(args[i]) == "--no-ui")
-				desc.EnableImGui = false;
+        for (int i = 1; i < args.Count; ++i)
+        {
+            const std::string_view option(args[i]);
+#if defined(OPAL_DIST)
+            if (const auto* error = BenchmarkError(option, false))
+            {
+                std::fprintf(stderr, "%s\n", error);
+                std::exit(EXIT_FAILURE);
+            }
+#endif
+            if (option == "--vulkan")
+                desc.API = RHI::GraphicsAPI::Vulkan;
+            if (option == "--no-ui")
+                desc.EnableImGui = false;
+        }
 		desc.Args = args;
 
 		const auto app = new ExampleApp(desc);

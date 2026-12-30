@@ -1,9 +1,112 @@
 #include <gtest/gtest.h>
+#include "Mixture/Render/RHI/UploadArena.hpp"
+#include <limits>
+#include <stdexcept>
 #include "Mixture/Core/Base.hpp"
+#include "Mixture/Render/RenderStats.hpp"
+#include "../../Editor/include/BenchmarkOptions.hpp"
+
+namespace Mixture::Tests
+{
+    TEST(GraphicsTests, StagingWrap)
+    {
+        RHI::UploadArena arena(256);
+        RHI::CompletionFrontier completion;
+        auto collect = [&] { arena.Collect(completion); };
+        auto first = arena.Reserve(192, 64);
+        ASSERT_FALSE(first.Dedicated());
+        EXPECT_EQ(first.Offset(), 0u);
+        EXPECT_TRUE(arena.Reserve(128, 64).Dedicated());
+        first.Submit({0, 7});
+        completion.Signal({0, 6});
+        collect();
+        EXPECT_TRUE(arena.Reserve(128, 64).Dedicated());
+        auto tail = arena.Reserve(64, 64);
+        EXPECT_EQ(tail.Offset(), 192u);
+        tail.Submit({1, 3});
+        completion.Signal({0, 7});
+        collect();
+        auto wrapped = arena.Reserve(128, 64);
+        ASSERT_FALSE(wrapped.Dedicated());
+        EXPECT_EQ(wrapped.Offset(), 0u);
+        EXPECT_TRUE(arena.Reserve(129, 1).Dedicated());
+        EXPECT_TRUE(arena.Reserve(257, 1).Dedicated());
+        EXPECT_THROW(arena.Reserve(1, 0), std::invalid_argument);
+        EXPECT_THROW(arena.Reserve(0, 1), std::invalid_argument);
+        EXPECT_THROW(arena.Reserve(std::numeric_limits<size_t>::max(), 4), std::overflow_error);
+        EXPECT_THROW(wrapped.Submit({0, 0}), std::invalid_argument);
+        completion.Signal({1, 3});
+        collect();
+        EXPECT_EQ(arena.Reserve(16, 48).Offset(), 144u);
+        // An abandoned reservation must free its range without a GPU signal.
+        EXPECT_FALSE(arena.Reserve(128, 1).Dedicated());
+    }
+
+    TEST(GraphicsTests, RejectBenchmarkWithoutRenderStats)
+    {
+        for (const auto* option : {"--benchmark", "--shared-grid", "--distinct-grid"})
+        {
+            EXPECT_STREQ(BenchmarkError(option, false), "Benchmarks require render statistics. Run the Release Editor.");
+            EXPECT_EQ(BenchmarkError(option, true), nullptr);
+        }
+        EXPECT_EQ(BenchmarkError("--no-ui", false), nullptr);
+        EXPECT_EQ(BenchmarkError("--smoke-test", false), nullptr);
+    }
+
+    TEST(GraphicsTests, BenchmarkWindows)
+    {
+        for (int run = 0; run < 3; ++run)
+        {
+            BenchmarkWindow window;
+            for (size_t frame = 0; frame < 120; ++frame)
+                EXPECT_FALSE(window.Next().has_value());
+            for (size_t frame = 0; frame < 600; ++frame)
+                EXPECT_EQ(window.Next(), frame);
+            EXPECT_TRUE(window.Complete());
+            EXPECT_FALSE(window.Next().has_value());
+        }
+        EXPECT_EQ(BenchmarkWorkload::Small().Draws, 1u);
+        EXPECT_EQ(BenchmarkWorkload::Single().Draws, 4096u);
+        EXPECT_EQ(BenchmarkWorkload::Single().Passes, 1u);
+        EXPECT_EQ(BenchmarkWorkload::Many().Draws, 64u);
+        EXPECT_EQ(BenchmarkWorkload::Many().Passes, 64u);
+#if !defined(OPAL_DIST)
+        RenderStats stats;
+        RenderStats worker;
+        worker.RecordStateCall();
+        stats.MergeRecording(worker);
+        EXPECT_EQ(stats.GetStats().NativeStateCalls, 1u);
+        stats.RecordStaging(512);
+        stats.RecordRecording(0.75, 0.125);
+        stats.RecordSubmission(1.5, 3.0);
+        EXPECT_EQ(stats.GetStats().StagingBytes, 512u);
+        EXPECT_EQ(stats.GetStats().RecordingMs, 0.75);
+        EXPECT_EQ(stats.GetStats().FrameWaitMs, 0.125);
+        EXPECT_EQ(stats.GetStats().SubmissionMs, 1.5);
+        EXPECT_EQ(stats.GetStats().GpuMs, 3.0);
+        stats.RecordSubmission(2.5, std::nullopt);
+        EXPECT_FALSE(stats.GetStats().GpuMs.has_value());
+        EXPECT_EQ(stats.GetStats().StagingBytes, 0u);
+        EXPECT_EQ(stats.GetStats().SubmittedFrames, 2u);
+        stats.RecordDescriptorAllocation();
+        stats.RecordBarrier();
+        EXPECT_EQ(stats.GetStats().DescriptorAllocations, 1u);
+        EXPECT_EQ(stats.GetStats().BarrierCalls, 1u);
+        stats.ResetFrameStats();
+        EXPECT_EQ(stats.GetStats().DescriptorAllocations, 0u);
+        EXPECT_EQ(stats.GetStats().BarrierCalls, 0u);
+        EXPECT_EQ(stats.GetStats().NativeStateCalls, 0u);
+#endif
+    }
+}
 
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "Mixture/Core/Application.hpp"
+#include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "MaskedDraw.hpp"
+#include "MaterialDraw.hpp"
+#include "FrameRecovery.hpp"
+#include "ComputeCopyChain.hpp"
 #include "Opal/Formatters/MetalFormatters.hpp"
 #include "Platform/Metal/Context.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
@@ -84,12 +187,61 @@ namespace Mixture::Tests
 		commands.Begin();
 		commands.End();
 		EXPECT_EQ(submission->status(), MTL::CommandBufferStatusNotEnqueued);
-		submission->commit();
-		device->WaitForIdle();
+		RHI::CompletionSet uses;
+        const auto token = device->Submit(*submission);
+        uses.Include(token);
+        EXPECT_EQ(token.Value, 1u);
+        EXPECT_THROW(device->Submit(*submission), std::invalid_argument);
+        device->WaitForIdle();
+        EXPECT_TRUE(device->IsComplete(uses));
+        // Idle markers must drain even when the frontier cannot publish another token.
+        auto* next = device->GetCommandQueue()->commandBuffer();
+        ASSERT_NE(next, nullptr);
+        EXPECT_EQ(device->Submit(*next).Value, token.Value + 1);
+        device->WaitForIdle();
 		EXPECT_EQ(submission->status(), MTL::CommandBufferStatusCompleted);
 	}
 
-	TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
+	TEST(MetalFrameTests, ComputeCopyChain)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        constexpr std::string_view source = R"(
+            #include <metal_stdlib>
+            using namespace metal;
+            kernel void increment(device uint& value [[buffer(0)]]) { value++; }
+        )";
+        ComputeCopyChain(context, source.data(), source.size(), "increment", context.Queues());
+    }
+
+    TEST(MetalFrameTests, PrimaryRecordingResumesAfterParallelGroups)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        TaskSystem::Init(2);
+        struct Stop { ~Stop() { TaskSystem::Shutdown(); } } stop;
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        auto commands = context.GetCommandBuffer();
+        commands->Begin();
+        auto& primary = static_cast<Metal::CommandList&>(*commands);
+        for (int group = 0; group < 2; ++group)
+        {
+            auto before = NS::RetainPtr(primary.GetCommandBuffer());
+            ASSERT_TRUE(context.RecordParallel(primary, 2, [](RHI::ICommandList&, size_t, size_t) {}));
+            ASSERT_NE(primary.GetCommandBuffer(), nullptr);
+            EXPECT_NE(primary.GetCommandBuffer(), before.get());
+        }
+        commands->End();
+        context.Submit(*commands);
+        context.GetDevice().WaitForIdle();
+    }
+
+    TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
 		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
@@ -98,14 +250,12 @@ namespace Mixture::Tests
 		Metal::Context context(ApplicationDescription{}, nullptr);
 		for (int i = 0; i < 4; ++i)
 		{
-			EXPECT_EQ(context.BeginFrame(), nullptr);
-			EXPECT_FALSE(context.GetCommandBuffer());
-			context.EndFrame();
+			EXPECT_FALSE(context.Acquire());
 			EXPECT_EQ(context.GetCurrentFrameIndex(), 0u);
 		}
 	}
 
-	TEST(MetalFrameTests, ReusesFrameSlotsAfterPresentationAndResize)
+	TEST(MetalFrameTests, AcquireRecovery)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
 		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
@@ -126,7 +276,44 @@ namespace Mixture::Tests
 			glfwCreateWindow(64, 64, "Frame test", nullptr, nullptr), glfwDestroyWindow);
 		ASSERT_TRUE(window);
 		Metal::Context context(ApplicationDescription{}, window.get());
-		std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> previous;
+		static_assert(!std::is_copy_constructible_v<RHI::FrameLease>);
+        static_assert(std::is_nothrow_move_constructible_v<RHI::FrameLease>);
+        {
+            auto commands = context.GetCommandBuffer();
+            ASSERT_TRUE(commands);
+            EXPECT_THROW(context.Submit(*commands), std::logic_error);
+            commands->Begin();
+            commands->End();
+            EXPECT_NE(context.Submit(*commands).Value, 0u);
+            EXPECT_THROW(context.Submit(*commands), std::logic_error);
+            EXPECT_FALSE(context.CompletedFrameSlot());
+        }
+        const auto firstSlot = context.GetCurrentFrameIndex();
+        {
+            auto abandoned = context.Acquire();
+            ASSERT_TRUE(abandoned);
+            EXPECT_THROW(context.Acquire(), std::logic_error);
+            EXPECT_THROW(context.Present(std::move(*abandoned)), std::logic_error);
+        }
+        {
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            auto recording = context.GetCommandBuffer();
+            recording->Begin();
+            RHI::RenderingInfo pass;
+            pass.ColorAttachments.emplace_back().Image = frame->Image();
+            recording->BeginRendering(pass);
+            frame.reset();
+            EXPECT_THROW(recording->End(), std::logic_error);
+            EXPECT_THROW(context.Submit(*recording), std::logic_error);
+        }
+        CheckAbandonedList(context, [](RHI::ICommandList& list)
+        {
+            return static_cast<Metal::CommandList&>(list).GetCommandBuffer();
+        });
+        EXPECT_EQ(context.GetCurrentFrameIndex(), firstSlot);
+        EXPECT_EQ(context.GetSwapchain()->GetCurrentTexture(), nullptr);
+        std::array<NS::SharedPtr<MTL::CommandBuffer>, 2> previous;
 		for (unsigned i = 0; i < 12; ++i)
 		{
 			if (i % 3 == 0)
@@ -136,8 +323,12 @@ namespace Mixture::Tests
 				context.OnResize(64 + i, 64);
 			}
 			const auto slot = context.GetCurrentFrameIndex();
-			ASSERT_EQ(slot, i % 2);
-			auto* target = context.BeginFrame();
+			ASSERT_EQ(slot, (firstSlot + i) % 2);
+            auto acquired = context.Acquire();
+            ASSERT_TRUE(acquired);
+            auto frame = std::move(*acquired);
+            EXPECT_EQ(acquired->Image(), nullptr);
+            auto* target = frame.Image();
 			ASSERT_NE(target, nullptr);
 			if (previous[slot])
 				EXPECT_EQ(previous[slot]->status(), MTL::CommandBufferStatusCompleted);
@@ -150,7 +341,11 @@ namespace Mixture::Tests
 			commands->BeginRendering(pass);
 			commands->EndRendering();
 			commands->End();
-			context.EndFrame();
+			EXPECT_NE(context.Submit(*commands).Value, 0u);
+            EXPECT_FALSE(context.CompletedFrameSlot());
+            context.Present(std::move(frame));
+            EXPECT_EQ(frame.Image(), nullptr);
+            EXPECT_THROW(context.Present(std::move(frame)), std::logic_error);
 		}
 	}
 
@@ -186,9 +381,11 @@ namespace Mixture::Tests
 	TEST(MetalGraphicsTestsAdvanced, SeparateStreamsStencilAndResolve)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-		auto device = CreateRef<Metal::Device>();
-		if (!device->GetHandle())
-			GTEST_SKIP() << "Metal unavailable";
+		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        auto* device = &context.GetMetalDevice();
 		constexpr std::string_view code = R"(
             #include <metal_stdlib>
             using namespace metal;
@@ -216,20 +413,60 @@ namespace Mixture::Tests
 		invalid.DepthStencil.stencilTest = true;
 		EXPECT_FALSE(device->CreatePipeline(invalid));
 
-		CheckMaskedDraw(*device, vertex, fragment, [&](auto& pass, auto& target, auto& pixels, auto encode)
+		auto draw = [&](auto& pass, auto& target, auto& pixels, auto encode, bool graph = false)
 						{
             RenderStats stats;
-            Metal::CommandList commands(device->GetCommandQueue());
-            commands.SetStats(stats);
-            commands.Begin();
-            encode(commands);
-            commands.EndRendering();
-            commands.End();
-            commands.GetCommandBuffer()->waitUntilCompleted();
-            ASSERT_EQ(commands.GetCommandBuffer()->status(), MTL::CommandBufferStatusCompleted);
+            auto commands = context.GetCommandBuffer();
+            commands->SetStats(stats);
+            commands->Begin();
+            encode(*commands);
+            if (!graph)
+                commands->EndRendering();
+            commands->End();
+            context.Submit(*commands);
+            device->WaitForIdle();
             auto* texture = static_cast<Metal::Texture*>(&target)->GetHandle();
-            texture->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0); });
+            texture->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0);
+        };
+        CheckMaskedDraw(*device, vertex, fragment, draw);
+        CheckMaterialDraw(context, draw);
 	}
+
+    TEST(GraphicsTests, EncoderInvalidation)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto device = CreateRef<Metal::Device>();
+        if (!device->GetHandle())
+            GTEST_SKIP() << "Metal unavailable";
+        RHI::TextureDesc color;
+        color.Width = color.Height = 4;
+        color.Usage = RHI::TextureUsage::ColorAttachment;
+        auto target = device->CreateTexture(color, {});
+        ASSERT_TRUE(target);
+        RHI::RenderingInfo pass;
+        pass.ColorAttachments.emplace_back().Image = target.get();
+        pass.RenderAreaWidth = pass.RenderAreaHeight = 4;
+        RenderStats stats;
+        Metal::CommandList list(*device);
+        list.SetStats(stats);
+        list.Begin();
+        for (unsigned encoder = 0; encoder < 2; ++encoder)
+        {
+            list.BeginRendering(pass);
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                list.SetViewport(0, 0, 4, 4);
+                list.SetScissor(0, 0, 4, 4);
+            }
+#if !defined(OPAL_DIST)
+            EXPECT_EQ(stats.GetStats().NativeStateCalls, 2 * (encoder + 1));
+#endif
+            EXPECT_THROW(list.Draw(3, 1, 0, 0), std::logic_error);
+            list.EndRendering();
+        }
+        list.End();
+        device->WaitForIdle();
+    }
 
 	TEST_P(MetalGraphicsTests, SampleWithDepthTest)
 	{
@@ -268,7 +505,7 @@ namespace Mixture::Tests
 		ASSERT_TRUE(index);
 
 		RenderStats stats;
-		Metal::CommandList commands(device->GetCommandQueue());
+		Metal::CommandList commands(*device);
 		commands.SetStats(stats);
 		commands.Begin();
 		RHI::RenderingInfo pass;

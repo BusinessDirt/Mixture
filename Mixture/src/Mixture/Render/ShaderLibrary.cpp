@@ -39,9 +39,12 @@ namespace Mixture
 		{
 			if (key.AssetID != id)
 				continue;
-			RHI::ShaderIdentity identity{.StableID = static_cast<uint64_t>(id), .Version = version, .Stage = key.Stage};
-			auto next = s_Device->CreateShader(asset->GetBufferPointer(), asset->GetBufferSize(),
-											   key.Stage, identity, asset->GetReflectionData());
+			RHI::ShaderIdentity identity{.StableID = static_cast<uint64_t>(id), .Version = version, .Stage = key.Stage, .Material = key.Material};
+            const auto* variant = asset->Variant(key.Material);
+            if (!variant)
+                return {};
+			auto next = s_Device->CreateShader(variant->GetBufferPointer(), variant->GetBufferSize(),
+											   key.Stage, identity, variant->GetReflectionData());
 			if (!next)
 				return {};
 			stages.emplace(key, std::move(next));
@@ -50,7 +53,7 @@ namespace Mixture
 		auto pipelines = PipelineCache::PrepareReplacement(static_cast<uint64_t>(id),
 														   [&](RHI::ShaderIdentity identity) -> RHI::IShader*
 														   {
-															   ShaderCacheKey key{.AssetID = UUID(identity.StableID), .Stage = identity.Stage};
+															   ShaderCacheKey key{.AssetID = UUID(identity.StableID), .Stage = identity.Stage, .Material = identity.Material};
 															   auto& source = key.AssetID == id ? stages : s_Cache;
 															   auto it = source.find(key);
 															   return it == source.end() ? nullptr : it->second.get();
@@ -93,12 +96,12 @@ namespace Mixture
 		return AcquireShader(handle, stage).get();
 	}
 
-	auto ShaderLibrary::AcquireShader(AssetHandle handle, RHI::ShaderStage stage) -> Ref<RHI::IShader>
+	auto ShaderLibrary::AcquireShader(AssetHandle handle, RHI::ShaderStage stage, RHI::MaterialMode mode) -> Ref<RHI::IShader>
 	{
 		if (!handle)
 			return nullptr;
 
-		ShaderCacheKey key = {.AssetID = handle.ID, .Stage = stage};
+		ShaderCacheKey key = {.AssetID = handle.ID, .Stage = stage, .Material = mode};
 		uint64_t version = 0;
 		RHI::IGraphicsDevice* device = nullptr;
 
@@ -116,12 +119,12 @@ namespace Mixture
 
 		// Load and Create
 		auto shaderAsset = AssetManager::Get().GetResource<ShaderAsset>(handle);
-		if (shaderAsset && shaderAsset->IsValid())
+		if (const auto* variant = shaderAsset ? shaderAsset->Variant(mode) : nullptr; variant && variant->IsValid())
 		{
-			const RHI::ShaderIdentity identity{.StableID = static_cast<uint64_t>(handle.ID), .Version = version, .Stage = stage};
+			const RHI::ShaderIdentity identity{.StableID = static_cast<uint64_t>(handle.ID), .Version = version, .Stage = stage, .Material = mode};
 			auto shader = device->CreateShader(
-				shaderAsset->GetBufferPointer(), shaderAsset->GetBufferSize(), stage, identity,
-				shaderAsset->GetReflectionData());
+				variant->GetBufferPointer(), variant->GetBufferSize(), stage, identity,
+				variant->GetReflectionData());
 			if (!shader)
 				return nullptr;
 
@@ -140,7 +143,7 @@ namespace Mixture
 			// A reload raced this creation. Discard the stale object and resolve
 			// the current version instead of reintroducing old code into the cache.
 			if (versionChanged)
-				return AcquireShader(handle, stage);
+				return AcquireShader(handle, stage, mode);
 			return result;
 		}
 

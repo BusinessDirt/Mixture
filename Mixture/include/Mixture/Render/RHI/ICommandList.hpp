@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Render/RHI/MaterialTable.hpp"
+
 /**
  * @file ICommandList.hpp
  * @brief Interface for recording GPU commands.
@@ -7,10 +9,13 @@
 
 #include "Mixture/Core/Base.hpp"
 
+#include "Mixture/Render/RHI/CommandBatch.hpp"
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include "Mixture/Render/RHI/ResourceStates.hpp"
 
 #include "Mixture/Render/RenderStats.hpp"
+#include <map>
+#include <stdexcept>
 #include <vector>
 
 namespace Mixture::RHI
@@ -114,10 +119,20 @@ namespace Mixture::RHI
 	class ICommandList
 	{
 	public:
-		/**
-		 * Virtual destructor.
-		 */
-		virtual ~ICommandList() = default;
+        /** Bind all declared textures or the selected conventional image.
+         * The caller retains the snapshot through completion, as for uniform buffers. */
+        virtual void BindMaterial(const MaterialSnapshot&)
+        {
+            throw std::logic_error("This backend does not support material textures");
+        }
+
+        /** Call at native rendering boundaries. Rebind graphics state before the next RHI draw. */
+        virtual void InvalidateGraphicsState() {}
+
+        virtual ~ICommandList();
+        ICommandList() = default;
+        ICommandList(const ICommandList&) = delete;
+        ICommandList& operator=(const ICommandList&) = delete;
 
 		/** The frame owner outlives this list. Standalone lists use the legacy collector. */
 		void SetStats(RenderStats& stats)
@@ -185,6 +200,27 @@ namespace Mixture::RHI
 		// ---------------------------------------------------------------------
 		// Binding
 		// ---------------------------------------------------------------------
+
+        /** Compute bindings are borrowed through submission completion. The graph must retain them. */
+        virtual void BindComputePipeline(IPipeline&) { throw std::logic_error("Compute is unsupported"); }
+        virtual void SetStorageBuffer(uint32_t, IBuffer&) { throw std::logic_error("Storage buffers are unsupported"); }
+        /** Dispatch workgroups of one thread. All dimensions must be nonzero. */
+        virtual void Dispatch(uint32_t, uint32_t, uint32_t) { throw std::logic_error("Dispatch is unsupported"); }
+        /** Copy a nonempty, word-aligned prefix between distinct buffers. */
+        virtual void CopyBuffer(IBuffer&, IBuffer&, size_t) { throw std::logic_error("Buffer copy is unsupported"); }
+        /** One dependency boundary. Legacy command lists support only local state changes. */
+        virtual void Barriers(std::span<const Barrier> barriers)
+        {
+            for (const auto& barrier : barriers)
+            {
+                if (barrier.SourceQueue != barrier.DestinationQueue || barrier.Release)
+                    throw std::logic_error("Ownership transfers are unsupported");
+                if (barrier.Texture)
+                    PipelineBarrier(barrier.Texture, barrier.Before, barrier.After);
+                else
+                    PipelineBarrier(barrier.Buffer, barrier.Before, barrier.After);
+            }
+        }
 
 		/**
 		 * Binds a pipeline.
@@ -273,7 +309,44 @@ namespace Mixture::RHI
 		 */
 		virtual void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) = 0;
 
-	private:
-		RenderStats* m_Stats = nullptr;
+    protected:
+        static void ValidateDispatch(IPipeline* pipeline, const std::map<uint32_t, IBuffer*>& storage,
+                                     uint32_t x, uint32_t y, uint32_t z)
+        {
+            if (!x || !y || !z)
+                throw std::invalid_argument("Dispatch dimensions must be nonzero");
+            if (!pipeline)
+                throw std::logic_error("Dispatch requires a compute pipeline");
+            const auto& bindings = pipeline->GetShaderReflectionData()->StorageBuffers;
+            if (bindings.size() != storage.size())
+                throw std::logic_error("Compute storage binding count does not match reflection");
+            for (const auto& binding : bindings)
+                if (!storage.contains(binding.Binding) || storage.at(binding.Binding)->GetSize() < binding.Size)
+                    throw std::logic_error("Missing or undersized compute storage buffer");
+        }
+
+        static void ValidateCopy(const IBuffer& source, const IBuffer& destination, size_t bytes)
+        {
+            if (!bytes || bytes % 4 || bytes > source.GetSize() || bytes > destination.GetSize() ||
+                &source == &destination || (source.GetUsage() != BufferUsage::TransferSrc && source.GetUsage() != BufferUsage::Storage))
+                throw std::invalid_argument("Invalid copy size, source usage or alias");
+        }
+
+        void BeginRecording();
+        void RequireRecording() const
+        {
+            if (m_State != State::Standalone && m_State != State::Recording)
+                throw std::logic_error("Command list is not recording");
+        }
+        void FinishRecording();
+        /** Close any live native encoder before an unsubmitted frame is discarded. */
+        virtual void DiscardRecording() noexcept {}
+
+    private:
+        friend class IGraphicsContext;
+        enum class State { Standalone, Ready, Recording, Ended, Retired };
+        State m_State = State::Standalone;
+        class IGraphicsContext* m_Owner = nullptr;
+        RenderStats* m_Stats = nullptr;
 	};
 } // namespace Mixture::RHI

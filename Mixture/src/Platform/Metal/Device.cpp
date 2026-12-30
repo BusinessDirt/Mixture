@@ -1,7 +1,9 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include "Platform/Metal/Device.hpp"
+#include <stdexcept>
 #include "Platform/Metal/EnumMapper.hpp"
+#include "Platform/Metal/Pipeline/ComputePipeline.hpp"
 #include "Platform/Metal/Pipeline/Shader.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
 #include "Platform/Metal/Resources/Texture.hpp"
@@ -11,7 +13,12 @@
 
 namespace Mixture::Metal
 {
-	Device::Device()
+	bool Device::SupportsMaterialIndexing() const
+    {
+        return m_Device && m_Device->argumentBuffersSupport() == MTL::ArgumentBuffersTier2;
+    }
+
+    Device::Device()
 	{
 		m_Device = MTL::CreateSystemDefaultDevice();
 		if (!m_Device)
@@ -40,6 +47,28 @@ namespace Mixture::Metal
 		}
 	}
 
+    RHI::QueueToken Device::Submit(MTL::CommandBuffer& buffer)
+    {
+        if (buffer.commandQueue() != m_CommandQueue || buffer.status() != MTL::CommandBufferStatusNotEnqueued)
+            throw std::invalid_argument("Metal submission requires an uncommitted buffer from this device");
+        return m_Completion->Submit(0, [&](RHI::QueueToken token)
+        {
+            buffer.addCompletedHandler(MTL::HandlerFunction([completion = m_Completion, token](MTL::CommandBuffer* done)
+            {
+                if (done->status() == MTL::CommandBufferStatusCompleted)
+                    completion->Signal(token);
+                else
+                    completion->Cancel();
+            }));
+            buffer.commit();
+        });
+    }
+
+    bool Device::IsComplete(const RHI::CompletionSet& uses) const
+    {
+        return m_Completion->IsComplete(uses);
+    }
+
 	void Device::WaitForIdle()
 	{
 		if (!m_CommandQueue)
@@ -49,8 +78,17 @@ namespace Mixture::Metal
 		auto* marker = m_CommandQueue->commandBuffer();
 		if (!marker)
 			throw std::runtime_error("Metal could not allocate an idle marker");
-		marker->commit();
-		marker->waitUntilCompleted();
+        // A prior callback can cancel token publication while later accepted work is still pending.
+        m_Completion->Drain([&]
+        {
+            marker->commit();
+            marker->waitUntilCompleted();
+            if (marker->status() != MTL::CommandBufferStatusCompleted)
+            {
+                m_Completion->Cancel();
+                throw std::runtime_error("Metal idle marker failed");
+            }
+        });
 	}
 
 	auto Device::CreateShader(const void* data, size_t size, RHI::ShaderStage stage,
@@ -107,6 +145,23 @@ namespace Mixture::Metal
 		auto resource = CreateRef<Texture>(shared_from_this(), desc, initialData);
 		return resource->GetHandle() ? resource : nullptr;
 	}
+
+    Ref<RHI::IPipeline> Device::CreateComputePipeline(RHI::IShader& source)
+    {
+        auto* shader = dynamic_cast<Shader*>(&source);
+        if (!shader || shader->GetStage() != RHI::ShaderStage::Compute || !shader->GetFunction() ||
+            shader->GetFunction()->device() != m_Device || shader->GetFunction()->functionType() != MTL::FunctionTypeKernel)
+            throw std::invalid_argument("Expected a compute function on this Metal device");
+        RHI::ValidateComputeBindings(*shader->GetReflectionData());
+        auto pipeline = CreateRef<ComputePipeline>();
+        pipeline->Owner = shared_from_this();
+        pipeline->Reflection = *shader->GetReflectionData();
+        NS::Error* error = nullptr;
+        pipeline->Handle = NS::TransferPtr(m_Device->newComputePipelineState(shader->GetFunction(), &error));
+        if (!pipeline->Handle)
+            throw std::runtime_error(error ? error->localizedDescription()->utf8String() : "Cannot create Metal compute pipeline");
+        return pipeline;
+    }
 
 	auto Device::CreatePipeline(const RHI::PipelineDesc& desc) -> Ref<RHI::IPipeline>
 	{

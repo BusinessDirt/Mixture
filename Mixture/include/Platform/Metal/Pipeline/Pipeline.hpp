@@ -26,7 +26,11 @@ namespace Mixture::Metal
 		Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc);
 		~Pipeline();
 
-		bool IsValid() const override
+		MTL::Function* MaterialFunction() const { return m_MaterialFunction.get(); }
+        MTL::SamplerState* MaterialSampler() const { return m_MaterialSampler.get(); }
+        const RHI::MaterialLayout& Material() const { return m_Material; }
+
+        bool IsValid() const override
 		{
 			return m_PipelineState != nullptr;
 		}
@@ -117,6 +121,9 @@ namespace Mixture::Metal
 		}
 
 	private:
+        RHI::MaterialLayout m_Material;
+        NS::SharedPtr<MTL::Function> m_MaterialFunction;
+        NS::SharedPtr<MTL::SamplerState> m_MaterialSampler;
 		void ReflectPipeline(const RHI::PipelineDesc& desc);
 
 		Ref<Device> m_Device;

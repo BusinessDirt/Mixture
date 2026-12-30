@@ -6,6 +6,8 @@
  */
 
 #include "Mixture/Render/RHI/RHI.hpp"
+#include "Mixture/Render/RHI/UploadArena.hpp"
+#include <span>
 #include "Platform/Vulkan/Definitions.hpp"
 #include "Platform/Vulkan/FrameSubmission.hpp"
 
@@ -28,7 +30,6 @@ namespace Mixture::Vulkan
 	class CommandList;
 	class CommandPool;
 
-	class Fences;
 	class Semaphores;
 
 	class DescriptorLayoutCache;
@@ -70,25 +71,6 @@ namespace Mixture::Vulkan
 		 * @param height New height.
 		 */
 		void OnResize(uint32_t width, uint32_t height) override;
-
-		/**
-		 * @brief Begins the frame and acquires the next image.
-		 *
-		 * @return RHI::ITexture* The backbuffer texture.
-		 */
-		RHI::ITexture* BeginFrame() override;
-
-		/**
-		 * @brief Ends the frame and presents the image.
-		 */
-		void EndFrame() override;
-
-		/**
-		 * @brief Gets a command buffer for the current frame.
-		 *
-		 * @return Scope<RHI::ICommandList> The command buffer.
-		 */
-		Scope<RHI::ICommandList> GetCommandBuffer() override;
 
 		/**
 		 * @brief Gets the swapchain width.
@@ -209,8 +191,13 @@ namespace Mixture::Vulkan
 		DescriptorAllocator* GetCurrentDescriptorAllocator() const;
 		DescriptorLayoutCache* GetDescriptorLayoutCache() const;
 
-		/** Queues a transfer copy for the active frame, or the next frame if none is recording. */
-		void EnqueueTransferUpload(std::function<void(vk::CommandBuffer)> record, std::function<void()> cleanup);
+        /** Copy bytes immediately. Keep the destination and reservation alive
+         * through command recording retries and successful submission.
+         */
+        using RecordUpload = std::function<void(vk::CommandBuffer, vk::Buffer, vk::DeviceSize)>;
+        void EnqueueTransferUpload(RHI::ResourceId id, RHI::ResourceState layout,
+                                   std::span<const std::byte> bytes, size_t texelBytes,
+                                   Ref<void> destination, RecordUpload record);
 		void BeginTransferUploads(vk::CommandBuffer commandBuffer);
 		void EndTransferUploads();
 
@@ -221,8 +208,25 @@ namespace Mixture::Vulkan
 		 */
 		static Context& Get();
 
-	private:
+        void FlushUploads() override;
+        QueueMapping Queues() const override;
+        Queue& PhysicalQueue(uint32_t index) const;
+        bool SupportsCompute(uint32_t queue) const override;
+    private:
+        struct WorkerStorage;
+        RecordingGroup PrepareParallel(size_t count) override;
+        RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
+        void PrepareSlot() override;
+        RHI::ITexture* AcquireImage() override;
+        Scope<RHI::ICommandList> CreateList() override;
+        RHI::QueueToken SubmitList(bool presenting) override;
+        void PresentImage() override;
+        void ReleaseFrame(bool presented) noexcept override;
+
+        static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+
 		bool RecreateSwapchain(uint32_t width, uint32_t height);
+        void ConsumeAcquisition();
 		bool RecreateSwapchainFromWindow();
 
 		Ref<Instance> m_Instance;
@@ -232,6 +236,9 @@ namespace Mixture::Vulkan
 		Scope<Swapchain> m_Swapchain;
 
 		Scope<Queue> m_GraphicsQueue;
+        // Legacy uploads lack explicit ownership transitions. Keep them on
+        // the graphics family using an independent recording pool.
+        Scope<Queue> m_UploadQueue;
 		Scope<Queue> m_TransferQueue;
 		Scope<Queue> m_PresentQueue;
 		Scope<Queue> m_ComputeQueue;
@@ -240,24 +247,59 @@ namespace Mixture::Vulkan
 		Scope<Semaphores> m_RenderFinishedSemaphores;
 		Scope<Semaphores> m_TransferFinishedSemaphores;
 		Scope<Semaphores> m_ComputeFinishedSemaphores;
-		Scope<Fences> m_InFlightFences;
+        struct BatchSlot
+        {
+            struct Edge
+            {
+                size_t Producer;
+                size_t Consumer;
+                vk::PipelineStageFlags Stages;
+                vk::UniqueSemaphore Semaphore;
+            };
+            Vector<Edge> Edges;
+            Vector<vk::UniqueCommandBuffer> Buffers;
+            RHI::CompletionSet Pending;
+        };
+        std::array<BatchSlot, MAX_FRAMES_IN_FLIGHT> m_Batches;
+        std::array<Vector<Scope<WorkerStorage>>, MAX_FRAMES_IN_FLIGHT> m_Workers;
+        size_t m_NextWorker = 0;
+        std::array<RHI::QueueToken, MAX_FRAMES_IN_FLIGHT> m_InFlight{};
 
 		Scope<DescriptorAllocators> m_DescriptorAllocators;
 		Scope<DescriptorLayoutCache> m_DescriptorLayoutCache;
 
 		uint32_t m_CurrentFrame = 0;
 		uint32_t m_ImageIndex = 0;
+        void* m_WindowHandle = nullptr; // GLFW window outlives this context.
+        bool m_NeedsRecreate = false;
+        bool m_AcquirePending = false;
+        bool m_SubmissionFailed = false;
+        size_t m_RecordedUploadCount = 0;
 		bool m_IsFrameStarted = false;
-		std::array<FrameQueueActivity, 2> m_QueueActivity{};
+		std::array<FrameQueueActivity, MAX_FRAMES_IN_FLIGHT> m_QueueActivity{};
 
-		struct PendingTransferUpload
-		{
-			std::function<void(vk::CommandBuffer)> Record;
-			std::function<void()> Cleanup;
-		};
+        struct StagingBuffer;
+        struct UploadLifetime
+        {
+            Ref<void> Destination;
+            Ref<StagingBuffer> Dedicated;
+        };
 
-		Vector<PendingTransferUpload> m_PendingTransferUploads;
-		std::array<Vector<std::function<void()>>, 2> m_TransferCleanups;
+        struct PendingTransferUpload
+        {
+            RecordUpload Record;
+            RHI::UploadSlice Slice;
+            UploadLifetime Lifetime;
+            RHI::ResourceId Identity;
+            RHI::ResourceState Layout;
+        };
+
+        void RecordTransfer(const PendingTransferUpload& upload);
+        static constexpr size_t UploadCapacity = 4 * 1024 * 1024;
+        RHI::UploadArena m_UploadArena{UploadCapacity};
+        Scope<StagingBuffer> m_StagingBuffer;
+        Vector<PendingTransferUpload> m_PendingTransferUploads;
+        std::array<Vector<UploadLifetime>, MAX_FRAMES_IN_FLIGHT> m_TransferLifetimes;
 		vk::CommandBuffer m_ActiveTransferCommandBuffer;
 	};
 } // namespace Mixture::Vulkan

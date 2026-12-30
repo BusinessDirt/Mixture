@@ -18,7 +18,7 @@ namespace Mixture
 		m_Textures[handle.ID] = texture;
 	}
 
-	auto RenderGraphRegistry::GetTexture(RGResourceHandle handle) -> RHI::ITexture*
+	auto RenderGraphRegistry::GetTexture(RGResourceHandle handle) const -> RHI::ITexture*
 	{
 		if (!handle.IsValid())
 		{
@@ -57,7 +57,7 @@ namespace Mixture
 		m_Buffers[handle.ID] = buffer;
 	}
 
-	auto RenderGraphRegistry::GetBuffer(RGResourceHandle handle) -> RHI::IBuffer*
+	auto RenderGraphRegistry::GetBuffer(RGResourceHandle handle) const -> RHI::IBuffer*
 	{
 		if (!handle.IsValid())
 		{

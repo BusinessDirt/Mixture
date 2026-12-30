@@ -3,12 +3,57 @@
 
 #include "Platform/Vulkan/Device.hpp"
 
+#include <spirv_reflect.h>
+#include <span>
+#include <unordered_set>
 #include <stdexcept>
 #include <cstring>
 #include <utility>
 
 namespace Mixture::Vulkan
 {
+    namespace
+    {
+        bool FixedUnitWorkgroup(std::span<const uint32_t> words, const char* entryName)
+        {
+            spv_reflect::ShaderModule module(words.size_bytes(), words.data());
+            if (module.GetResult() != SPV_REFLECT_RESULT_SUCCESS)
+                return false;
+            const auto* entry = spvReflectGetEntryPoint(&module.GetShaderModule(), entryName);
+            if (!entry || entry->shader_stage != SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT ||
+                entry->local_size.x != 1 || entry->local_size.y != 1 || entry->local_size.z != 1)
+                return false;
+
+            // A WorkgroupSize builtin overrides LocalSize. In particular glslc
+            // may emit LocalSize 1 1 1 beside a specialization-dependent vector.
+            // Accept only a literal composite of three fixed unit constants.
+            std::unordered_set<uint32_t> units;
+            uint32_t builtin = 0;
+            for (size_t i = 5; i < words.size();)
+            {
+                const size_t count = words[i] >> 16;
+                if (!count || count > words.size() - i)
+                    return false;
+                const auto op = words[i] & 0xffff;
+                if (op == SpvOpDecorate && count == 4 && words[i + 2] == SpvDecorationBuiltIn &&
+                    words[i + 3] == SpvBuiltInWorkgroupSize)
+                {
+                    if (builtin)
+                        return false;
+                    builtin = words[i + 1];
+                }
+                if (op == SpvOpConstant && count == 4 && words[i + 3] == 1)
+                    units.insert(words[i + 2]);
+                if (op == SpvOpConstantComposite && count == 6 && words[i + 2] == builtin)
+                    return units.contains(words[i + 3]) && units.contains(words[i + 4]) && units.contains(words[i + 5]);
+                if (op == SpvOpFunction)
+                    break;
+                i += count;
+            }
+            return !builtin;
+        }
+    }
+
 	void Shader::ValidateBytecode(const void* data, size_t size)
 	{
 		if (!data || size < 5 * sizeof(uint32_t) || size % sizeof(uint32_t) != 0 || reinterpret_cast<uintptr_t>(data) % alignof(uint32_t) != 0)
@@ -38,7 +83,13 @@ namespace Mixture::Vulkan
 			throw std::invalid_argument("Shader requires a valid identity for the requested stage");
 		}
 
-		ValidateBytecode(data, size);
+        ValidateBytecode(data, size);
+        if (stage == RHI::ShaderStage::Compute)
+        {
+            const auto entry = reflection.EntryPoints.find(stage);
+            m_UnitWorkgroup = FixedUnitWorkgroup({static_cast<const uint32_t*>(data), size / sizeof(uint32_t)},
+                                                 entry == reflection.EntryPoints.end() ? "main" : entry->second.c_str());
+        }
 
 		vk::ShaderModuleCreateInfo createInfo;
 		createInfo.setCodeSize(size);

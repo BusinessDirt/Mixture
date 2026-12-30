@@ -36,6 +36,15 @@ namespace Mixture
 		 */
 		void BeginFrame(std::optional<uint32_t> completedSlot, Vector<Ref<void>> retained = {});
 
+        /** Like BeginFrame, but a second graph in the same recording must
+         * not reuse allocations pinned by the first graph.
+         */
+        void BeginRecording(std::optional<uint32_t> completedSlot)
+        {
+            BeginFrame(completedSlot);
+            m_RequireUnpinned = true;
+        }
+
 		/** @brief Retrieves a pooled texture or creates one if necessary. */
 		Ref<RHI::ITexture> GetOrCreateTexture(const RHI::TextureDesc& desc);
 
@@ -52,7 +61,7 @@ namespace Mixture
 		 */
 		void Clear();
 
-		size_t FrameAllocations() const
+        size_t FrameAllocations() const
 		{
 			return m_FrameAllocations;
 		}
@@ -110,6 +119,7 @@ namespace Mixture
 		uint32_t m_CurrentFrameIndex = 0;
 		size_t m_FrameAllocations = 0;
 		bool m_FrameActive = false;
+        bool m_RequireUnpinned = false;
 
 		std::unordered_map<TextureKey, Vector<CacheEntry<RHI::ITexture>>, TextureKeyHash> m_TextureCache;
 		std::unordered_map<BufferKey, Vector<CacheEntry<RHI::IBuffer>>, BufferKeyHash> m_BufferCache;

@@ -126,7 +126,8 @@ namespace Mixture::Metal
 
 		if (commandBuffer && commandEncoder)
 		{
-			ImGui_ImplMetal_RenderDrawData(drawData, commandBuffer, commandEncoder);
+            metalCommandList->InvalidateGraphicsState();
+            ImGui_ImplMetal_RenderDrawData(drawData, commandBuffer, commandEncoder);
 		}
 	}
 

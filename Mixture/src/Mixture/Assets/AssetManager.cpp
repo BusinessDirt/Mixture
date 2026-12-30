@@ -61,6 +61,7 @@ namespace Mixture
 			m_PendingBytes = 0;
 			m_Uploaders.clear();
 		}
+        m_SubmitUploads = {};
 		executor->Shutdown();
 		{
 			std::scoped_lock lock(m_CacheMutex);
@@ -490,7 +491,14 @@ namespace Mixture
 			{
 				try
 				{
-					commit = prepare(candidate.Asset);
+                    commit = prepare(candidate.Asset);
+                    if (commit && m_SubmitUploads)
+                        m_SubmitUploads();
+                }
+                catch (const std::exception& error)
+                {
+                    OPAL_ERROR("AssetManager", "Asset upload failed: {}", error.what());
+                    commit = {};
 				}
 				catch (...)
 				{

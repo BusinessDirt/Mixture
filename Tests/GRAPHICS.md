@@ -20,6 +20,63 @@ For Vulkan parity, use the same two passes and pixel expectation on a Vulkan-cap
 
 From the repository root, run `python3 Scripts/python/SmokeEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor` after building the Release editor. The script starts a windowed session, modifies a temporary copy of Default.slang and checks for a watcher event, a second shader load, a scene draw late in the session and a clean exit. It enables Metal validation on macOS. The editor must have access to a window server. Hardware frame captures and texture-file reloads are separate checks.
 
+## RHI workloads
+
+Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --rhi` with validation disabled for measurements. Use the equivalent Release executable on Vulkan. The [Metal M2 baseline](Benchmarks/metal-m2-rhi.json) uses the default 1280 × 720 window with UI disabled. Each of three rounds starts a fresh editor process per scene, skips the first 120 submitted scene frames and samples 600 more. The script rejects unexpected draw or pass counts.
+
+| Scene | Passes | Draws per pass | Targets |
+| --- | ---: | ---: | --- |
+| small | 1 | 1 | Default cube and backbuffer |
+| single-pass | 1 | 4096 | Repeated scaled cube on the backbuffer |
+| many-pass | 64 | 64 | Same scaled cube on the backbuffer and 63 independent offscreen targets at one eighth width and height |
+
+Run `BenchmarkEditor.py <editor> --rhi --parallel-recording` to opt into
+worker recording. The script verifies 64 worker-recorded passes in every
+many-pass sample and serial fallback for each one-pass workload. Metal GPU
+timing spans the first and last ordered frame buffers. The hardware material
+fixture reads back worker-rendered pixels across reuse of a frame slot.
+
+Compare each workload against itself on the same hardware. The many-pass workload uses more attachment bandwidth. Recording includes command-list acquisition, resource realization, graph execution and command-list end. Submission covers Vulkan queue setup and submission or Metal commit, excluding explicit presentation calls. Frame wait measures CPU time waiting for the frame slot before drawable acquisition. GPU samples are the most recently completed frame-slot timings and may lag CPU samples. If any timing is unavailable the GPU distribution is null.
+
+Descriptor allocations count successful command-list descriptor sets, barriers count explicit native command-list barrier calls, and staging bytes count upload payloads staged on the application thread since the previous submission. Native Metal bindings, implicit hazards and direct mapped writes do not increase those counters.
+
+### Recording comparison on Apple M2
+
+Serial recording remains the default. On macOS, add `--vulkan` to either
+`--rhi` command to use MoltenVK. The [36 Release sessions](Benchmarks/m2-rhi-recording.json)
+used the same Apple M2, 1280 × 720, 120 warm-up frames and 600 samples as
+the [initial Metal benchmark](Benchmarks/metal-m2-rhi.json). Each number
+is the median of three session medians or three session p95s, in milliseconds.
+The opt-in mode still records one-pass workloads on the application thread.
+The initial benchmark did not measure Vulkan or native state calls.
+
+| Backend | Workload | Initial recording | Serial recording | Opt-in recording | Serial render CPU | Opt-in render CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Metal | Small | 0.123 / 0.172 | 0.126 / 0.157 | 0.125 / 0.160 | 0.537 | 0.535 |
+| Metal | Single pass | 1.663 / 1.780 | 1.801 / 1.936 | 1.793 / 1.930 | 3.663 | 3.664 |
+| Metal | Many passes | 0.952 / 1.094 | 1.819 / 2.031 | 0.777 / 1.352 | 6.513 | 5.955 |
+| MoltenVK | Small | — | 0.048 / 0.065 | 0.047 / 0.066 | 16.329 | 16.365 |
+| MoltenVK | Single pass | — | 0.936 / 1.313 | 1.139 / 1.313 | 16.025 | 16.009 |
+| MoltenVK | Many passes | — | 0.610 / 0.638 | 0.355 / 0.470 | 16.483 | 16.546 |
+
+Recording columns show median / p95. Render CPU columns show medians.
+With workers, many-pass recording fell in all three sessions on both APIs.
+Metal many-pass GPU time rose from 4.717 to 5.295 ms. Metal serial single-pass
+recording was about 8% slower than the initial build. MoltenVK submission
+dominated total render CPU time, with no net many-pass CPU improvement.
+Vulkan GPU timestamps were unavailable. The two one-pass MoltenVK session
+groups varied even with no worker passes. These measurements cover the full
+rework and do not isolate virtual dispatch or the state cache.
+
+`native_state_calls` counts graphics pipeline and descriptor binds, buffer
+and texture setters, sampler state, rasterizer and depth settings, viewport
+and scissor. It excludes push constants, resource residency declarations,
+shader table construction and raw native UI commands. Both modes emitted
+14 calls per pass on Metal and 7 on Vulkan at the median, independent of
+draw count. Native APIs group operations differently. To interleave native
+UI and RHI draws, call `InvalidateGraphicsState()` at the boundary and
+rebind all state before the next RHI draw.
+
 ## Release editor benchmark
 
 Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor`. The [M2 baseline](Benchmarks/metal-m2-release.json) uses the default 1280 × 720 editor, one cube, default lights, UI and Metal. Each of three fresh processes loads a disposable asset tree, waits for the first scene draw, skips 120 frames and measures 600. System file caches are left warm.
@@ -113,19 +170,56 @@ Its duration includes scheduling and completion overhead. GPU timestamps include
 the common readback copy. These results isolate transfer costs and do not predict
 editor frame times, allocation overhead or discrete GPU behavior.
 
-### Vulkan masked draw
+### Vulkan masked draw and compute copy chain
 
-With a window server, Vulkan SDK and Vulkan 1.3 device, compile the two fixture
-shaders and point the Release tests at them. An unset shader directory skips
-only this opt-in hardware test. A supplied directory with unusable shaders fails.
+With a window server, Vulkan SDK and Vulkan 1.3 device, compile the fixture
+shaders and variants and point the Release tests at them. An unset shader directory skips
+both opt-in Vulkan hardware tests. A supplied directory with unusable shaders fails.
 The Vulkan test creates a hidden GLFW surface and checks the offscreen pixels
 after queue completion and host invalidation. The same fixture runs on Metal
 with native MSL. This check is separate from the render-to-sample matrix above.
+
+ComputeCopyChain copies a 32-bit value of 41, increments it in a compute shader,
+then reads 42 back through a graphics queue copy. The Vulkan fixture records
+physical queue indices in the XML. It repeats on a collapsed graphics queue
+when the selected families differ and graphics supports compute. Metal uses
+one ordered queue. A shared-family run alone does not verify ownership transfer.
 
 ```sh
 fixtures=$(mktemp -d)
 glslc Tests/Shaders/Streams.vert -o "$fixtures/vert.spv"
 glslc Tests/Shaders/Streams.frag -o "$fixtures/frag.spv"
+glslc Tests/Shaders/Increment.comp -o "$fixtures/comp.spv"
+glslc -DNON_UNIT Tests/Shaders/Increment.comp -o "$fixtures/nonunit.spv"
+glslc -DSPECIALIZED Tests/Shaders/Increment.comp -o "$fixtures/specialized.spv"
+VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
   python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 ```
+
+## Bounded albedo textures
+
+The Metal and Vulkan `SeparateStreamsStencilAndResolve` fixtures also compile
+`Assets/Shader/Default.slang` and compare 4×4 readback in conventional mode
+and, when supported, indexed mode. The first column samples green at index 1.
+The second samples red at index 0 of the same page. The remaining columns
+sample index 1 of a replacement page, which is red. The shader's ambient term
+produces 20 in the selected RGB channel and alpha stays 255. The XML property
+`MaterialIndexing` distinguishes tested hardware from fallback-only devices.
+The editor smoke test supplies a white page so shader replacement exercises
+the material pipeline without tinting the scene.
+
+`MaterialTable::Publish` accepts immutable graphics-ready sampled color textures.
+Pin the returned handle and pass the snapshot to `Material::SetAlbedoMaps`.
+A snapshot retains its whole page. Use `Select` for a different zero-based
+index without reallocating that page, and republish the pin after replacement.
+The scene passes the index through the conventional material uniform.
+Its current position/normal stream uses world XY and material tiling for albedo.
+Texture file paths are not loaded automatically by this API.
+
+The indexed variant has four texture/sampler pairs in logical set 3. Vulkan
+uses dynamically uniform sampled-image array indexing and Metal uses a tier 2
+argument buffer. Vulkan samplers belong to each texture and the Metal sampler
+belongs to the retained pipeline. Both use linear repeat sampling. Larger
+pages, entries beyond the table budget and unsupported devices bind the selected
+image and sampler directly. Untextured materials keep the original shader.

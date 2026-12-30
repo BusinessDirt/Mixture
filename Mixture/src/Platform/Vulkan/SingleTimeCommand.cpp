@@ -38,9 +38,7 @@ namespace Mixture::Vulkan
 				allocationInfo.level = vk::CommandBufferLevel::ePrimary;
 				allocationInfo.commandBufferCount = 1;
 				m_CommandBuffer = m_Device.GetHandle().allocateCommandBuffers(allocationInfo).front();
-				m_Fence = m_Device.GetHandle().createFence({});
 				m_Statistics.CommandBufferCount = 1;
-				m_Statistics.FenceCount = 1;
 				m_Worker = std::thread(&UploadService::Run, this);
 			}
 
@@ -53,7 +51,6 @@ namespace Mixture::Vulkan
 				m_Condition.notify_one();
 				if (m_Worker.joinable())
 					m_Worker.join();
-				m_Device.GetHandle().destroyFence(m_Fence);
 				m_Device.GetHandle().destroyCommandPool(m_CommandPool);
 			}
 
@@ -108,7 +105,6 @@ namespace Mixture::Vulkan
 
 					try
 					{
-						m_Device.GetHandle().resetFences(m_Fence);
 						m_CommandBuffer.reset();
 						vk::CommandBufferBeginInfo beginInfo;
 						beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
@@ -120,16 +116,14 @@ namespace Mixture::Vulkan
 						vk::SubmitInfo submitInfo;
 						submitInfo.commandBufferCount = 1;
 						submitInfo.pCommandBuffers = &m_CommandBuffer;
-						m_Device.Submit(m_Queue.GetHandle(), submitInfo, m_Fence);
+                        const auto token = m_Device.Submit(m_Queue.GetHandle(), submitInfo);
 						{
 							std::scoped_lock lock(m_Mutex);
 							m_LastSubmittedSerial = batch.back()->Serial;
 						}
 						m_SubmissionCondition.notify_all();
 
-						const vk::Result result = m_Device.GetHandle().waitForFences(m_Fence, VK_TRUE, UINT64_MAX);
-						if (result != vk::Result::eSuccess)
-							throw std::runtime_error("Batched GPU upload fence wait failed");
+                        m_Device.Wait(token);
 						for (const auto& request : batch)
 						{
 							if (request->Cleanup)
@@ -160,7 +154,6 @@ namespace Mixture::Vulkan
 			Device& m_Device;
 			vk::CommandPool m_CommandPool;
 			vk::CommandBuffer m_CommandBuffer;
-			vk::Fence m_Fence;
 			std::mutex m_Mutex;
 			std::condition_variable m_Condition;
 			std::condition_variable m_SubmissionCondition;
