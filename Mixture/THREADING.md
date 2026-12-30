@@ -118,6 +118,12 @@ requests, joins the executor and discards undelivered notifications. It never
 calls a detached renderer during teardown. Start, stop and root changes are
 lifecycle operations on the application thread.
 
+Workers decode version 1 mesh and material fixtures into owned CPU data.
+The mesh format contains exactly three position/normal/UV vertices and three
+indices. Material references are unresolved UUIDs for a required shader and
+an optional texture. A valid record alone does not establish binding compatibility.
+Save material overrides only on the owning thread.
+
 Decoded assets enter a byte-limited queue. The application calls
 `PublishPending` before dispatching notifications. The default limit is eight
 candidates per frame. `WaitForIdle` also publishes ready candidates and is for

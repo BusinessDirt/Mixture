@@ -1,6 +1,7 @@
 #include "mxpch.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
+#include "Mixture/Assets/RuntimeAssets.hpp"
 #include "Mixture/Assets/AssetRegistry.hpp"
 
 #include "Mixture/Assets/Shaders/ShaderSerializer.hpp"
@@ -23,6 +24,8 @@ namespace Mixture
 
 		m_Serializers[AssetType::Shader] = CreateScope<ShaderSerializer>();
 		m_Serializers[AssetType::Texture] = CreateScope<TextureSerializer>();
+        m_Serializers[AssetType::Mesh] = CreateScope<RuntimeAssetSerializer>();
+        m_Serializers[AssetType::Material] = CreateScope<RuntimeAssetSerializer>();
 
 		m_AssetCache.SetEvictionCallback([](const UUID& id, const Ref<IAsset>& asset) -> void
 										 { OPAL_LOG_DEBUG("AssetManager", "Evicting Asset '{}' (ID: {}) Size: {} bytes",

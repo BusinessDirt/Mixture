@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include "Mixture/Assets/RuntimeAssets.hpp"
+#include "RuntimeFixtures.hpp"
 #include "Mixture/Assets/AssetRegistry.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
@@ -1059,4 +1061,80 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
 	EXPECT_EQ(retained->GetBufferSize(), 6u);
 	manager.Shutdown();
 	std::filesystem::remove_all(root);
+}
+
+using namespace Mixture::RuntimeFixtures;
+
+TEST_F(AssetRegistryTests, RuntimeFixtureIdentities)
+{
+    EXPECT_EQ(static_cast<int>(AssetType::Texture), 1);
+    EXPECT_EQ(static_cast<int>(AssetType::Mesh), 2);
+    EXPECT_EQ(static_cast<int>(AssetType::Shader), 3);
+    EXPECT_EQ(static_cast<int>(AssetType::Material), 4);
+    EXPECT_EQ(static_cast<int>(AssetType::Scene), 5);
+    const auto path = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+    const auto sidecar = path.string() + ".meta";
+    std::ofstream(sidecar) << "GUID=42\nType=4\n";
+    AssetMetadata metadata;
+    ASSERT_TRUE(AssetSerializer::TryLoadMetadata(path, metadata));
+    EXPECT_EQ(metadata.Type, AssetType::Material);
+    EXPECT_EQ(metadata.ID, UUID(42));
+    ASSERT_TRUE(AssetRegistry::Get().RegisterAsset(metadata));
+    EXPECT_FALSE(AssetRegistry::Get().RegisterAsset({42, AssetType::Material, "other"}));
+    std::ofstream(sidecar) << "GUID=0\nType=4\n";
+    EXPECT_FALSE(AssetSerializer::TryLoadMetadata(path, metadata));
+    std::filesystem::remove(sidecar);
+}
+
+TEST_F(AssetManagerTests, RuntimeFixtureRoundTrip)
+{
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+    std::filesystem::create_directories(root / "Material");
+    std::filesystem::create_directories(root / "Mesh");
+    RuntimeAssetSerializer serializer;
+    auto source = serializer.Load(FixtureBytes(Surface), {42, AssetType::Material, "surface"});
+    auto overrideMaterial = std::dynamic_pointer_cast<RuntimeMaterial>(source);
+    ASSERT_TRUE(overrideMaterial);
+    overrideMaterial->SetRoughness(0.625f);
+    serializer.Save(root / "Material/surface", source);
+    std::ofstream(root / "Mesh/triangle") << Triangle;
+    auto& manager = AssetManager::Get();
+    manager.SetAssetRoot(root);
+    ASSERT_TRUE(manager.GetAsset(AssetType::Material, "surface").ID.IsValid());
+    ASSERT_TRUE(manager.GetAsset(AssetType::Mesh, "triangle").ID.IsValid());
+    manager.WaitForIdle();
+    auto material = manager.GetResource<RuntimeMaterial>(manager.GetAsset(AssetType::Material, "surface"));
+    auto mesh = manager.GetResource<MeshAsset>(manager.GetAsset(AssetType::Mesh, "triangle"));
+    ASSERT_TRUE(material);
+    ASSERT_TRUE(mesh);
+    EXPECT_EQ(material->Dependencies[0].ID, UUID(101));
+    EXPECT_EQ(material->Dependencies[0].Type, AssetType::Shader);
+    EXPECT_EQ(material->Dependencies[0].Kind, DependencyKind::Required);
+    EXPECT_EQ(material->Dependencies[1].ID, UUID(102));
+    EXPECT_EQ(material->Dependencies[1].Type, AssetType::Texture);
+    EXPECT_EQ(material->Dependencies[1].Kind, DependencyKind::Optional);
+    EXPECT_EQ(material->GetRoughness(), 0.625f);
+    EXPECT_EQ(mesh->Indices[2], 2u);
+    EXPECT_EQ(mesh->Vertices[2].Position[1], 1.f);
+    EXPECT_EQ(mesh->Vertices[2].Normal[2], 1.f);
+    EXPECT_EQ(mesh->Vertices[2].UV[0], 0.5f);
+    manager.Shutdown();
+    std::filesystem::remove_all(root);
+}
+
+TEST(AssetSerializerTests, RejectsInvalidRuntimeFixtures)
+{
+    RuntimeAssetSerializer serializer;
+    for (auto text : {"Material 2 Shader 101 Texture 102 Roughness float 0.5",
+                      "Material 1 Shader 0 Texture 102 Roughness float 0.5",
+                      "Material 1 Texture 101 Shader 102 Roughness float 0.5",
+                      "Material 1 Shader 101 Roughness float 0.5",
+                      "Material 1 Shader 101 Texture 101 Roughness float 0.5",
+                      "Material 1 Shader 101 Texture 102 Roughness int 1"})
+        EXPECT_FALSE(serializer.Load(FixtureBytes(text), {42, AssetType::Material, "surface"})) << text;
+    for (auto text : {std::string(Triangle).replace(7, 1, "999999999"),
+                      std::string(Triangle).replace(Triangle.size() - 1, 1, "3"),
+                      std::string(Triangle.substr(0, Triangle.size() - 1)),
+                      std::string(Triangle) + " 0"})
+        EXPECT_FALSE(serializer.Load(FixtureBytes(text), {43, AssetType::Mesh, "triangle"})) << text;
 }
