@@ -329,6 +329,6 @@ namespace Mixture::Tests
             std::memcpy(pixels.data(), mapped.pMappedData, sizeof(pixels));
         };
         CheckMaskedDraw(device, vertex, fragment, draw);
-        CheckMaterialDraw(context, draw);
+        CheckMaterialDraw(context, draw, device.GetPhysicalDevice().GetProperties().limits.maxBoundDescriptorSets > 4);
 	}
 } // namespace Mixture::Tests

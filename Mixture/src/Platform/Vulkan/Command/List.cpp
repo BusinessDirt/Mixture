@@ -408,13 +408,12 @@ namespace Mixture::Vulkan
         m_IsPipelineBound = true;
 		if (m_CurrentPipeline != vkPipeline)
         {
-            // A generic pipeline may have staged a combined sampler for set 3.
-            // Do not flush it into the material's separate image/sampler layout.
-            if (vkPipeline->Material().Mode != RHI::MaterialMode::None)
-                std::erase_if(m_Bindings, [&](const auto& entry)
-                {
-                    return vkPipeline->Material().ReservesSet(entry.first.first);
-                });
+            // Preserve compatible prebindings, never replay an old set into a smaller layout.
+            std::erase_if(m_Bindings, [&](const auto& entry)
+            {
+                const auto [set, binding] = entry.first;
+                return !vkPipeline->AcceptsDescriptor(set, binding, entry.second.Type);
+            });
             m_DescriptorsDirty = !m_Bindings.empty();
             m_MaterialSet = nullptr;
         }
@@ -668,7 +667,12 @@ namespace Mixture::Vulkan
 				if (location.first != set)
 					continue;
 				const uint32_t binding = location.second;
-				if (state.Buffer)
+                if (!m_CurrentPipeline->AcceptsDescriptor(set, binding, state.Type))
+                {
+                    OPAL_ERROR("Core/Vulkan", "Skipping draw. Incompatible descriptor at set {}, binding {}", set, binding);
+                    return false;
+                }
+                if (state.Buffer)
 				{
 					auto* vkBuf = static_cast<Buffer*>(state.Buffer);
 					vk::DescriptorBufferInfo info(vkBuf->GetHandle(), 0, vkBuf->GetSize());

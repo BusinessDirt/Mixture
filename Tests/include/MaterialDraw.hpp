@@ -13,7 +13,7 @@ namespace Mixture::Tests
 {
     /** The same draw uses the second declared image before and after replacing the page. */
     template<typename Submit>
-    void CheckMaterialDraw(RHI::IGraphicsContext& context, Submit submit)
+    void CheckMaterialDraw(RHI::IGraphicsContext& context, Submit submit, bool extraSet = false)
     {
         auto& device = context.GetDevice();
         const auto api = context.GetAPI();
@@ -37,9 +37,18 @@ namespace Mixture::Tests
         ::testing::Test::RecordProperty("MaterialIndexing", device.SupportsMaterialIndexing() ? "tested" : "unavailable");
         // A generic pipeline may stage a combined image at set 3 before switching
         // to a material pipeline with a different descriptor layout at that set.
-        const auto generic = ShaderCompiler::CompileDetailed(
+        auto generic = ShaderCompiler::CompileDetailed(
             "[[vk::binding(0, 3)]] Texture2D<float4> legacyTexture;\n" + source, api);
         ASSERT_TRUE(generic.Succeeded()) << generic.Diagnostics;
+        // The next pipeline drops one whole set and one binding within a shared set.
+        if (api == RHI::GraphicsAPI::Vulkan)
+        {
+            generic.Reflection.UniformBuffers.push_back(
+                {"ExtraBinding", ShaderReflectionData::ResourceType::UniformBuffer, 0, 1, sizeof(CameraData), 1});
+            if (extraSet)
+                generic.Reflection.UniformBuffers.push_back(
+                    {"ExtraSet", ShaderReflectionData::ResourceType::UniformBuffer, 4, 0, sizeof(CameraData), 1});
+        }
         auto stageShader = [&](RHI::ShaderStage stage)
         {
             return device.CreateShader(generic.Bytecode.data(), generic.Bytecode.size(), stage,
@@ -121,10 +130,19 @@ namespace Mixture::Tests
 #if !defined(OPAL_DIST)
                 EXPECT_EQ(list.Stats().GetStats().NativeStateCalls, 2 * beforeUI);
 #endif
+                if (api == RHI::GraphicsAPI::Vulkan)
+                {
+                    if (extraSet)
+                        list.SetUniformBuffer(0, cameraBuffer.get(), 4);
+                    list.SetUniformBuffer(1, cameraBuffer.get(), 0);
+                    // This valid prebound light buffer must survive the layout change.
+                    list.SetUniformBuffer(0, lightBuffer.get(), 2);
+                }
                 list.BindPipeline(pipeline.get());
                 list.BindVertexBuffer(geometry.get(), 0);
                 list.SetUniformBuffer(0, cameraBuffer.get(), 0);
-                list.SetUniformBuffer(0, lightBuffer.get(), 2);
+                if (api != RHI::GraphicsAPI::Vulkan)
+                    list.SetUniformBuffer(0, lightBuffer.get(), 2);
                 list.SetUniformBuffer(0, uniform.get(), 1);
                 const glm::mat4 model(1.0f);
                 list.PushConstants(pipeline.get(), RHI::ShaderStage::Vertex, &model, sizeof(model));
