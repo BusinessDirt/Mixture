@@ -8,6 +8,14 @@ namespace Mixture::Tests
     struct RecordingList final : RHI::ICommandList
     {
         Vector<uint32_t> Draws;
+        Vector<RHI::Barrier>* Transitions = nullptr;
+        void Barriers(std::span<const RHI::Barrier> barriers) override
+        {
+            if (Transitions)
+                Transitions->insert(Transitions->end(), barriers.begin(), barriers.end());
+            else
+                RHI::ICommandList::Barriers(barriers);
+        }
         void Begin() override { BeginRecording(); }
         void End() override { FinishRecording(); }
         void BeginRendering(const RHI::RenderingInfo&) override {}

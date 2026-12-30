@@ -518,7 +518,6 @@ namespace Mixture
         else if (!m_Imports.empty())
             context.FlushUploads();
 
-        // Partition before recording so accepted callbacks never allocate history.
         std::unordered_set<const RHI::ResourceHistory*> seen;
         for (const auto& [index, import] : m_Imports)
             if (instance.Resources.at(index).FirstPassIndex >= 0 && !seen.insert(import.Identity.get()).second)
@@ -540,11 +539,6 @@ namespace Mixture
                         throw std::invalid_argument("Batch imports require shared ownership or the active drawable");
                     continue;
                 }
-                auto& history = *import->second.Identity;
-                history.Split(use.Range.Offset);
-                const auto end = use.Range.Offset + use.Range.Count;
-                if (end < node.BufferDesc.Size && node.Type == RGResourceType::ImportedBuffer)
-                    history.Split(end);
             }
         }
 
@@ -563,10 +557,39 @@ namespace Mixture
                 const auto& [id, initial] = import->second;
                 id->Visit(barrier.Range.Offset, barrier.Range.Count, [&](const auto& state, auto offset, auto count)
                 {
+                    if (const auto& pending = state.Released)
+                    {
+                        // The compiler partitions at every use boundary. A partial
+                        // retry would encode an unmatched native ownership pair.
+                        if (barrier.Range.Offset > pending->Offset ||
+                            barrier.Range.Offset + barrier.Range.Count < pending->Offset + pending->Count)
+                            throw std::logic_error("Retry the entire pending ownership range");
+                        if (offset != pending->Offset)
+                            return; // Already emitted at the start of this release.
+                        count = pending->Count;
+                    }
                     auto& patch = incoming[i].emplace_back(barrier);
                     patch.Range = {offset, count};
                     handoffs.Resolve(&state, initial, patch, waits[i]);
                 });
+            }
+        }
+
+        // Partition only after all pending acquisitions validate. This leaves
+        // history unchanged on rejection and keeps accepted callbacks allocation-free.
+        for (const auto& batch : batches)
+        {
+            for (const auto& use : batch.Uses)
+            {
+                const auto import = m_Imports.find(use.Resource.ID);
+                if (import == m_Imports.end())
+                    continue;
+                const auto& node = instance.Resources.at(use.Resource.ID);
+                auto& history = *import->second.Identity;
+                history.Split(use.Range.Offset);
+                const auto end = use.Range.Offset + use.Range.Count;
+                if (end < node.BufferDesc.Size && node.Type == RGResourceType::ImportedBuffer)
+                    history.Split(end);
             }
         }
 
@@ -583,7 +606,7 @@ namespace Mixture
                         state.Released = RHI::PendingAcquire{
                             {barrier.Before, barrier.SourceStages, barrier.SourceAccess, barrier.SourceQueue},
                             {barrier.After, barrier.DestinationStages, barrier.DestinationAccess, barrier.DestinationQueue},
-                            token};
+                            token, barrier.Range.Offset, barrier.Range.Count};
                     });
         };
         for (const auto& source : handoffs.Sources)

@@ -43,6 +43,10 @@ namespace Mixture::RHI
         AccessState Source;
         AccessState Destination;
         QueueToken Token;
+        // Vulkan requires the acquire to match this exact release, even if
+        // the history table contains older boundaries inside the interval.
+        uint64_t Offset;
+        uint64_t Count;
     };
 
     struct RangeHistory
@@ -90,7 +94,7 @@ namespace Mixture::RHI
             }
         }
 
-        /** Visit an already partitioned, nonempty half-open range. */
+        /** Visit intersections with a nonempty half-open range. Split before publishing. */
         void Visit(uint64_t offset, uint64_t count, auto visit)
         {
             auto next = Boundaries.upper_bound(offset);

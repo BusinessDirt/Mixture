@@ -88,8 +88,8 @@ queue. Graphics passes on one primary list share a token. The legacy `Execute`
 borrows a primary list and `ExecuteBatches` submits offscreen.
 
 Persistent imports use shared ownership. Each byte interval tracks its writer,
-readers and accepted ownership release. After a rejected acquire, retry the same
-destination queue and layout. The source signals after its accepted release
+readers and accepted ownership release. After a rejected acquire, retry the complete released range
+on the same destination queue and layout. The source signals after its accepted release
 without repeating that release. History publication happens after each accepted
 batch, and the slot pins resources through completion even on partial failure.
 

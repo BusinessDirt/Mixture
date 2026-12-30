@@ -664,6 +664,67 @@ namespace Mixture::Tests
         ExerciseHistory(false);
     }
 
+    TEST(RenderGraphTests, RetryAcquirePreservesReleasedExtent)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            bool SupportsCompute(uint32_t) const override { return true; }
+            uint64_t Serial = 0;
+            bool Reject = true;
+            Vector<RHI::Barrier> Transfers;
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                const auto& batch = batches[accepted.size()];
+                if (Reject && batch.PhysicalQueue == 1)
+                    throw std::runtime_error("rejected acquire");
+                Vector<RHI::Barrier> transitions;
+                RecordingList list;
+                list.Transitions = &transitions;
+                batch.Record(list);
+                for (const auto& barrier : transitions)
+                    if (barrier.SourceQueue != barrier.DestinationQueue)
+                        Transfers.push_back(barrier);
+                return {batch.PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto buffer = CreateRef<MockBuffer>(RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        auto history = buffer->History();
+        history->Split(4);
+        RenderGraph graph(context.GetDevice());
+        auto run = [&](bool produce, uint64_t count)
+        {
+            graph.Clear();
+            const auto data = graph.ImportResource("storage", buffer, RHI::ExternalState::HostReady());
+            auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+            if (produce)
+                graph.AddPass<int>("producer", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {}); }, execute);
+            graph.AddPass<int>("consumer", [&](RenderGraphBuilder& b, int&)
+            {
+                b.SetQueue(QueueKind::Compute);
+                b.WriteVersion(data, {0, count});
+            }, execute);
+            graph.Compile(context.Queues());
+            graph.ExecuteFrame(context);
+        };
+        EXPECT_THROW(run(true, 16), std::runtime_error);
+        ASSERT_EQ(context.Transfers.size(), 1u);
+        EXPECT_TRUE(context.Transfers.front().Release);
+        EXPECT_EQ(context.Transfers.front().Count, 16u);
+        context.Reject = false;
+        EXPECT_THROW(run(false, 8), std::logic_error);
+        EXPECT_EQ(context.Serial, 1u);
+        EXPECT_FALSE(history->Boundaries.contains(8));
+        run(false, 16);
+        ASSERT_EQ(context.Transfers.size(), 2u);
+        EXPECT_FALSE(context.Transfers.back().Release);
+        EXPECT_EQ(context.Transfers.back().Offset, 0u);
+        EXPECT_EQ(context.Transfers.back().Count, 16u);
+        EXPECT_FALSE(history->Released);
+        EXPECT_FALSE(history->Boundaries.at(4).Released);
+    }
+
     TEST(RenderGraphTests, DisjointPersistentRangesKeepSeparateOwners)
     {
         struct Context final : HeadlessGraphicsContext
