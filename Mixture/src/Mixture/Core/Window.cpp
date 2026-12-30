@@ -59,7 +59,7 @@ namespace Mixture
 
 		// CALLBACKS
 		{
-			glfwSetWindowSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height)
+			glfwSetWindowSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height) -> void
 									  {
 					WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 					data.Width = width;
@@ -71,7 +71,7 @@ namespace Mixture
 					WindowResizeEvent event(width, height);
 					data.EventCallback(event); });
 
-			glfwSetFramebufferSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height)
+			glfwSetFramebufferSizeCallback(m_WindowHandle, [](GLFWwindow* window, const int width, const int height) -> void
 										   {
                     WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
                     data.Minimized = width == 0 || height == 0;
@@ -79,13 +79,13 @@ namespace Mixture
                     FramebufferResizeEvent event(width, height);
                     data.EventCallback(event); });
 
-			glfwSetWindowCloseCallback(m_WindowHandle, [](GLFWwindow* window)
+			glfwSetWindowCloseCallback(m_WindowHandle, [](GLFWwindow* window) -> void
 									   {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 					WindowCloseEvent event;
 					data.EventCallback(event); });
 
-			glfwSetKeyCallback(m_WindowHandle, [](GLFWwindow* window, const int key, int scancode, const int action, int mods)
+			glfwSetKeyCallback(m_WindowHandle, [](GLFWwindow* window, const int key, int scancode, const int action, int mods) -> void
 							   {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
@@ -112,14 +112,14 @@ namespace Mixture
 						default: break;
 					} });
 
-			glfwSetCharCallback(m_WindowHandle, [](GLFWwindow* window, const unsigned int keycode)
+			glfwSetCharCallback(m_WindowHandle, [](GLFWwindow* window, const unsigned int keycode) -> void
 								{
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					KeyTypedEvent event(static_cast<KeyCode>(keycode));
 					data.EventCallback(event); });
 
-			glfwSetMouseButtonCallback(m_WindowHandle, [](GLFWwindow* window, const int button, const int action, int mods)
+			glfwSetMouseButtonCallback(m_WindowHandle, [](GLFWwindow* window, const int button, const int action, int mods) -> void
 									   {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
@@ -140,14 +140,14 @@ namespace Mixture
 						default: break;
 					} });
 
-			glfwSetScrollCallback(m_WindowHandle, [](GLFWwindow* window, const double xOffset, const double yOffset)
+			glfwSetScrollCallback(m_WindowHandle, [](GLFWwindow* window, const double xOffset, const double yOffset) -> void
 								  {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 
 					MouseScrolledEvent event(static_cast<float>(xOffset), static_cast<float>(yOffset));
 					data.EventCallback(event); });
 
-			glfwSetCursorPosCallback(m_WindowHandle, [](GLFWwindow* window, const double xPos, const double yPos)
+			glfwSetCursorPosCallback(m_WindowHandle, [](GLFWwindow* window, const double xPos, const double yPos) -> void
 									 {
 					const WindowData& data = *static_cast<WindowData*>(glfwGetWindowUserPointer(window));
 

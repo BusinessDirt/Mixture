@@ -9,16 +9,16 @@ namespace Mixture::Vulkan
 		vk::SemaphoreCreateInfo semaphoreInfo;
 
 		m_Handles.resize(count);
-		for (size_t i = 0; i < count; i++)
-			m_Handles[i] = m_Device->GetHandle().createSemaphore(semaphoreInfo);
+		for (auto& handle : m_Handles)
+			handle = m_Device->GetHandle().createSemaphore(semaphoreInfo);
 	}
 
 	Semaphores::~Semaphores()
 	{
-		for (int i = 0; i < m_Handles.size(); i++)
+		for (const auto handle : m_Handles)
 		{
-			if (m_Handles[i])
-				m_Device->GetHandle().destroySemaphore(m_Handles[i]);
+			if (handle)
+				m_Device->GetHandle().destroySemaphore(handle);
 		}
 	}
 } // namespace Mixture::Vulkan

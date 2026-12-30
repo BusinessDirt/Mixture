@@ -1,27 +1,29 @@
 #include "mxpch.hpp"
 #include "Platform/Vulkan/Descriptors/Allocator.hpp"
 
+#include <utility>
+
 namespace Mixture::Vulkan
 {
 	DescriptorAllocator::DescriptorAllocator(Device& device, uint32_t maxSets, Vector<PoolSizeRatio> poolRatios)
-		: m_Device(&device), m_SetsPerPool(maxSets), m_Ratios(poolRatios)
+		: m_Device(&device), m_SetsPerPool(maxSets), m_Ratios(std::move(poolRatios))
 	{
 		// Default ratios if none provided (Standard engine usage)
 		if (m_Ratios.empty())
 		{
 			m_Ratios =
 				{
-					{vk::DescriptorType::eSampler, static_cast<float>(RHI::MaterialPageSize)},
-					{vk::DescriptorType::eCombinedImageSampler, 4.0f},
-					{vk::DescriptorType::eSampledImage, static_cast<float>(RHI::MaterialPageSize)},
-					{vk::DescriptorType::eStorageImage, 1.0f},
-					{vk::DescriptorType::eUniformTexelBuffer, 1.0f},
-					{vk::DescriptorType::eStorageTexelBuffer, 1.0f},
-					{vk::DescriptorType::eUniformBuffer, 2.0f},
-					{vk::DescriptorType::eStorageBuffer, 2.0f},
-					{vk::DescriptorType::eUniformBufferDynamic, 1.0f},
-					{vk::DescriptorType::eStorageBufferDynamic, 1.0f},
-					{vk::DescriptorType::eInputAttachment, 0.5f}};
+					{.Type = vk::DescriptorType::eSampler, .Ratio = static_cast<float>(RHI::MaterialPageSize)},
+					{.Type = vk::DescriptorType::eCombinedImageSampler, .Ratio = 4.0f},
+					{.Type = vk::DescriptorType::eSampledImage, .Ratio = static_cast<float>(RHI::MaterialPageSize)},
+					{.Type = vk::DescriptorType::eStorageImage, .Ratio = 1.0f},
+					{.Type = vk::DescriptorType::eUniformTexelBuffer, .Ratio = 1.0f},
+					{.Type = vk::DescriptorType::eStorageTexelBuffer, .Ratio = 1.0f},
+					{.Type = vk::DescriptorType::eUniformBuffer, .Ratio = 2.0f},
+					{.Type = vk::DescriptorType::eStorageBuffer, .Ratio = 2.0f},
+					{.Type = vk::DescriptorType::eUniformBufferDynamic, .Ratio = 1.0f},
+					{.Type = vk::DescriptorType::eStorageBufferDynamic, .Ratio = 1.0f},
+					{.Type = vk::DescriptorType::eInputAttachment, .Ratio = 0.5f}};
 		}
 	}
 
@@ -36,24 +38,24 @@ namespace Mixture::Vulkan
 			m_Device->GetHandle().destroyDescriptorPool(m_CurrentPool);
 	}
 
-	vk::DescriptorPool DescriptorAllocator::CreatePool(uint32_t count, vk::DescriptorPoolCreateFlags flags)
+	auto DescriptorAllocator::CreatePool(uint32_t count, vk::DescriptorPoolCreateFlags flags) -> vk::DescriptorPool
 	{
 		std::vector<vk::DescriptorPoolSize> sizes;
 		sizes.reserve(m_Ratios.size());
 
 		for (auto& ratio : m_Ratios)
-			sizes.push_back({ratio.Type, uint32_t(ratio.Ratio * count)});
+			sizes.emplace_back(ratio.Type, static_cast<uint32_t>(ratio.Ratio * count));
 
 		vk::DescriptorPoolCreateInfo poolInfo;
 		poolInfo.flags = flags;
 		poolInfo.maxSets = count;
-		poolInfo.poolSizeCount = (uint32_t)sizes.size();
+		poolInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
 		poolInfo.pPoolSizes = sizes.data();
 
 		return m_Device->GetHandle().createDescriptorPool(poolInfo);
 	}
 
-	vk::DescriptorPool DescriptorAllocator::GetPool()
+	auto DescriptorAllocator::GetPool() -> vk::DescriptorPool
 	{
 		// If we have a fresh pool available, use it
 		if (m_FreePools.size() > 0)
@@ -67,7 +69,7 @@ namespace Mixture::Vulkan
 		return CreatePool(m_SetsPerPool, {});
 	}
 
-	bool DescriptorAllocator::Allocate(vk::DescriptorSetLayout layout, vk::DescriptorSet& outSet)
+	auto DescriptorAllocator::Allocate(vk::DescriptorSetLayout layout, vk::DescriptorSet& outSet) -> bool
 	{
 		if (!m_CurrentPool)
 			m_CurrentPool = GetPool();
@@ -120,8 +122,8 @@ namespace Mixture::Vulkan
 	DescriptorAllocators::DescriptorAllocators(Device& device, uint32_t count, uint32_t maxSets, Vector<PoolSizeRatio> poolRatios)
 	{
 		m_Allocators.resize(count);
-		for (int i = 0; i < count; i++)
-			m_Allocators[i] = CreateScope<DescriptorAllocator>(device, maxSets, poolRatios);
+		for (auto& allocator : m_Allocators)
+			allocator = CreateScope<DescriptorAllocator>(device, maxSets, poolRatios);
 	}
 
 	DescriptorAllocators::~DescriptorAllocators()

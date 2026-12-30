@@ -9,7 +9,7 @@ namespace Mixture::Metal
 {
 	static Context* s_Instance = nullptr;
 
-	Context& Context::Get()
+	auto Context::Get() -> Context&
 	{
 		if (!s_Instance)
 			throw std::logic_error("No Metal context exists");
@@ -47,7 +47,7 @@ namespace Mixture::Metal
 		s_Instance = nullptr;
 	}
 
-	RHI::IGraphicsDevice& Context::GetDevice() const
+	auto Context::GetDevice() const -> RHI::IGraphicsDevice&
 	{
 		return *m_Device;
 	}
@@ -115,7 +115,7 @@ namespace Mixture::Metal
         return m_Swapchain->AcquireNextTexture();
     }
 
-    Scope<RHI::ICommandList> Context::CreateList()
+    auto Context::CreateList() -> Scope<RHI::ICommandList>
     {
         return CreateScope<CommandList>(*m_Recording.get());
     }
@@ -229,12 +229,12 @@ namespace Mixture::Metal
         m_FramePool.reset();
     }
 
-	uint32_t Context::GetSwapchainWidth() const
+	auto Context::GetSwapchainWidth() const -> uint32_t
 	{
 		return m_Swapchain ? m_Swapchain->GetWidth() : 0;
 	}
 
-	uint32_t Context::GetSwapchainHeight() const
+	auto Context::GetSwapchainHeight() const -> uint32_t
 	{
 		return m_Swapchain ? m_Swapchain->GetHeight() : 0;
 	}

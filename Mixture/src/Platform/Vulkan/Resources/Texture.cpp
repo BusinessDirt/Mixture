@@ -102,7 +102,7 @@ namespace Mixture::Vulkan
 
 	Texture::Texture(Ref<Device> device, vk::Format format, vk::Image image, vk::ImageView imageView,
 					 uint32_t width, uint32_t height)
-		: m_Device(std::move(device)), m_Format(EnumMapper::MapFormat(format)), m_Image(image), m_ImageView(imageView), m_Width(width), m_Height(height), m_OwnsImage(false)
+		: m_Device(std::move(device)), m_Format(EnumMapper::MapFormat(format)), m_Image(image), m_ImageView(imageView), m_Width(width), m_Height(height)
 	{
 		if (!m_Device || !m_Image || !m_ImageView || width == 0 || height == 0)
 			throw std::invalid_argument("Swapchain texture wrapper requires valid device, image, view, and dimensions");
@@ -224,7 +224,7 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	vk::DescriptorImageInfo Texture::GetDescriptorInfo() const
+	auto Texture::GetDescriptorInfo() const -> vk::DescriptorImageInfo
 	{
 		vk::DescriptorImageInfo info;
 		info.imageLayout = RHI::HasUsage(m_Usage, RHI::TextureUsage::Storage)

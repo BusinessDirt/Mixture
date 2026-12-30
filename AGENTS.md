@@ -46,3 +46,15 @@ For rendering changes follow [graphics checks](Tests/GRAPHICS.md). Distinguish C
 - Use the [PR template](.github/pull_request_template.md). Summarize behavior, affected platforms, validation and remaining risks. Link relevant issues and include measured benchmarks for performance changes. Resolve Graphify and other review threads only after checking the finding against the pushed revision and verifying the resolution.
 - Opening a PR triggers quick checks and native tests on all three platforms. Later pushes do not rerun them automatically. Do not manually dispatch CI unless requested. Follow the [build guide](.github/BUILD.md) to verify the current revision, actual job steps and XML artifacts. A neutral Graphify result or excluded platform provides no native test evidence.
 - Preserve the required check names `Build on ubuntu-latest`, `Build on windows-latest` and `Build on macos-latest` independently of pinned runner versions. Keep manual quick, tests and full scopes available.
+
+# C++ Modernization & Maintenance Rules
+
+## Build & Verification
+- Use the existing Premake configuration. Generate projects with `python3 Scripts/python/Setup.py setup --yes` when needed. Run `vendor/premake/bin/premake5 compdb` to export Mixture Release commands to `build/compile_commands.json`. Refresh it when build flags or source files change.
+- After every batch of changes, build with `python3 Scripts/python/BuildNative.py Tests` and run the full suite with `python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml`. Never leave the build broken.
+
+## Modernization Workflow
+1. **Tool-First Pass:** Always run `run-clang-tidy -p build -checks='-*,modernize-*' -fix` on the target directory first to apply deterministic AST rewrites.
+2. **Manual Edge Cases:** Inspect remaining `clang-tidy` warnings and manually refactor complex ownership (raw `new`/`delete` -> `std::unique_ptr`), C-style arrays (`std::array`/`std::span`), or legacy macros.
+3. **Scope Discipline:** Modify one module or directory at a time. Keep commits/diffs focused on a single modernization theme.
+4. **ABI & Behavior:** Do not alter public API signatures unless explicitly requested. Preserve existing runtime behavior.

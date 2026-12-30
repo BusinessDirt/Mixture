@@ -3,6 +3,8 @@
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Render/PipelineCache.hpp"
 
+#include <mutex>
+
 namespace Mixture
 {
 	RHI::IGraphicsDevice* ShaderLibrary::s_Device = nullptr;
@@ -12,7 +14,7 @@ namespace Mixture
 
 	void ShaderLibrary::Init(RHI::IGraphicsDevice& device)
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		if (s_Device == &device)
 			return;
 
@@ -22,13 +24,13 @@ namespace Mixture
 		AssetManager::Get().SetUploader(AssetType::Shader, Prepare);
 	}
 
-	AssetManager::CommitUpload ShaderLibrary::Prepare(const Ref<IAsset>& candidate)
+	auto ShaderLibrary::Prepare(const Ref<IAsset>& candidate) -> AssetManager::CommitUpload
 	{
 		auto asset = std::dynamic_pointer_cast<ShaderAsset>(candidate);
 		if (!asset || !asset->IsValid())
 			return {};
 		const auto id = asset->GetID();
-		std::lock_guard lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		if (!s_Device)
 			return {};
 		const uint64_t version = s_Versions[id] + 1;
@@ -37,7 +39,7 @@ namespace Mixture
 		{
 			if (key.AssetID != id)
 				continue;
-			RHI::ShaderIdentity identity{static_cast<uint64_t>(id), version, key.Stage, key.Material};
+			RHI::ShaderIdentity identity{.StableID = static_cast<uint64_t>(id), .Version = version, .Stage = key.Stage, .Material = key.Material};
             const auto* variant = asset->Variant(key.Material);
             if (!variant)
                 return {};
@@ -51,7 +53,7 @@ namespace Mixture
 		auto pipelines = PipelineCache::PrepareReplacement(static_cast<uint64_t>(id),
 														   [&](RHI::ShaderIdentity identity) -> RHI::IShader*
 														   {
-															   ShaderCacheKey key{UUID(identity.StableID), identity.Stage, identity.Material};
+															   ShaderCacheKey key{.AssetID = UUID(identity.StableID), .Stage = identity.Stage, .Material = identity.Material};
 															   auto& source = key.AssetID == id ? stages : s_Cache;
 															   auto it = source.find(key);
 															   return it == source.end() ? nullptr : it->second.get();
@@ -59,9 +61,9 @@ namespace Mixture
 		if (!pipelines)
 			return {};
 
-		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]
+		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]() -> void
 		{
-			std::lock_guard lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			pipelines();
 			for (const auto& [key, shader] : stages)
 				s_Cache.at(key) = shader;
@@ -74,7 +76,7 @@ namespace Mixture
 	{
 		AssetManager::Get().SetUploader(AssetType::Shader, {});
 		{
-			std::lock_guard lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			s_Cache.clear();
 			s_Versions.clear();
 			s_Device = nullptr;
@@ -83,28 +85,28 @@ namespace Mixture
 		PipelineCache::Clear();
 	}
 
-	bool ShaderLibrary::IsInitialized()
+	auto ShaderLibrary::IsInitialized() -> bool
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		return s_Device != nullptr;
 	}
 
-	RHI::IShader* ShaderLibrary::GetShader(AssetHandle handle, RHI::ShaderStage stage)
+	auto ShaderLibrary::GetShader(AssetHandle handle, RHI::ShaderStage stage) -> RHI::IShader*
 	{
 		return AcquireShader(handle, stage).get();
 	}
 
-	Ref<RHI::IShader> ShaderLibrary::AcquireShader(AssetHandle handle, RHI::ShaderStage stage, RHI::MaterialMode mode)
+	auto ShaderLibrary::AcquireShader(AssetHandle handle, RHI::ShaderStage stage, RHI::MaterialMode mode) -> Ref<RHI::IShader>
 	{
 		if (!handle)
 			return nullptr;
 
-		ShaderCacheKey key = {handle.ID, stage, mode};
+		ShaderCacheKey key = {.AssetID = handle.ID, .Stage = stage, .Material = mode};
 		uint64_t version = 0;
 		RHI::IGraphicsDevice* device = nullptr;
 
 		{
-			std::lock_guard<std::mutex> lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			version = s_Versions.try_emplace(handle.ID, 1).first->second;
 			auto it = s_Cache.find(key);
 			if (it != s_Cache.end())
@@ -119,7 +121,7 @@ namespace Mixture
 		auto shaderAsset = AssetManager::Get().GetResource<ShaderAsset>(handle);
 		if (const auto* variant = shaderAsset ? shaderAsset->Variant(mode) : nullptr; variant && variant->IsValid())
 		{
-			const RHI::ShaderIdentity identity{static_cast<uint64_t>(handle.ID), version, stage, mode};
+			const RHI::ShaderIdentity identity{.StableID = static_cast<uint64_t>(handle.ID), .Version = version, .Stage = stage, .Material = mode};
 			auto shader = device->CreateShader(
 				variant->GetBufferPointer(), variant->GetBufferSize(), stage, identity,
 				variant->GetReflectionData());
@@ -129,7 +131,7 @@ namespace Mixture
 			Ref<RHI::IShader> result;
 			bool versionChanged = false;
 			{
-				std::lock_guard<std::mutex> lock(s_Mutex);
+				std::scoped_lock lock(s_Mutex);
 				versionChanged = s_Versions[handle.ID] != version;
 				if (!versionChanged)
 				{
@@ -155,7 +157,7 @@ namespace Mixture
 			return;
 
 		{
-			std::lock_guard<std::mutex> lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			uint64_t& version = s_Versions[handle.ID];
 			if (version == 0)
 				version = 1;
@@ -179,7 +181,7 @@ namespace Mixture
 	void ShaderLibrary::Clear()
 	{
 		{
-			std::lock_guard<std::mutex> lock(s_Mutex);
+			std::scoped_lock lock(s_Mutex);
 			s_Cache.clear();
 			s_Versions.clear();
 		}

@@ -6,7 +6,7 @@
 
 namespace Mixture
 {
-	Ref<IAsset> ShaderSerializer::Load(const Vector<char>& data, const AssetMetadata& metadata)
+	auto ShaderSerializer::Load(const Vector<char>& data, const AssetMetadata& metadata) -> Ref<IAsset>
 	{
 		if (data.empty())
 			return nullptr;

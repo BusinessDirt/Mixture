@@ -82,3 +82,5 @@ group "Test"
 group ""
 
 include "Editor/premake5.lua"
+
+include "Scripts/CompileCommands.lua"

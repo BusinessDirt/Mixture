@@ -27,12 +27,12 @@ namespace Mixture
 		m_FrameActive = true;
 		m_FrameAllocations = 0;
 
-		auto prepareCache = [frameIndex](auto& cache)
+		auto prepareCache = [frameIndex](auto& cache) -> void
 		{
 			for (auto bucket = cache.begin(); bucket != cache.end();)
 			{
 				auto& entries = bucket->second;
-				std::erase_if(entries, [frameIndex](const auto& entry)
+				std::erase_if(entries, [frameIndex](const auto& entry) -> bool
 							  { return entry.FrameIndex == frameIndex && !entry.UsedInLastFrame; });
 
 				for (auto& entry : entries)
@@ -52,12 +52,12 @@ namespace Mixture
 		prepareCache(m_BufferCache);
 	}
 
-	Ref<RHI::ITexture> RenderGraphResourceCache::GetOrCreateTexture(const RHI::TextureDesc& desc)
+	auto RenderGraphResourceCache::GetOrCreateTexture(const RHI::TextureDesc& desc) -> Ref<RHI::ITexture>
 	{
 		if (!m_FrameActive)
 			return nullptr;
 
-		TextureKey key{desc.Width, desc.Height, desc.PixelFormat, desc.InitialState, desc.Usage, desc.Samples};
+		TextureKey key{.Width = desc.Width, .Height = desc.Height, .PixelFormat = desc.PixelFormat, .InitialState = desc.InitialState, .Usage = desc.Usage, .Samples = desc.Samples};
 		auto& entries = m_TextureCache[key];
 		for (auto& entry : entries)
 		{
@@ -73,17 +73,17 @@ namespace Mixture
 		if (texture)
 		{
 			++m_FrameAllocations;
-			entries.push_back({texture, m_CurrentFrameIndex, true});
+			entries.push_back({.ResourceRef = texture, .FrameIndex = m_CurrentFrameIndex, .UsedInLastFrame = true});
 		}
 		return texture;
 	}
 
-	Ref<RHI::IBuffer> RenderGraphResourceCache::GetOrCreateBuffer(const RHI::BufferDesc& desc)
+	auto RenderGraphResourceCache::GetOrCreateBuffer(const RHI::BufferDesc& desc) -> Ref<RHI::IBuffer>
 	{
 		if (!m_FrameActive)
 			return nullptr;
 
-		BufferKey key{desc.Size, desc.Usage};
+		BufferKey key{.Size = desc.Size, .Usage = desc.Usage};
 		auto& entries = m_BufferCache[key];
 		for (auto& entry : entries)
 		{
@@ -99,7 +99,7 @@ namespace Mixture
 		if (buffer)
 		{
 			++m_FrameAllocations;
-			entries.push_back({buffer, m_CurrentFrameIndex, true});
+			entries.push_back({.ResourceRef = buffer, .FrameIndex = m_CurrentFrameIndex, .UsedInLastFrame = true});
 		}
 		return buffer;
 	}

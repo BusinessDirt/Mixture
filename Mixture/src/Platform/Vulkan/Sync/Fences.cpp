@@ -10,25 +10,25 @@ namespace Mixture::Vulkan
 		vk::FenceCreateInfo fenceInfo(flags);
 
 		m_Handles.resize(count);
-		for (int i = 0; i < count; i++)
-			m_Handles[i] = m_Device->GetHandle().createFence(fenceInfo);
+		for (auto& handle : m_Handles)
+			handle = m_Device->GetHandle().createFence(fenceInfo);
 	}
 
 	Fences::~Fences()
 	{
-		for (int i = 0; i < m_Handles.size(); i++)
+		for (const auto handle : m_Handles)
 		{
-			if (m_Handles[i])
-				m_Device->GetHandle().destroyFence(m_Handles[i]);
+			if (handle)
+				m_Device->GetHandle().destroyFence(handle);
 		}
 	}
 
-	vk::Result Fences::Wait(uint32_t index)
+	auto Fences::Wait(uint32_t index) -> vk::Result
 	{
 		return m_Device->GetHandle().waitForFences(1, &m_Handles[index], VK_TRUE, UINT64_MAX);
 	}
 
-	vk::Result Fences::Reset(uint32_t index)
+	auto Fences::Reset(uint32_t index) -> vk::Result
 	{
 		return m_Device->GetHandle().resetFences(1, &m_Handles[index]);
 	}

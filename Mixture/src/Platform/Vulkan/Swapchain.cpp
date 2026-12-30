@@ -3,6 +3,7 @@
 
 #include "Platform/Vulkan/Resources/Texture.hpp"
 
+#include <array>
 #include <stdexcept>
 
 namespace Mixture::Vulkan
@@ -58,7 +59,7 @@ namespace Mixture::Vulkan
 		CreateImageViews();
 	}
 
-	bool Swapchain::AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore, bool& suboptimal)
+	auto Swapchain::AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore, bool& suboptimal) -> bool
 	{
 		// Time out: UINT64_MAX (Wait forever)
 		vk::Result result = m_Device->GetHandle().acquireNextImageKHR(
@@ -75,15 +76,14 @@ namespace Mixture::Vulkan
 		return true;
 	}
 
-	bool Swapchain::Present(uint32_t imageIndex, vk::Semaphore waitSemaphore, vk::Queue presentQueue)
+	auto Swapchain::Present(uint32_t imageIndex, vk::Semaphore waitSemaphore, vk::Queue presentQueue) -> bool
 	{
 		vk::PresentInfoKHR presentInfo;
 		presentInfo.waitSemaphoreCount = 1;
 		presentInfo.pWaitSemaphores = &waitSemaphore;
 
-		vk::SwapchainKHR swapChains[] = {m_Swapchain};
 		presentInfo.swapchainCount = 1;
-		presentInfo.pSwapchains = swapChains;
+		presentInfo.pSwapchains = &m_Swapchain;
 		presentInfo.pImageIndices = &imageIndex;
 
 		vk::Result result;
@@ -145,12 +145,12 @@ namespace Mixture::Vulkan
 		createInfo.imageArrayLayers = 1;								  // Always 1 unless VR (stereoscopic)
 		createInfo.imageUsage = vk::ImageUsageFlagBits::eColorAttachment; // We render directly to it
 		const auto queueFamilies = m_PhysicalDevice->GetQueueFamilies();
-		const uint32_t sharingFamilies[] = {*queueFamilies.Graphics, *queueFamilies.Present};
+		const std::array sharingFamilies{*queueFamilies.Graphics, *queueFamilies.Present};
 		if (queueFamilies.Graphics != queueFamilies.Present)
 		{
 			createInfo.imageSharingMode = vk::SharingMode::eConcurrent;
-			createInfo.queueFamilyIndexCount = 2;
-			createInfo.pQueueFamilyIndices = sharingFamilies;
+			createInfo.queueFamilyIndexCount = static_cast<uint32_t>(sharingFamilies.size());
+			createInfo.pQueueFamilyIndices = sharingFamilies.data();
 		}
 		else
 		{
@@ -215,7 +215,7 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	vk::SurfaceFormatKHR Swapchain::ChooseSwapSurfaceFormat(const Vector<vk::SurfaceFormatKHR>& availableFormats)
+	auto Swapchain::ChooseSwapSurfaceFormat(const Vector<vk::SurfaceFormatKHR>& availableFormats) -> vk::SurfaceFormatKHR
 	{
 		// Prefer SRGB (Standard colors) with BGRA or RGBA
 		for (const auto& availableFormat : availableFormats)
@@ -231,7 +231,7 @@ namespace Mixture::Vulkan
 		return availableFormats[0];
 	}
 
-	vk::PresentModeKHR Swapchain::ChooseSwapPresentMode(const Vector<vk::PresentModeKHR>& availablePresentModes)
+	auto Swapchain::ChooseSwapPresentMode(const Vector<vk::PresentModeKHR>& availablePresentModes) -> vk::PresentModeKHR
 	{
 		// Prefer Mailbox (Triple Buffering, Low Latency, No Tearing)
 		for (const auto& availablePresentMode : availablePresentModes)
@@ -246,8 +246,8 @@ namespace Mixture::Vulkan
 		return vk::PresentModeKHR::eFifo;
 	}
 
-	vk::Extent2D Swapchain::ChooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities,
-											 uint32_t width, uint32_t height)
+	auto Swapchain::ChooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities,
+											 uint32_t width, uint32_t height) -> vk::Extent2D
 	{
 		if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
 			return capabilities.currentExtent;

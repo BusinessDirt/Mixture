@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <stdexcept>
 #include <cstring>
+#include <utility>
 
 namespace Mixture::Vulkan
 {
@@ -116,7 +117,7 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	vk::PipelineShaderStageCreateInfo Shader::CreateInfo()
+	auto Shader::CreateInfo() -> vk::PipelineShaderStageCreateInfo
 	{
 		vk::ShaderStageFlagBits vkStage = EnumMapper::MapShaderStage(m_Stage);
 		vk::PipelineShaderStageCreateInfo createInfo;

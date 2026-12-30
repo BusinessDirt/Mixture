@@ -17,6 +17,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace Mixture
 {
@@ -31,7 +33,7 @@ namespace Mixture
 			{
 				BeforeValue();
 				m_Output << '{';
-				m_Contexts.push_back({Type::Object});
+				m_Contexts.push_back({.ContainerType = Type::Object});
 			}
 
 			void EndObject()
@@ -43,7 +45,7 @@ namespace Mixture
 			{
 				BeforeValue();
 				m_Output << '[';
-				m_Contexts.push_back({Type::Array});
+				m_Contexts.push_back({.ContainerType = Type::Array});
 			}
 
 			void EndArray()
@@ -120,7 +122,7 @@ namespace Mixture
 
 			void WriteString(std::string_view value)
 			{
-				static constexpr char HexDigits[] = "0123456789abcdef";
+				static constexpr std::string_view HexDigits = "0123456789abcdef";
 				m_Output << '"';
 				for (const unsigned char character : value)
 				{
@@ -171,7 +173,7 @@ namespace Mixture
 		std::unordered_set<RGResourceHandle::IDType> requiredResources;
 		Vector<bool> livePasses(passes.size(), false);
 
-		auto isImported = [&](RGResourceHandle handle)
+		auto isImported = [&](RGResourceHandle handle) -> bool
 		{
 			if (!handle.IsValid() || handle.ID >= resources.size())
 				return false;
@@ -179,7 +181,7 @@ namespace Mixture
 			return type == RGResourceType::ImportedTexture || type == RGResourceType::ImportedBuffer;
 		};
 
-		auto isRequired = [&](RGResourceHandle handle)
+		auto isRequired = [&](RGResourceHandle handle) -> bool
 		{
 			return handle.IsValid() && requiredResources.contains(handle.ID);
 		};
@@ -243,7 +245,7 @@ namespace Mixture
 		passes = std::move(culledPasses);
 	}
 
-	bool RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions)
+	auto RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions) -> bool
 	{
 		const size_t passCount = passes.size();
         if (submissions)
@@ -261,7 +263,7 @@ namespace Mixture
 		std::unordered_map<RGResourceHandle::IDType, size_t> lastWriters;
 		std::unordered_map<RGResourceHandle::IDType, Vector<size_t>> readersSinceLastWrite;
 
-		auto addDependency = [&](size_t before, size_t after)
+		auto addDependency = [&](size_t before, size_t after) -> void
 		{
 			if (before == after)
 				return;
@@ -273,7 +275,7 @@ namespace Mixture
 			}
 		};
 
-		auto registerRead = [&](RGResourceHandle handle, size_t passIndex)
+		auto registerRead = [&](RGResourceHandle handle, size_t passIndex) -> void
 		{
 			const auto writer = lastWriters.find(handle.ID);
 			if (writer != lastWriters.end())
@@ -283,13 +285,13 @@ namespace Mixture
 			}
 
 			auto& readers = readersSinceLastWrite[handle.ID];
-			if (std::find(readers.begin(), readers.end(), passIndex) == readers.end())
+			if (std::ranges::find(readers, passIndex) == readers.end())
 			{
 				readers.push_back(passIndex);
 			}
 		};
 
-		auto registerWrite = [&](RGResourceHandle handle, size_t passIndex)
+		auto registerWrite = [&](RGResourceHandle handle, size_t passIndex) -> void
 		{
 			const auto writer = lastWriters.find(handle.ID);
 			if (writer != lastWriters.end())
@@ -329,7 +331,7 @@ namespace Mixture
 
 		// Always choose the earliest declared ready pass. This keeps independent
 		// passes stable while still honoring every resource dependency.
-		std::priority_queue<size_t, Vector<size_t>, std::greater<size_t>> readyPasses;
+		std::priority_queue<size_t, Vector<size_t>, std::greater<>> readyPasses;
 		for (size_t passIndex = 0; passIndex < passCount; ++passIndex)
 		{
 			if (inDegree[passIndex] == 0)
@@ -387,7 +389,7 @@ namespace Mixture
 			resource.LastPassIndex = -1;
 		}
 
-		auto updateResource = [&](RGResourceHandle handle, int32_t passIndex)
+		auto updateResource = [&](RGResourceHandle handle, int32_t passIndex) -> void
 		{
 			if (!handle.IsValid() || handle.ID >= resources.size())
 				return;
@@ -398,7 +400,7 @@ namespace Mixture
 			resource.LastPassIndex = passIndex;
 		};
 
-		for (int32_t passIndex = 0; passIndex < static_cast<int32_t>(passes.size()); ++passIndex)
+		for (int32_t passIndex = 0; std::cmp_less(passIndex, passes.size()); ++passIndex)
 		{
 			const auto& pass = passes[passIndex];
 			for (const auto handle : pass.Reads)
@@ -437,7 +439,7 @@ namespace Mixture
 		// Compare exact, length-prefixed compiler inputs. Render targets,
 		// clear values and execution closures come from this frame.
 		m_Key.clear();
-		auto append = [this](auto value)
+		auto append = [this](auto value) -> void
 		{ m_Key.push_back(static_cast<uint64_t>(value)); };
 		append(queues.Graphics);
         append(queues.Compute);
@@ -497,7 +499,7 @@ namespace Mixture
 			CompiledLayout next;
 			next.Key = m_Key;
 			for (const auto& pass : passes)
-				next.Passes.push_back({pass.RecordingIndex, pass.Barriers});
+				next.Passes.push_back({.RecordingIndex = pass.RecordingIndex, .Barriers = pass.Barriers});
 			for (const auto& node : m_Plan.Resources)
 				next.Lifetimes.emplace_back(node.FirstPassIndex, node.LastPassIndex);
 			next.Releases = m_Plan.Releases;
@@ -713,7 +715,7 @@ namespace Mixture
 				uint32_t height = renderingInfo.RenderAreaHeight;
 
 				cmdList->BeginRendering(renderingInfo);
-				cmdList->SetViewport(0, 0, (float)width, (float)height);
+				cmdList->SetViewport(0, 0, static_cast<float>(width), static_cast<float>(height));
 				cmdList->SetScissor(0, 0, width, height);
 
 				pass.Execute(m_Registry, cmdList); // Draw commands happen here
@@ -870,14 +872,14 @@ namespace Mixture
         return tokens;
     }
 
-    RGResourceHandle RenderGraph::ImportResource(const std::string& name, const RHI::FrameLease& frame)
+    auto RenderGraph::ImportResource(const std::string& name, const RHI::FrameLease& frame) -> RGResourceHandle
     {
         const auto handle = ImportResource(name, frame.Image());
         m_Plan.Resources.at(handle.ID).TextureDesc.InitialState = RHI::ResourceState::RenderTarget;
         return handle;
     }
 
-    RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource)
+    auto RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource) -> RGResourceHandle
 	{
 		if (m_ResourceLookup.contains(name))
 			throw std::invalid_argument("Render graph resource name already exists: " + name);
@@ -906,7 +908,7 @@ namespace Mixture
 		return handle;
 	}
 
-	RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::IBuffer* resource)
+	auto RenderGraph::ImportResource(const std::string& name, RHI::IBuffer* resource) -> RGResourceHandle
 	{
 		if (m_ResourceLookup.contains(name))
 			throw std::invalid_argument("Render graph resource name already exists: " + name);
@@ -932,7 +934,7 @@ namespace Mixture
 		return handle;
 	}
 
-	RGResourceHandle RenderGraph::CreateResource(const std::string& name, const RHI::TextureDesc& desc)
+	auto RenderGraph::CreateResource(const std::string& name, const RHI::TextureDesc& desc) -> RGResourceHandle
 	{
 		if (m_ResourceLookup.contains(name))
 			throw std::invalid_argument("Render graph resource name already exists: " + name);
@@ -950,7 +952,7 @@ namespace Mixture
 		return handle;
 	}
 
-	RGResourceHandle RenderGraph::CreateResource(const std::string& name, const RHI::BufferDesc& desc)
+	auto RenderGraph::CreateResource(const std::string& name, const RHI::BufferDesc& desc) -> RGResourceHandle
 	{
 		if (m_ResourceLookup.contains(name))
 			throw std::invalid_argument("Render graph resource name already exists: " + name);
@@ -980,7 +982,7 @@ namespace Mixture
 		m_Aliases.clear();
 	}
 
-	RGResourceHandle RenderGraph::GetResource(const std::string& name) const
+	auto RenderGraph::GetResource(const std::string& name) const -> RGResourceHandle
 	{
 		std::string current = name;
 		auto aliasIt = m_Aliases.find(current);
@@ -998,10 +1000,10 @@ namespace Mixture
 			return resource->second;
 
 		OPAL_ERROR("Core/RenderGraph", "Resource not found: %s", name.c_str());
-		return RGResourceHandle();
+		return {};
 	}
 
-	const RHI::TextureDesc& RenderGraph::GetTextureDesc(RGResourceHandle handle) const
+	auto RenderGraph::GetTextureDesc(RGResourceHandle handle) const -> const RHI::TextureDesc&
 	{
 		if (!handle.IsValid() || handle.ID >= m_Plan.Resources.size())
 			throw std::out_of_range("Invalid render-graph texture handle");
@@ -1011,7 +1013,7 @@ namespace Mixture
 		return m_Plan.Resources[handle.ID].TextureDesc;
 	}
 
-	const RHI::BufferDesc& RenderGraph::GetBufferDesc(RGResourceHandle handle) const
+	auto RenderGraph::GetBufferDesc(RGResourceHandle handle) const -> const RHI::BufferDesc&
 	{
 		if (!handle.IsValid() || handle.ID >= m_Plan.Resources.size())
 			throw std::out_of_range("Invalid render-graph buffer handle");
@@ -1021,7 +1023,7 @@ namespace Mixture
 		return m_Plan.Resources[handle.ID].BufferDesc;
 	}
 
-	const RGResourceNode& RenderGraph::GetResourceNode(RGResourceHandle handle) const
+	auto RenderGraph::GetResourceNode(RGResourceHandle handle) const -> const RGResourceNode&
 	{
 		if (!handle.IsValid() || handle.ID >= m_Plan.Resources.size())
 			throw std::out_of_range("Invalid render-graph resource handle");
@@ -1038,7 +1040,7 @@ namespace Mixture
 		node.TextureDesc.Usage |= usage;
 	}
 
-	RGResourceHandle RenderGraph::NextResourceHandle() const
+	auto RenderGraph::NextResourceHandle() const -> RGResourceHandle
 	{
 		const RGResourceHandle handle = RGResourceHandle::FromIndex(m_Plan.Resources.size());
 		if (!handle.IsValid())
@@ -1046,7 +1048,7 @@ namespace Mixture
 		return handle;
 	}
 
-	bool RenderGraph::DumpDiagnostics(const std::filesystem::path& outputPath) const
+	auto RenderGraph::DumpDiagnostics(const std::filesystem::path& outputPath) const -> bool
 	{
 		std::error_code error;
 		const auto parentPath = outputPath.parent_path();

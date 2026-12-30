@@ -4,7 +4,7 @@
 
 namespace Mixture::Metal
 {
-	MTL::PixelFormat EnumMapper::MapFormat(RHI::Format format)
+	auto EnumMapper::MapFormat(RHI::Format format) -> MTL::PixelFormat
 	{
 		switch (format)
 		{
@@ -45,7 +45,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	RHI::Format EnumMapper::MapFormat(MTL::PixelFormat format)
+	auto EnumMapper::MapFormat(MTL::PixelFormat format) -> RHI::Format
 	{
 		switch (format)
 		{
@@ -86,7 +86,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::PrimitiveType EnumMapper::MapTopology(RHI::PrimitiveTopology topology)
+	auto EnumMapper::MapTopology(RHI::PrimitiveTopology topology) -> MTL::PrimitiveType
 	{
 		switch (topology)
 		{
@@ -103,7 +103,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::CullMode EnumMapper::MapCullMode(RHI::CullMode mode)
+	auto EnumMapper::MapCullMode(RHI::CullMode mode) -> MTL::CullMode
 	{
 		switch (mode)
 		{
@@ -118,7 +118,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::CompareFunction EnumMapper::MapCompareOp(RHI::CompareOp op)
+	auto EnumMapper::MapCompareOp(RHI::CompareOp op) -> MTL::CompareFunction
 	{
 		switch (op)
 		{
@@ -143,7 +143,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::LoadAction EnumMapper::MapLoadOp(RHI::LoadOp op)
+	auto EnumMapper::MapLoadOp(RHI::LoadOp op) -> MTL::LoadAction
 	{
 		switch (op)
 		{
@@ -158,7 +158,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::StoreAction EnumMapper::MapStoreOp(RHI::StoreOp op)
+	auto EnumMapper::MapStoreOp(RHI::StoreOp op) -> MTL::StoreAction
 	{
 		switch (op)
 		{
@@ -171,7 +171,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::BlendOperation EnumMapper::MapBlendOp(RHI::BlendOp op)
+	auto EnumMapper::MapBlendOp(RHI::BlendOp op) -> MTL::BlendOperation
 	{
 		switch (op)
 		{
@@ -190,7 +190,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::BlendFactor EnumMapper::MapBlendFactor(RHI::BlendFactor factor)
+	auto EnumMapper::MapBlendFactor(RHI::BlendFactor factor) -> MTL::BlendFactor
 	{
 		switch (factor)
 		{
@@ -221,7 +221,7 @@ namespace Mixture::Metal
 		}
 	}
 
-	MTL::Winding EnumMapper::MapFrontFace(RHI::FrontFace face)
+	auto EnumMapper::MapFrontFace(RHI::FrontFace face) -> MTL::Winding
 	{
 		switch (face)
 		{

@@ -1,7 +1,10 @@
 #include "mxpch.hpp"
 #include "Mixture/Core/Memory/PoolAllocator.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <limits>
+#include <memory>
 #include <new>
 
 namespace Mixture
@@ -27,24 +30,26 @@ namespace Mixture
 
 		// Allocate the big chunk
 		const size_t totalSize = m_BlockSize * m_BlockCount;
-		m_MemoryBlock = ::operator new(totalSize, std::align_val_t(m_Alignment));
-		m_Allocated.assign(m_BlockCount, false);
+		const auto alignment = std::align_val_t(m_Alignment);
+		const auto deallocate = [alignment](void* ptr) noexcept -> void
+		{
+		    ::operator delete(ptr, alignment);
+		};
+		std::unique_ptr<void, decltype(deallocate)> storage(::operator new(totalSize, alignment), deallocate);
+		m_MemoryBlock = storage.get();
 
 		Reset(); // Initialize free list
 		OPAL_INFO("Core/Memory", "Initialized PoolAllocator: {} blocks of {} bytes (Total: {}KB)",
 				  m_BlockCount, m_BlockSize, totalSize / 1024.0f);
+		storage.release(); // Transfer ownership only after initialization succeeds.
 	}
 
 	PoolAllocator::~PoolAllocator()
 	{
-		if (m_MemoryBlock)
-		{
-			::operator delete(m_MemoryBlock, std::align_val_t(m_Alignment));
-			m_MemoryBlock = nullptr;
-		}
+		::operator delete(m_MemoryBlock, std::align_val_t(m_Alignment));
 	}
 
-	void* PoolAllocator::Allocate()
+	auto PoolAllocator::Allocate() -> void*
 	{
 		if (!m_FreeList)
 		{
@@ -58,25 +63,25 @@ namespace Mixture
 		m_Allocated[index] = true;
 		m_UsedCount++;
 
-		return (void*)node;
+		return node;
 	}
 
-	bool PoolAllocator::IsAllocated(const void* ptr) const
+	auto PoolAllocator::IsAllocated(const void* ptr) const -> bool
 	{
 		if (!ptr || !m_MemoryBlock)
 			return false;
-		const uintptr_t start = reinterpret_cast<uintptr_t>(m_MemoryBlock);
-		const uintptr_t address = reinterpret_cast<uintptr_t>(ptr);
+		const auto start = reinterpret_cast<uintptr_t>(m_MemoryBlock);
+		const auto address = reinterpret_cast<uintptr_t>(ptr);
 		const size_t totalSize = m_BlockSize * m_BlockCount;
 		if (address < start || address - start >= totalSize)
 			return false;
-		const size_t offset = static_cast<size_t>(address - start);
+		const auto offset = static_cast<size_t>(address - start);
 		if (offset % m_BlockSize != 0)
 			return false;
 		return m_Allocated[offset / m_BlockSize];
 	}
 
-	bool PoolAllocator::Free(void* ptr)
+	auto PoolAllocator::Free(void* ptr) -> bool
 	{
 		if (!IsAllocated(ptr))
 		{
@@ -87,7 +92,7 @@ namespace Mixture
 		const size_t index = (reinterpret_cast<uintptr_t>(ptr) - reinterpret_cast<uintptr_t>(m_MemoryBlock)) / m_BlockSize;
 		m_Allocated[index] = false;
 
-		Node* node = (Node*)ptr;
+		auto* node = static_cast<Node*>(ptr);
 		node->Next = m_FreeList;
 		m_FreeList = node;
 		m_UsedCount--;
@@ -98,18 +103,18 @@ namespace Mixture
 	{
 		m_UsedCount = 0;
 		m_FreeList = nullptr;
-		std::fill(m_Allocated.begin(), m_Allocated.end(), false);
+		m_Allocated.assign(m_BlockCount, false);
 
 		// Reconstruct the linked list inside the memory block
-		uintptr_t current = (uintptr_t)m_MemoryBlock;
+		auto* current = static_cast<std::byte*>(m_MemoryBlock);
 		for (size_t i = 0; i < m_BlockCount; i++)
 		{
-			Node* node = (Node*)current;
+			auto* node = reinterpret_cast<Node*>(current);
 
 			if (i == m_BlockCount - 1)
 				node->Next = nullptr;
 			else
-				node->Next = (Node*)(current + m_BlockSize);
+				node->Next = reinterpret_cast<Node*>(current + m_BlockSize);
 
 			// If this is the first block, it's the head
 			if (i == 0)

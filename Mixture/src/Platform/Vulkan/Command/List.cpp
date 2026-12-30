@@ -439,10 +439,10 @@ namespace Mixture::Vulkan
             return;
         m_VertexBuffers[binding] = vkBuffer->GetHandle();
         Stats().RecordStateCall();
-        vk::Buffer buffers[] = {vkBuffer->GetHandle()};
-		vk::DeviceSize offsets[] = {0};
+		const vk::Buffer handle = vkBuffer->GetHandle();
+		constexpr vk::DeviceSize offset = 0;
 
-		m_CommandContext.graphicsCommandBuffer.bindVertexBuffers(binding, 1, buffers, offsets);
+		m_CommandContext.graphicsCommandBuffer.bindVertexBuffers(binding, 1, &handle, &offset);
 	}
 
 	void CommandList::BindIndexBuffer(RHI::IBuffer* buffer)
@@ -634,7 +634,7 @@ namespace Mixture::Vulkan
                                                   : Context::Get().GetCurrentDescriptorAllocator();
     }
 
-    bool CommandList::FlushDescriptors()
+    auto CommandList::FlushDescriptors() -> bool
 	{
 		if (m_CurrentPipeline->Material().Mode != RHI::MaterialMode::None && !m_MaterialSet)
             throw std::logic_error("Missing Vulkan material binding");

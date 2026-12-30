@@ -2,6 +2,7 @@
 #include "Mixture/Core/LayerStack.hpp"
 
 #include <algorithm>
+#include <ranges>
 #include <stdexcept>
 
 namespace Mixture
@@ -19,7 +20,7 @@ namespace Mixture
 		m_LayerInsertIndex = 0;
 	}
 
-	Layer& LayerStack::PushLayer(Scope<Layer> layer)
+	auto LayerStack::PushLayer(Scope<Layer> layer) -> Layer&
 	{
 		if (!layer)
 			throw std::invalid_argument("Cannot push a null layer");
@@ -31,7 +32,7 @@ namespace Mixture
 		return result;
 	}
 
-	Layer& LayerStack::PushOverlay(Scope<Layer> layer)
+	auto LayerStack::PushOverlay(Scope<Layer> layer) -> Layer&
 	{
 		if (!layer)
 			throw std::invalid_argument("Cannot push a null overlay");
@@ -48,26 +49,22 @@ namespace Mixture
 			return;
 		Vector<uint64_t> recipients;
 		recipients.reserve(m_Layers.size());
-		for (auto it = rbegin(); it != rend(); ++it)
-			recipients.push_back((*it)->m_Attachment);
+		for (const auto& layer : std::views::reverse(m_Layers))
+			recipients.push_back(layer->m_Attachment);
 
 		for (auto id : recipients)
 		{
 			if (event.Handled)
 				break;
-			auto current = std::find_if(begin(), end(),
-										[id](const auto& layer)
-										{ return layer->m_Attachment == id; });
+			const auto current = std::ranges::find(m_Layers, id, &Layer::m_Attachment);
 			if (current != end())
 				(*current)->OnEvent(event);
 		}
 	}
 
-	Scope<Layer> LayerStack::PopLayer(Layer* layer)
+	auto LayerStack::PopLayer(Layer* layer) -> Scope<Layer>
 	{
-		if (const auto it = std::find_if(m_Layers.begin(), m_Layers.end(),
-										 [layer](const Scope<Layer>& candidate)
-										 { return candidate.get() == layer; });
+		if (const auto it = std::ranges::find(m_Layers, layer, &Scope<Layer>::get);
 			it != m_Layers.end() && it < m_Layers.begin() + m_LayerInsertIndex)
 		{
 			layer->OnDetach();
@@ -79,11 +76,9 @@ namespace Mixture
 		return nullptr;
 	}
 
-	Scope<Layer> LayerStack::PopOverlay(Layer* layer)
+	auto LayerStack::PopOverlay(Layer* layer) -> Scope<Layer>
 	{
-		if (const auto it = std::find_if(m_Layers.begin(), m_Layers.end(),
-										 [layer](const Scope<Layer>& candidate)
-										 { return candidate.get() == layer; });
+		if (const auto it = std::ranges::find(m_Layers, layer, &Scope<Layer>::get);
 			it != m_Layers.end() && it >= m_Layers.begin() + m_LayerInsertIndex)
 		{
 			layer->OnDetach();

@@ -10,7 +10,7 @@
 
 namespace Mixture
 {
-	SceneView SceneView::Extract(Scene& scene, float aspect)
+	auto SceneView::Extract(Scene& scene, float aspect) -> SceneView
 	{
 		SceneView view;
 		// Compute ViewProjection matrix from active camera in scene
@@ -19,7 +19,7 @@ namespace Mixture
 		glm::vec3 cameraPosition(0.0f, 0.0f, 5.0f);
 		bool foundCamera = false;
 
-		scene.Each([&](flecs::entity e, const CameraComponent& camera, const TransformComponent& transform)
+		scene.Each([&](flecs::entity e, const CameraComponent& camera, const TransformComponent& transform) -> void
 				   {
             if (camera.Primary && !foundCamera)
             {
@@ -41,7 +41,7 @@ namespace Mixture
 		camData.Position = glm::vec4(cameraPosition.x, cameraPosition.y, cameraPosition.z, 0.0f);
 
 		auto& lightingData = view.Lighting;
-		scene.Each([&](flecs::entity, const LightComponent& light, const TransformComponent& transform)
+		scene.Each([&](flecs::entity, const LightComponent& light, const TransformComponent& transform) -> void
 				   {
             if (!light.Enabled || lightingData.Header.x >= MaxSceneLights) return;
 
@@ -52,10 +52,11 @@ namespace Mixture
             gpuLight.ColorIntensity = glm::vec4(light.Color, light.Intensity);
             gpuLight.SpotAngles = glm::vec4(glm::cos(glm::radians(light.SpotAngle)), 0.0f, 0.0f, 0.0f); });
 
-		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform)
+		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
             if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({ transform.GetTransform(), mesh.MaterialAsset->GetData(), mesh.MaterialAsset->GetAlbedoMaps() }); });
+                view.Draws.push_back({.Model = transform.GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
+                                      .AlbedoMaps = mesh.MaterialAsset->GetAlbedoMaps()}); });
 		return view;
 	}
 
@@ -70,7 +71,7 @@ namespace Mixture
 			m_Frames.resize(frameIndex + 1);
 		auto& frame = m_Frames[frameIndex];
 
-		auto update = [&](auto& buffer, auto& previous, const auto& current, const char* name)
+		auto update = [&](auto& buffer, auto& previous, const auto& current, const char* name) -> bool
 		{
 			if (buffer && std::memcmp(&previous, &current, sizeof(current)) == 0)
 				return true;
@@ -144,7 +145,7 @@ namespace Mixture
 				}
 				graph.Retain(uniform);
 			}
-			draws.push_back({draw.Model, uniform.get(), draw.AlbedoMaps, mode});
+			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .Mode = mode});
 		}
 		frame.Materials = std::move(used);
 		graph.Retain(vertices);
@@ -165,7 +166,7 @@ namespace Mixture
 
 		RGResourceHandle depthResource = graph.CreateResource(keepAlive ? "SceneDepth" + std::to_string(output.ID) : "SceneDepth", depthDesc);
 
-		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data)
+		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data) -> void
 									 {
                 builder.AllowParallelRecording();
                 RGAttachmentInfo colorInfo;

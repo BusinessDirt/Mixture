@@ -8,6 +8,8 @@
 #include "Mixture/Events/Event.hpp"
 #include "Mixture/Input/MouseCodes.hpp"
 
+#include <sstream>
+
 namespace Mixture
 {
 
@@ -31,7 +33,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "MouseMovedEvent: " << m_MouseX << ", " << m_MouseY;
 			return ss.str();
 		}
@@ -62,7 +64,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "MouseScrolledEvent: " << GetXOffset() << ", " << GetYOffset();
 			return ss.str();
 		}
@@ -101,7 +103,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "MouseButtonPressedEvent: " << m_Button;
 			return ss.str();
 		}
@@ -119,7 +121,7 @@ namespace Mixture
 
 		OPAL_NODISCARD std::string ToString() const override
 		{
-			std::stringstream ss;
+			std::ostringstream ss;
 			ss << "MouseButtonReleasedEvent: " << m_Button;
 			return ss.str();
 		}

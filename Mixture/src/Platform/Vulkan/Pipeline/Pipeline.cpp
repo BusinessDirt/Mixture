@@ -13,7 +13,7 @@ namespace Mixture::Vulkan
 {
 	namespace
 	{
-		vk::DescriptorType MapDescriptorType(ShaderReflectionData::ResourceType type)
+		auto MapDescriptorType(ShaderReflectionData::ResourceType type) -> vk::DescriptorType
 		{
 			switch (type)
 			{
@@ -33,8 +33,8 @@ namespace Mixture::Vulkan
 		}
 	} // namespace
 
-	PipelineLayoutDescription BuildPipelineLayoutDescription(
-		const Vector<std::pair<const ShaderReflectionData*, RHI::ShaderStage>>& shaders)
+	auto BuildPipelineLayoutDescription(
+		const Vector<std::pair<const ShaderReflectionData*, RHI::ShaderStage>>& shaders) -> PipelineLayoutDescription
 	{
 		PipelineLayoutDescription result;
 		for (const auto& [reflection, stage] : shaders)
@@ -42,16 +42,14 @@ namespace Mixture::Vulkan
 			if (!reflection)
 				continue;
 			const vk::ShaderStageFlags stageFlags = EnumMapper::MapShaderStage(stage);
-			auto addResources = [&](const auto& resources)
+			auto addResources = [&](const auto& resources) -> void
 			{
 				for (const auto& resource : resources)
 				{
 					if (result.Sets.size() <= resource.Set)
 						result.Sets.resize(resource.Set + 1);
 					auto& bindings = result.Sets[resource.Set];
-					const auto existing = std::find_if(bindings.begin(), bindings.end(),
-													   [&](const auto& binding)
-													   { return binding.binding == resource.Binding; });
+					const auto existing = std::ranges::find(bindings, resource.Binding, &vk::DescriptorSetLayoutBinding::binding);
 					const auto type = reflection->Material.Mode != RHI::MaterialMode::None &&
                                       resource.Set == 3 && resource.Binding == 0
                                       ? vk::DescriptorType::eSampledImage : MapDescriptorType(resource.Type);
@@ -77,18 +75,17 @@ namespace Mixture::Vulkan
 
 			for (const auto& reflectedRange : reflection->PushConstants)
 			{
-				const auto existing = std::find_if(result.PushConstants.begin(), result.PushConstants.end(),
-												   [&](const auto& range)
+				const auto existing = std::ranges::find_if(result.PushConstants,
+												   [&](const auto& range) -> bool
 												   { return range.offset == reflectedRange.Offset && range.size == reflectedRange.Size; });
 				if (existing == result.PushConstants.end())
-					result.PushConstants.push_back(vk::PushConstantRange(stageFlags, reflectedRange.Offset, reflectedRange.Size));
+					result.PushConstants.emplace_back(stageFlags, reflectedRange.Offset, reflectedRange.Size);
 				else
 					existing->stageFlags |= stageFlags;
 			}
 		}
 		for (auto& set : result.Sets)
-			std::sort(set.begin(), set.end(), [](const auto& a, const auto& b)
-					  { return a.binding < b.binding; });
+			std::ranges::sort(set, {}, &vk::DescriptorSetLayoutBinding::binding);
 		return result;
 	}
 
@@ -243,7 +240,7 @@ namespace Mixture::Vulkan
 		Vector<std::pair<const ShaderReflectionData*, RHI::ShaderStage>> reflectedShaders{
 			{&vertexShader->GetReflectionData(), RHI::ShaderStage::Vertex}};
 		if (fragmentShader)
-			reflectedShaders.push_back({&fragmentShader->GetReflectionData(), RHI::ShaderStage::Fragment});
+			reflectedShaders.emplace_back(&fragmentShader->GetReflectionData(), RHI::ShaderStage::Fragment);
 		auto layoutDescription = BuildPipelineLayoutDescription(reflectedShaders);
         m_DescriptorBindings = std::move(layoutDescription.Sets);
 
@@ -323,10 +320,10 @@ namespace Mixture::Vulkan
 			vkDevice.destroyDescriptorSetLayout(layout);
 	}
 
-	const vk::PushConstantRange* Pipeline::FindPushConstantRange(vk::ShaderStageFlags stage, uint32_t size) const
+	auto Pipeline::FindPushConstantRange(vk::ShaderStageFlags stage, uint32_t size) const -> const vk::PushConstantRange*
 	{
-		const auto range = std::find_if(m_PushConstantRanges.begin(), m_PushConstantRanges.end(),
-										[&](const auto& candidate)
+		const auto range = std::ranges::find_if(m_PushConstantRanges,
+										[&](const auto& candidate) -> bool
 										{ return (candidate.stageFlags & stage) == stage && size <= candidate.size; });
 		return range == m_PushConstantRanges.end() ? nullptr : &*range;
 	}

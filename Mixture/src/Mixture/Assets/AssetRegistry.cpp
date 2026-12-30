@@ -3,7 +3,7 @@
 
 namespace Mixture
 {
-	std::string AssetRegistry::NormalizePath(const std::filesystem::path& path)
+	auto AssetRegistry::NormalizePath(const std::filesystem::path& path) -> std::string
 	{
 		std::string normalized = path.lexically_normal().generic_string();
 #ifdef _WIN32
@@ -14,7 +14,7 @@ namespace Mixture
 		return normalized;
 	}
 
-	bool AssetRegistry::RegisterAsset(const AssetMetadata& metadata)
+	auto AssetRegistry::RegisterAsset(const AssetMetadata& metadata) -> bool
 	{
 		if (metadata.ID.IsValid() && metadata.Type > AssetType::None && metadata.Type < AssetType::Count)
 		{
@@ -60,13 +60,13 @@ namespace Mixture
 		}
 	}
 
-	bool AssetRegistry::Contains(UUID id) const
+	auto AssetRegistry::Contains(UUID id) const -> bool
 	{
 		std::shared_lock lock(m_Mutex);
 		return m_Assets.find(id) != m_Assets.end();
 	}
 
-	AssetMetadata AssetRegistry::GetMetadata(UUID id) const
+	auto AssetRegistry::GetMetadata(UUID id) const -> AssetMetadata
 	{
 		std::shared_lock lock(m_Mutex);
 		auto it = m_Assets.find(id);
@@ -77,7 +77,7 @@ namespace Mixture
 		return {};
 	}
 
-	AssetMetadata AssetRegistry::FindByPath(AssetType type, const std::filesystem::path& path) const
+	auto AssetRegistry::FindByPath(AssetType type, const std::filesystem::path& path) const -> AssetMetadata
 	{
 		if (type <= AssetType::None || type >= AssetType::Count)
 			return {};
@@ -91,7 +91,7 @@ namespace Mixture
 		return assetIt != m_Assets.end() ? assetIt->second : AssetMetadata{};
 	}
 
-	std::filesystem::path AssetRegistry::GetPath(UUID id) const
+	auto AssetRegistry::GetPath(UUID id) const -> std::filesystem::path
 	{
 		std::shared_lock lock(m_Mutex);
 		auto it = m_Assets.find(id);
@@ -102,7 +102,7 @@ namespace Mixture
 		return {};
 	}
 
-	std::unordered_map<UUID, AssetMetadata> AssetRegistry::GetAssets() const
+	auto AssetRegistry::GetAssets() const -> std::unordered_map<UUID, AssetMetadata>
 	{
 		std::shared_lock lock(m_Mutex);
 		return m_Assets;
@@ -115,7 +115,7 @@ namespace Mixture
 		m_Redirectors[type][oldPath.generic_string()] = newPath.generic_string();
 	}
 
-	std::filesystem::path AssetRegistry::ResolvePath(AssetType type, const std::filesystem::path& path) const
+	auto AssetRegistry::ResolvePath(AssetType type, const std::filesystem::path& path) const -> std::filesystem::path
 	{
 		std::shared_lock lock(m_Mutex);
 		auto typeIt = m_Redirectors.find(type);
@@ -139,7 +139,7 @@ namespace Mixture
 					OPAL_LOG_DEBUG("AssetManager", "Asset path redirected: '{}' -> '{}'", path.string(), currentPathStr);
 				}
 
-				return std::filesystem::path(currentPathStr);
+				return {currentPathStr};
 			}
 			// Found a redirect, update current path and continue
 			currentPathStr = it->second;
@@ -147,7 +147,7 @@ namespace Mixture
 		}
 
 		OPAL_ERROR("AssetManager", "Redirector loop detected for asset path: {}", path.string());
-		return std::filesystem::path(currentPathStr);
+		return {currentPathStr};
 	}
 
 	void AssetRegistry::Clear()

@@ -6,6 +6,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 
@@ -44,7 +45,7 @@ namespace Mixture::Vulkan
 			~UploadService()
 			{
 				{
-					std::lock_guard<std::mutex> lock(m_Mutex);
+					std::scoped_lock lock(m_Mutex);
 					m_Running = false;
 				}
 				m_Condition.notify_one();
@@ -53,15 +54,15 @@ namespace Mixture::Vulkan
 				m_Device.GetHandle().destroyCommandPool(m_CommandPool);
 			}
 
-			SingleTimeCommand::Completion Enqueue(std::function<void(vk::CommandBuffer)> record,
-												  std::function<void()> cleanup)
+			auto Enqueue(std::function<void(vk::CommandBuffer)> record,
+												  std::function<void()> cleanup) -> SingleTimeCommand::Completion
 			{
 				auto request = std::make_shared<UploadRequest>();
 				request->Record = std::move(record);
 				request->Cleanup = std::move(cleanup);
 				SingleTimeCommand::Completion completion = request->Completed.get_future().share();
 				{
-					std::lock_guard<std::mutex> lock(m_Mutex);
+					std::scoped_lock lock(m_Mutex);
 					request->Serial = ++m_LastEnqueuedSerial;
 					m_Pending.push_back(std::move(request));
 					++m_Statistics.UploadCount;
@@ -74,13 +75,13 @@ namespace Mixture::Vulkan
 			{
 				std::unique_lock<std::mutex> lock(m_Mutex);
 				const uint64_t targetSerial = m_LastEnqueuedSerial;
-				m_SubmissionCondition.wait(lock, [this, targetSerial]
+				m_SubmissionCondition.wait(lock, [this, targetSerial]() -> bool
 										   { return m_LastSubmittedSerial >= targetSerial; });
 			}
 
-			SingleTimeCommand::Statistics GetStatistics()
+			auto GetStatistics() -> SingleTimeCommand::Statistics
 			{
-				std::lock_guard<std::mutex> lock(m_Mutex);
+				std::scoped_lock lock(m_Mutex);
 				return m_Statistics;
 			}
 
@@ -93,7 +94,7 @@ namespace Mixture::Vulkan
 					std::deque<std::shared_ptr<UploadRequest>> batch;
 					{
 						std::unique_lock<std::mutex> lock(m_Mutex);
-						m_Condition.wait(lock, [this]
+						m_Condition.wait(lock, [this]() -> bool
 										 { return !m_Pending.empty() || !m_Running; });
 						if (m_Pending.empty() && !m_Running)
 							break;
@@ -117,7 +118,7 @@ namespace Mixture::Vulkan
 						submitInfo.pCommandBuffers = &m_CommandBuffer;
                         const auto token = m_Device.Submit(m_Queue.GetHandle(), submitInfo);
 						{
-							std::lock_guard<std::mutex> lock(m_Mutex);
+							std::scoped_lock lock(m_Mutex);
 							m_LastSubmittedSerial = batch.back()->Serial;
 						}
 						m_SubmissionCondition.notify_all();
@@ -135,7 +136,7 @@ namespace Mixture::Vulkan
 						const std::exception_ptr error = std::current_exception();
 						OPAL_ERROR("Core/Vulkan", "Batched GPU upload failed.");
 						{
-							std::lock_guard<std::mutex> lock(m_Mutex);
+							std::scoped_lock lock(m_Mutex);
 							m_LastSubmittedSerial = batch.back()->Serial;
 						}
 						m_SubmissionCondition.notify_all();
@@ -167,9 +168,9 @@ namespace Mixture::Vulkan
 		std::mutex s_ServicesMutex;
 		std::unordered_map<Queue*, std::unique_ptr<UploadService>> s_Services;
 
-		UploadService& GetService(Queue& queue)
+		auto GetService(Queue& queue) -> UploadService&
 		{
-			std::lock_guard<std::mutex> lock(s_ServicesMutex);
+			std::scoped_lock lock(s_ServicesMutex);
 			auto [it, inserted] = s_Services.try_emplace(&queue);
 			if (inserted)
 				it->second = std::make_unique<UploadService>(queue);
@@ -177,14 +178,14 @@ namespace Mixture::Vulkan
 		}
 	} // namespace
 
-	SingleTimeCommand::Completion SingleTimeCommand::Submit(
-		const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup)
+	auto SingleTimeCommand::Submit(
+		const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup) -> SingleTimeCommand::Completion
 	{
 		return Submit(Context::Get().GetGraphicsQueue(), action, std::move(cleanup));
 	}
 
-	SingleTimeCommand::Completion SingleTimeCommand::Submit(Queue& queue,
-															const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup)
+	auto SingleTimeCommand::Submit(Queue& queue,
+															const std::function<void(vk::CommandBuffer)>& action, std::function<void()> cleanup) -> SingleTimeCommand::Completion
 	{
 		return GetService(queue).Enqueue(action, std::move(cleanup));
 	}
@@ -193,7 +194,7 @@ namespace Mixture::Vulkan
 	{
 		UploadService* service = nullptr;
 		{
-			std::lock_guard<std::mutex> lock(s_ServicesMutex);
+			std::scoped_lock lock(s_ServicesMutex);
 			auto it = s_Services.find(&queue);
 			if (it == s_Services.end())
 				return;
@@ -206,7 +207,7 @@ namespace Mixture::Vulkan
 	{
 		std::unique_ptr<UploadService> service;
 		{
-			std::lock_guard<std::mutex> lock(s_ServicesMutex);
+			std::scoped_lock lock(s_ServicesMutex);
 			auto it = s_Services.find(&queue);
 			if (it == s_Services.end())
 				return;
@@ -215,9 +216,9 @@ namespace Mixture::Vulkan
 		}
 	}
 
-	SingleTimeCommand::Statistics SingleTimeCommand::GetStatistics(Queue& queue)
+	auto SingleTimeCommand::GetStatistics(Queue& queue) -> SingleTimeCommand::Statistics
 	{
-		std::lock_guard<std::mutex> lock(s_ServicesMutex);
+		std::scoped_lock lock(s_ServicesMutex);
 		auto it = s_Services.find(&queue);
 		return it == s_Services.end() ? Statistics{} : it->second->GetStatistics();
 	}

@@ -3,7 +3,7 @@
 
 namespace Mixture::Vulkan
 {
-	vk::ShaderStageFlagBits EnumMapper::MapShaderStage(RHI::ShaderStage stage)
+	auto EnumMapper::MapShaderStage(RHI::ShaderStage stage) -> vk::ShaderStageFlagBits
 	{
 		switch (stage)
 		{
@@ -18,7 +18,7 @@ namespace Mixture::Vulkan
 		return vk::ShaderStageFlagBits::eAll;
 	}
 
-	vk::BufferUsageFlags EnumMapper::MapBufferUsage(RHI::BufferUsage usage)
+	auto EnumMapper::MapBufferUsage(RHI::BufferUsage usage) -> vk::BufferUsageFlags
 	{
 		vk::BufferUsageFlags flags;
 
@@ -47,7 +47,7 @@ namespace Mixture::Vulkan
 		return flags;
 	}
 
-	vk::Format EnumMapper::MapFormat(RHI::Format format)
+	auto EnumMapper::MapFormat(RHI::Format format) -> vk::Format
 	{
 		switch (format)
 		{
@@ -96,7 +96,7 @@ namespace Mixture::Vulkan
 		return vk::Format::eUndefined;
 	}
 
-	vk::PrimitiveTopology EnumMapper::MapTopology(RHI::PrimitiveTopology topology)
+	auto EnumMapper::MapTopology(RHI::PrimitiveTopology topology) -> vk::PrimitiveTopology
 	{
 		switch (topology)
 		{
@@ -113,7 +113,7 @@ namespace Mixture::Vulkan
 		return vk::PrimitiveTopology::eTriangleList;
 	}
 
-	vk::CullModeFlags EnumMapper::MapCullMode(RHI::CullMode mode)
+	auto EnumMapper::MapCullMode(RHI::CullMode mode) -> vk::CullModeFlags
 	{
 		switch (mode)
 		{
@@ -128,7 +128,7 @@ namespace Mixture::Vulkan
 		return vk::CullModeFlagBits::eNone;
 	}
 
-	vk::CompareOp EnumMapper::MapCompareOp(RHI::CompareOp compareOp)
+	auto EnumMapper::MapCompareOp(RHI::CompareOp compareOp) -> vk::CompareOp
 	{
 		switch (compareOp)
 		{
@@ -153,7 +153,7 @@ namespace Mixture::Vulkan
 		return vk::CompareOp::eNever;
 	}
 
-	vk::AttachmentLoadOp EnumMapper::MapLoadOp(RHI::LoadOp op)
+	auto EnumMapper::MapLoadOp(RHI::LoadOp op) -> vk::AttachmentLoadOp
 	{
 		switch (op)
 		{
@@ -170,7 +170,7 @@ namespace Mixture::Vulkan
 		return vk::AttachmentLoadOp::eDontCare;
 	}
 
-	vk::AttachmentStoreOp EnumMapper::MapStoreOp(RHI::StoreOp op)
+	auto EnumMapper::MapStoreOp(RHI::StoreOp op) -> vk::AttachmentStoreOp
 	{
 		switch (op)
 		{
@@ -185,7 +185,7 @@ namespace Mixture::Vulkan
 		return vk::AttachmentStoreOp::eStore;
 	}
 
-	vk::BlendOp EnumMapper::MapBlendOp(RHI::BlendOp op)
+	auto EnumMapper::MapBlendOp(RHI::BlendOp op) -> vk::BlendOp
 	{
 		switch (op)
 		{
@@ -204,7 +204,7 @@ namespace Mixture::Vulkan
 		return vk::BlendOp::eAdd;
 	}
 
-	vk::BlendFactor EnumMapper::MapBlendFactor(RHI::BlendFactor factor)
+	auto EnumMapper::MapBlendFactor(RHI::BlendFactor factor) -> vk::BlendFactor
 	{
 		switch (factor)
 		{
@@ -235,7 +235,7 @@ namespace Mixture::Vulkan
 		return vk::BlendFactor::eZero;
 	}
 
-	vk::PolygonMode EnumMapper::MapPolygonMode(RHI::PolygonMode mode)
+	auto EnumMapper::MapPolygonMode(RHI::PolygonMode mode) -> vk::PolygonMode
 	{
 		switch (mode)
 		{
@@ -250,7 +250,7 @@ namespace Mixture::Vulkan
 		return vk::PolygonMode::eFill;
 	}
 
-	vk::FrontFace EnumMapper::MapFrontFace(RHI::FrontFace face)
+	auto EnumMapper::MapFrontFace(RHI::FrontFace face) -> vk::FrontFace
 	{
 		switch (face)
 		{
@@ -263,7 +263,7 @@ namespace Mixture::Vulkan
 		return vk::FrontFace::eClockwise;
 	}
 
-	RHI::Format EnumMapper::MapFormat(vk::Format format)
+	auto EnumMapper::MapFormat(vk::Format format) -> RHI::Format
 	{
 		switch (format)
 		{

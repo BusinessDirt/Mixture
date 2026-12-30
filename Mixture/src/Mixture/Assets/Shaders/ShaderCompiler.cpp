@@ -4,6 +4,11 @@
 
 #include "Mixture/Assets/AssetManager.hpp"
 
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <vector>
+
 #include <slang/slang.h>
 #include <slang/slang-com-ptr.h>
 
@@ -24,40 +29,40 @@ namespace Mixture
 			}
 		};
 
-		CompilerState& GetCompilerState()
+		auto GetCompilerState() -> CompilerState&
 		{
 			static CompilerState state;
 			return state;
 		}
 
-		SlangShaderReflector* GetReflector()
+		auto GetReflector() -> SlangShaderReflector*
 		{
 			static Scope<SlangShaderReflector> reflector = CreateScope<SlangShaderReflector>();
 			return reflector.get();
 		}
 	} // namespace
 
-	bool ShaderCompiler::IsAvailable()
+	auto ShaderCompiler::IsAvailable() -> bool
 	{
 		return GetCompilerState().Available;
 	}
 
-	Vector<uint8_t> ShaderCompiler::Compile(const std::string& source)
+	auto ShaderCompiler::Compile(const std::string& source) -> Vector<uint8_t>
 	{
 		return CompileDetailed(source).Bytecode;
 	}
 
-	Vector<uint8_t> ShaderCompiler::Compile(const std::string& source, RHI::GraphicsAPI graphicsAPI)
+	auto ShaderCompiler::Compile(const std::string& source, RHI::GraphicsAPI graphicsAPI) -> Vector<uint8_t>
 	{
 		return CompileDetailed(source, graphicsAPI).Bytecode;
 	}
 
-	ShaderCompileResult ShaderCompiler::CompileDetailed(const std::string& source)
+	auto ShaderCompiler::CompileDetailed(const std::string& source) -> ShaderCompileResult
 	{
 		return CompileDetailed(source, AssetManager::Get().GetGraphicsAPI());
 	}
 
-	ShaderCompileResult ShaderCompiler::CompileDetailed(const std::string& source, RHI::GraphicsAPI graphicsAPI)
+	auto ShaderCompiler::CompileDetailed(const std::string& source, RHI::GraphicsAPI graphicsAPI) -> ShaderCompileResult
 	{
 		ShaderCompileResult result;
 		if (source.size() > std::numeric_limits<uint32_t>::max())
@@ -105,9 +110,9 @@ namespace Mixture
 		slang::SessionDesc sessionDesc = {};
 		// Metal flattens descriptor sets. Ask the same Slang program for the
 		// logical layout as well, without generating a second shader binary.
-		slang::TargetDesc targets[] = {targetDesc, targetDesc};
+		std::array targets{targetDesc, targetDesc};
 		targets[1].format = SLANG_SPIRV;
-		sessionDesc.targets = targets;
+		sessionDesc.targets = targets.data();
 		sessionDesc.targetCount = graphicsAPI == RHI::GraphicsAPI::Metal ? 2 : 1;
 		sessionDesc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
 
@@ -129,7 +134,7 @@ namespace Mixture
 		if (diagnosticsBlob && diagnosticsBlob->getBufferSize() > 0)
 		{
 			result.Diagnostics.assign(
-				(const char*)diagnosticsBlob->getBufferPointer(),
+				static_cast<const char*>(diagnosticsBlob->getBufferPointer()),
 				diagnosticsBlob->getBufferSize());
 		}
 
@@ -178,7 +183,7 @@ namespace Mixture
 		if (targetDiagnosticsBlob && targetDiagnosticsBlob->getBufferSize() > 0)
 		{
 			std::string targetDiag(
-				(const char*)targetDiagnosticsBlob->getBufferPointer(),
+				static_cast<const char*>(targetDiagnosticsBlob->getBufferPointer()),
 				targetDiagnosticsBlob->getBufferSize());
 
 			if (result.Diagnostics.empty())
@@ -208,13 +213,12 @@ namespace Mixture
 			if (graphicsAPI == RHI::GraphicsAPI::Metal)
 			{
 				const auto logical = reflector->Reflect(linkedProgram->getLayout(1));
-				auto mapSlots = [&](auto& resources, const auto& declarations)
+				auto mapSlots = [&](auto& resources, const auto& declarations) -> bool
 				{
 					for (auto& resource : resources)
 					{
-						const auto it = std::find_if(declarations.begin(), declarations.end(),
-													 [&](const auto& decl)
-													 { return decl.Name == resource.Name; });
+						const auto it = std::ranges::find(declarations, resource.Name,
+                                                        [](const auto& decl) -> const auto& { return decl.Name; });
 						if (it == declarations.end())
 						{
 							result.Diagnostics += "Missing logical binding for " + resource.Name;

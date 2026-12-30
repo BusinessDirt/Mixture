@@ -1,13 +1,15 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include "Platform/Metal/Pipeline/Shader.hpp"
+
+#include <utility>
 #include "Platform/Metal/Device.hpp"
 
 namespace Mixture::Metal
 {
 	Shader::Shader(Ref<Device> device, const void* data, size_t size, RHI::ShaderStage stage,
 				   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
-		: m_Device(device), m_Stage(stage), m_ReflectionData(reflection), m_Identity(identity)
+		: m_Device(std::move(device)), m_Stage(stage), m_ReflectionData(reflection), m_Identity(identity)
 	{
 		if (!m_Device || !m_Device->GetHandle() || !data || size == 0)
 		{

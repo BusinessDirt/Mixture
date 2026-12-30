@@ -1,6 +1,8 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/PipelineCache.hpp"
 
+#include <mutex>
+
 namespace Mixture
 {
 
@@ -8,7 +10,7 @@ namespace Mixture
 	std::mutex PipelineCache::s_Mutex;
 	std::unordered_map<PipelineCache::PipelineKey, Ref<RHI::IPipeline>, PipelineCache::PipelineKeyHash> PipelineCache::s_Cache;
 
-	PipelineCache::PipelineKey PipelineCache::MakeKey(const RHI::PipelineDesc& desc)
+	auto PipelineCache::MakeKey(const RHI::PipelineDesc& desc) -> PipelineCache::PipelineKey
 	{
 		PipelineKey key;
 		if (desc.VertexShader)
@@ -28,7 +30,7 @@ namespace Mixture
 
 	void PipelineCache::Init(RHI::IGraphicsDevice& device)
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		if (s_Device == &device)
 			return;
 
@@ -38,18 +40,18 @@ namespace Mixture
 
 	void PipelineCache::Shutdown()
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		s_Cache.clear();
 		s_Device = nullptr;
 	}
 
-	bool PipelineCache::IsInitialized()
+	auto PipelineCache::IsInitialized() -> bool
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		return s_Device != nullptr;
 	}
 
-	Ref<RHI::IPipeline> PipelineCache::AcquirePipeline(const RHI::PipelineDesc& desc)
+	auto PipelineCache::AcquirePipeline(const RHI::PipelineDesc& desc) -> Ref<RHI::IPipeline>
 	{
 		const PipelineKey key = MakeKey(desc);
 		if (!key.VertexShader || (desc.FragmentShader && !key.FragmentShader))
@@ -58,7 +60,7 @@ namespace Mixture
 			return nullptr;
 		}
 
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		auto it = s_Cache.find(key);
 		if (it != s_Cache.end())
 			return it->second;
@@ -77,10 +79,10 @@ namespace Mixture
 		return pipeline;
 	}
 
-	std::function<void()> PipelineCache::PrepareReplacement(uint64_t id,
-															const std::function<RHI::IShader*(RHI::ShaderIdentity)>& resolve)
+	auto PipelineCache::PrepareReplacement(uint64_t id,
+															const std::function<RHI::IShader*(RHI::ShaderIdentity)>& resolve) -> std::function<void()>
 	{
-		std::lock_guard lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		decltype(s_Cache) replacements;
 		for (const auto& [key, pipeline] : s_Cache)
 		{
@@ -106,10 +108,10 @@ namespace Mixture
 			replacements.emplace(MakeKey(desc), std::move(next));
 		}
 
-		return [id, replacements = std::move(replacements)]() mutable
+		return [id, replacements = std::move(replacements)]() mutable -> void
 		{
-			std::lock_guard lock(s_Mutex);
-			std::erase_if(s_Cache, [id](const auto& entry)
+			std::scoped_lock lock(s_Mutex);
+			std::erase_if(s_Cache, [id](const auto& entry) -> bool
 						  { return entry.first.VertexShader.StableID == id || entry.first.FragmentShader.StableID == id; });
 			s_Cache.merge(replacements);
 		};
@@ -120,7 +122,7 @@ namespace Mixture
 		if (stableShaderID == 0)
 			return;
 
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		for (auto it = s_Cache.begin(); it != s_Cache.end();)
 		{
 			if (it->first.VertexShader.StableID == stableShaderID || it->first.FragmentShader.StableID == stableShaderID)
@@ -136,7 +138,7 @@ namespace Mixture
 
 	void PipelineCache::Clear()
 	{
-		std::lock_guard<std::mutex> lock(s_Mutex);
+		std::scoped_lock lock(s_Mutex);
 		s_Cache.clear();
 	}
 } // namespace Mixture

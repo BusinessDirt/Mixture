@@ -17,13 +17,13 @@ namespace Mixture
 {
 	namespace
 	{
-		std::mutex& MetadataSidecarMutex()
+		auto MetadataSidecarMutex() -> std::mutex&
 		{
 			static std::mutex mutex;
 			return mutex;
 		}
 
-		bool WriteMetadataFile(const AssetMetadata& metadata)
+		auto WriteMetadataFile(const AssetMetadata& metadata) -> bool
 		{
 			auto metaPath = std::filesystem::path(metadata.FilePath.string() + ".meta");
 			// Publish only a complete file. Keep the temporary on the same filesystem.
@@ -54,18 +54,18 @@ namespace Mixture
 		}
 	} // namespace
 
-	std::filesystem::path AssetSerializer::GetMetadataPath(const std::filesystem::path& assetPath)
+	auto AssetSerializer::GetMetadataPath(const std::filesystem::path& assetPath) -> std::filesystem::path
 	{
 		return assetPath.string() + ".meta";
 	}
 
-	bool AssetSerializer::HasMetadata(const std::filesystem::path& assetPath)
+	auto AssetSerializer::HasMetadata(const std::filesystem::path& assetPath) -> bool
 	{
 		return std::filesystem::exists(GetMetadataPath(assetPath));
 	}
 
 	// Caller holds MetadataSidecarMutex for the entire read or read-create transaction.
-	static std::expected<AssetMetadata, std::errc> DecodeMetadata(const std::filesystem::path& assetPath, const std::filesystem::path& sidecar)
+	static auto DecodeMetadata(const std::filesystem::path& assetPath, const std::filesystem::path& sidecar) -> std::expected<AssetMetadata, std::errc>
 	{
 		FileStreamReader stream(sidecar);
 		if (!stream.IsOpen())
@@ -119,9 +119,9 @@ namespace Mixture
 		return parsed;
 	}
 
-	bool AssetSerializer::TryLoadMetadata(const std::filesystem::path& assetPath, AssetMetadata& outMetadata)
+	auto AssetSerializer::TryLoadMetadata(const std::filesystem::path& assetPath, AssetMetadata& outMetadata) -> bool
 	{
-		std::lock_guard lock(MetadataSidecarMutex());
+		std::scoped_lock lock(MetadataSidecarMutex());
 		auto parsed = DecodeMetadata(assetPath, GetMetadataPath(assetPath));
 		if (!parsed)
 			return false;
@@ -129,10 +129,10 @@ namespace Mixture
 		return true;
 	}
 
-	bool AssetSerializer::ResolveMetadata(const std::filesystem::path& path, AssetType type, AssetMetadata& result)
+	auto AssetSerializer::ResolveMetadata(const std::filesystem::path& path, AssetType type, AssetMetadata& result) -> bool
 	{
 		// Cold requests for the same asset must agree on one ID before registration.
-		std::lock_guard lock(MetadataSidecarMutex());
+		std::scoped_lock lock(MetadataSidecarMutex());
 		if (HasMetadata(path))
 		{
 			auto existing = DecodeMetadata(path, GetMetadataPath(path));
@@ -143,16 +143,16 @@ namespace Mixture
 		}
 		if (!std::filesystem::is_regular_file(path))
 			return false;
-		AssetMetadata created{UUID(), type, path};
+		AssetMetadata created{.ID = UUID(), .Type = type, .FilePath = path};
 		if (!WriteMetadataFile(created))
 			return false;
 		result = std::move(created);
 		return true;
 	}
 
-	bool AssetSerializer::WriteMetadata(const AssetMetadata& metadata)
+	auto AssetSerializer::WriteMetadata(const AssetMetadata& metadata) -> bool
 	{
-		std::lock_guard lock(MetadataSidecarMutex());
+		std::scoped_lock lock(MetadataSidecarMutex());
 		return WriteMetadataFile(metadata);
 	}
 } // namespace Mixture

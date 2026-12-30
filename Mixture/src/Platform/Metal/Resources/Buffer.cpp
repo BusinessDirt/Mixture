@@ -1,13 +1,15 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include "Platform/Metal/Resources/Buffer.hpp"
-#include <cstring>
 #include "Platform/Metal/Device.hpp"
+
+#include <cstring>
+#include <utility>
 
 namespace Mixture::Metal
 {
 	Buffer::Buffer(Ref<Device> device, const RHI::BufferDesc& desc, std::span<const std::byte> initialData)
-		: m_Device(device), m_Desc(desc)
+		: m_Device(std::move(device)), m_Desc(desc)
 	{
 		if (!m_Device || !m_Device->GetHandle())
 		{

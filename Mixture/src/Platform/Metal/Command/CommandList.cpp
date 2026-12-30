@@ -158,7 +158,7 @@ namespace Mixture::Metal
                 return;
             m_Viewport = values;
             Stats().RecordStateCall();
-            MTL::Viewport vp{x, y, width, height, minDepth, maxDepth};
+            MTL::Viewport vp{.originX = x, .originY = y, .width = width, .height = height, .znear = minDepth, .zfar = maxDepth};
 			m_Encoder->setViewport(vp);
 		}
 	}
@@ -168,7 +168,8 @@ namespace Mixture::Metal
         RequireRecording();
 		if (m_Encoder)
 		{
-			MTL::ScissorRect rect{static_cast<NS::UInteger>(x > 0 ? x : 0), static_cast<NS::UInteger>(y > 0 ? y : 0), width, height};
+			MTL::ScissorRect rect{.x = static_cast<NS::UInteger>(x > 0 ? x : 0), .y = static_cast<NS::UInteger>(y > 0 ? y : 0),
+                                  .width = width, .height = height};
             if (m_Scissor && m_Scissor->x == rect.x && m_Scissor->y == rect.y &&
                 m_Scissor->width == rect.width && m_Scissor->height == rect.height)
                 return;

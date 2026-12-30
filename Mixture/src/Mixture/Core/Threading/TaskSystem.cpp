@@ -24,9 +24,29 @@ namespace Mixture
 	static std::mutex s_LifecycleMutex;
 	static std::atomic<bool> s_Initialized = false;
 
+	// Caller holds the lifecycle mutex. Publish the stop under the wait
+	// mutex even when startup fails, so no worker misses the notification.
+	static void StopWorkers()
+	{
+		{
+			std::scoped_lock queueLock(s_TaskQueue.Mutex);
+			s_Initialized = false;
+			s_TaskQueue.Running = false;
+		}
+		s_TaskQueue.Condition.notify_all();
+
+		for (auto& thread : s_Threads)
+		{
+			if (thread.joinable())
+				thread.join();
+		}
+
+		s_Threads.clear();
+	}
+
 	void TaskSystem::Init(uint32_t threadCount)
 	{
-		std::lock_guard<std::mutex> lifecycleLock(s_LifecycleMutex);
+		std::scoped_lock lifecycleLock(s_LifecycleMutex);
 		if (s_Initialized)
 		{
 			OPAL_LOG_DEBUG("Core/Threading", "TaskSystem::Init ignored; service is already running.");
@@ -50,7 +70,7 @@ namespace Mixture
 		{
 			for (uint32_t i = 0; i < threadCount; ++i)
 			{
-				s_Threads.emplace_back([i]()
+				s_Threads.emplace_back([i]() -> void
 									   {
                     std::string threadName = "Worker Thread " + std::to_string(i);
                     Opal::LogRegistry::SetThreadName(threadName);
@@ -59,8 +79,8 @@ namespace Mixture
                     {
                         std::function<void()> task;
                         {
-                            std::unique_lock<std::mutex> lock(s_TaskQueue.Mutex);
-                            s_TaskQueue.Condition.wait(lock, [] {
+                            std::unique_lock lock(s_TaskQueue.Mutex);
+                            s_TaskQueue.Condition.wait(lock, []() -> bool {
                                 return !s_TaskQueue.Queue.empty() || !s_TaskQueue.Running;
                             });
 
@@ -91,14 +111,7 @@ namespace Mixture
 		}
 		catch (...)
 		{
-			s_TaskQueue.Running = false;
-			s_TaskQueue.Condition.notify_all();
-			for (auto& thread : s_Threads)
-			{
-				if (thread.joinable())
-					thread.join();
-			}
-			s_Threads.clear();
+			StopWorkers();
 			throw;
 		}
 
@@ -107,28 +120,15 @@ namespace Mixture
 
 	void TaskSystem::Shutdown()
 	{
-		std::lock_guard<std::mutex> lifecycleLock(s_LifecycleMutex);
+		std::scoped_lock lifecycleLock(s_LifecycleMutex);
 		if (!s_Initialized)
 			return;
 
-		{
-			std::lock_guard<std::mutex> queueLock(s_TaskQueue.Mutex);
-			s_Initialized = false;
-			s_TaskQueue.Running = false;
-		}
-		s_TaskQueue.Condition.notify_all();
-
-		for (auto& thread : s_Threads)
-		{
-			if (thread.joinable())
-				thread.join();
-		}
-
-		s_Threads.clear();
+		StopWorkers();
 		OPAL_INFO("Core/Threading", "TaskSystem Shutdown.");
 	}
 
-	bool TaskSystem::IsInitialized()
+	auto TaskSystem::IsInitialized() -> bool
 	{
 		return s_Initialized.load();
 	}
@@ -136,7 +136,7 @@ namespace Mixture
 	void TaskSystem::Submit(std::function<void()> task)
 	{
 		{
-			std::lock_guard<std::mutex> lock(s_TaskQueue.Mutex);
+			std::scoped_lock lock(s_TaskQueue.Mutex);
 			if (!s_Initialized || !s_TaskQueue.Running)
 				throw std::runtime_error("Cannot submit a task while TaskSystem is stopped");
 			s_TaskQueue.Queue.push(std::move(task));

@@ -3,15 +3,15 @@
 
 namespace Mixture
 {
-	Version GetVersion()
+	auto GetVersion() -> Version
 	{
 		return {
-			MIXTURE_VERSION_MAJOR,
-			MIXTURE_VERSION_MINOR,
-			MIXTURE_VERSION_PATCH};
+			.Major = MIXTURE_VERSION_MAJOR,
+			.Minor = MIXTURE_VERSION_MINOR,
+			.Patch = MIXTURE_VERSION_PATCH};
 	}
 
-	std::string_view GetVersionString()
+	auto GetVersionString() -> std::string_view
 	{
 		return MIXTURE_VERSION;
 	}

@@ -15,7 +15,7 @@ namespace Mixture
 	{
 	}
 
-	RGResourceHandle RenderGraphBuilder::Read(RGResourceHandle handle)
+	auto RenderGraphBuilder::Read(RGResourceHandle handle) -> RGResourceHandle
 	{
 		if (!handle.IsValid())
 			throw std::out_of_range("RenderGraphBuilder::Read received an invalid handle");
@@ -65,7 +65,7 @@ namespace Mixture
             m_PassNode.BufferWrites.push_back(handle);
     }
 
-	RGResourceHandle RenderGraphBuilder::Write(RGResourceHandle handle)
+	auto RenderGraphBuilder::Write(RGResourceHandle handle) -> RGResourceHandle
 	{
 		if (!handle.IsValid())
 			throw std::out_of_range("RenderGraphBuilder::Write received an invalid handle");
@@ -84,7 +84,7 @@ namespace Mixture
 		}
 	}
 
-	RGResourceHandle RenderGraphBuilder::WriteNewVersion(RGResourceHandle source, const std::string& name)
+	auto RenderGraphBuilder::WriteNewVersion(RGResourceHandle source, const std::string& name) -> RGResourceHandle
 	{
 		auto desc = m_Graph.GetTextureDesc(source);
 		desc.InitialState = RHI::ResourceState::Undefined;
@@ -93,7 +93,7 @@ namespace Mixture
 		return Write(CreateTexture(name, desc));
 	}
 
-	RGResourceHandle RenderGraphBuilder::Write(const RGAttachmentInfo& info)
+	auto RenderGraphBuilder::Write(const RGAttachmentInfo& info) -> RGResourceHandle
 	{
 		if (!info.Handle.IsValid())
 			throw std::out_of_range("RenderGraphBuilder::Write received an invalid attachment handle");
@@ -137,28 +137,28 @@ namespace Mixture
 		m_PassNode.HasSideEffects = true;
 	}
 
-	RGResourceHandle RenderGraphBuilder::CreateTexture(const std::string& name, const RHI::TextureDesc& desc)
+	auto RenderGraphBuilder::CreateTexture(const std::string& name, const RHI::TextureDesc& desc) -> RGResourceHandle
 	{
 		// Delegate the actual allocation logic to the main graph
 		return m_Graph.CreateResource(name, desc);
 	}
 
-	RGResourceHandle RenderGraphBuilder::CreateBuffer(const std::string& name, const RHI::BufferDesc& desc)
+	auto RenderGraphBuilder::CreateBuffer(const std::string& name, const RHI::BufferDesc& desc) -> RGResourceHandle
 	{
 		return m_Graph.CreateResource(name, desc);
 	}
 
-	RHI::IShader* RenderGraphBuilder::LoadShader(const std::string& path, RHI::ShaderStage stage)
+	auto RenderGraphBuilder::LoadShader(const std::string& path, RHI::ShaderStage stage) -> RHI::IShader*
 	{
 		return LoadShader(ResolveShader(path), stage);
 	}
 
-	AssetHandle RenderGraphBuilder::ResolveShader(const std::string& path)
+	auto RenderGraphBuilder::ResolveShader(const std::string& path) -> AssetHandle
 	{
 		return AssetManager::Get().GetAsset(AssetType::Shader, path);
 	}
 
-	RHI::IShader* RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage, RHI::MaterialMode mode)
+	auto RenderGraphBuilder::LoadShader(AssetHandle handle, RHI::ShaderStage stage, RHI::MaterialMode mode) -> RHI::IShader*
 	{
 		auto shader = ShaderLibrary::AcquireShader(handle, stage, mode);
 		if (shader)
@@ -166,7 +166,7 @@ namespace Mixture
 		return shader.get();
 	}
 
-	RHI::IPipeline* RenderGraphBuilder::CreatePipeline(RHI::PipelineDesc& desc)
+	auto RenderGraphBuilder::CreatePipeline(RHI::PipelineDesc& desc) -> RHI::IPipeline*
 	{
 		// If shader assets are not loaded yet, we can't create the pipeline.
 		if (desc.VertexShader == nullptr)

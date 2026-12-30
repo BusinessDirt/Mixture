@@ -7,7 +7,7 @@
 
 namespace Mixture
 {
-	Ref<IAsset> TextureSerializer::Load(const Vector<char>& data, const AssetMetadata& metadata)
+	auto TextureSerializer::Load(const Vector<char>& data, const AssetMetadata& metadata) -> Ref<IAsset>
 	{
 		if (data.empty())
 		{

@@ -1,13 +1,15 @@
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "mxpch.hpp"
 #include "Platform/Metal/Resources/Texture.hpp"
+
+#include <utility>
 #include "Platform/Metal/Device.hpp"
 #include "Platform/Metal/EnumMapper.hpp"
 
 namespace Mixture::Metal
 {
 	Texture::Texture(Ref<Device> device, const RHI::TextureDesc& desc, std::span<const std::byte> initialData)
-		: m_Device(device), m_Width(desc.Width), m_Height(desc.Height), m_Format(desc.PixelFormat), m_DebugName(desc.DebugName), m_OwnsTexture(true)
+		: m_Device(std::move(device)), m_Width(desc.Width), m_Height(desc.Height), m_Format(desc.PixelFormat), m_DebugName(desc.DebugName), m_OwnsTexture(true)
 	{
 		if (!m_Device || !m_Device->GetHandle())
 		{
@@ -59,7 +61,7 @@ namespace Mixture::Metal
 	}
 
 	Texture::Texture(Ref<Device> device, RHI::Format format, MTL::Texture* texture, uint32_t width, uint32_t height)
-		: m_Device(device), m_Width(width), m_Height(height), m_Format(format), m_Texture(texture), m_OwnsTexture(false)
+		: m_Device(std::move(device)), m_Width(width), m_Height(height), m_Format(format), m_Texture(texture)
 	{
 	}
 
