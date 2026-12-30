@@ -1,3 +1,4 @@
+#include "Mixture/Render/RHI/MaterialTable.hpp"
 #include <gtest/gtest.h>
 #include "Mixture/Render/SceneRenderer.hpp"
 #include "Mixture/Scene/Scene.hpp"
@@ -26,3 +27,46 @@ namespace Mixture::Tests
 		EXPECT_EQ(SceneView::Extract(scene, 1.0f).Draws.size(), 1u);
 	}
 } // namespace Mixture::Tests
+
+namespace Mixture::Tests
+{
+    TEST(SceneRendererTests, PinnedMaterial)
+    {
+        struct Image final : RHI::ITexture
+        {
+            uint32_t GetWidth() const override { return 1; }
+            uint32_t GetHeight() const override { return 1; }
+            RHI::Format GetFormat() const override { return RHI::Format::R8G8B8A8_UNORM; }
+            std::string_view GetDebugName() const override { return "Albedo"; }
+        };
+        RHI::MaterialTable table(1);
+        auto original = CreateRef<Image>();
+        auto replacement = CreateRef<Image>();
+        auto indirect = CreateRef<Image>();
+        std::weak_ptr<Image> retained = indirect;
+        auto first = table.Publish({indirect, original}, 1);
+        auto recorded = table.Pin(first);
+        EXPECT_EQ(recorded.Mode(true), RHI::MaterialMode::Indexed);
+        EXPECT_EQ(recorded.Mode(false), RHI::MaterialMode::Conventional);
+        auto next = table.Replace(first, {replacement}, 0);
+        EXPECT_NE(next.Slot, first.Slot);
+        EXPECT_THROW(table.Pin(first), std::invalid_argument);
+        EXPECT_EQ(recorded.Selected(), original.get());
+        EXPECT_EQ(recorded.Select(0).Selected(), indirect.get());
+        EXPECT_EQ(recorded.Select(0).Retain(), recorded.Retain());
+        EXPECT_THROW(recorded.Select(2), std::invalid_argument);
+        EXPECT_EQ(table.Pin(next).Selected(), replacement.get());
+        EXPECT_EQ(table.Pin(next).Mode(true), RHI::MaterialMode::Conventional);
+        indirect.reset();
+        EXPECT_FALSE(retained.expired());
+        EXPECT_THROW(table.Replace(next, {replacement}, 1), std::invalid_argument);
+        EXPECT_EQ(table.Pin(next).Selected(), replacement.get());
+        recorded = {};
+        EXPECT_TRUE(retained.expired());
+        auto recycled = table.Replace(next, {original}, 0);
+        EXPECT_EQ(recycled.Slot, first.Slot);
+        EXPECT_NE(recycled.Generation, first.Generation);
+        EXPECT_THROW(table.Pin(first), std::invalid_argument);
+        EXPECT_EQ(table.Pin(recycled).Mode(true), RHI::MaterialMode::Indexed);
+    }
+}

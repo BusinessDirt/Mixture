@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Render/RHI/ResourceHistory.hpp"
+
 /**
  * @file IBuffer.hpp
  * @brief Interface for GPU buffers.
@@ -8,6 +10,8 @@
 #include "Mixture/Core/Base.hpp"
 
 #include <cstdint>
+#include <span>
+#include <stdexcept>
 #include <string>
 
 namespace Mixture::RHI
@@ -78,7 +82,7 @@ namespace Mixture::RHI
 	/**
 	 * @brief Interface representing a GPU buffer.
 	 */
-	class IBuffer
+	class IBuffer : public TrackedResource
 	{
 	public:
 		/**
@@ -97,6 +101,12 @@ namespace Mixture::RHI
 		 * @return The BufferUsage enum value.
 		 */
 		virtual BufferUsage GetUsage() const = 0;
+
+        /** Copy a completed transfer destination to CPU memory after the caller waits for its token. */
+        virtual void Readback(std::span<std::byte>) const
+        {
+            throw std::logic_error("Buffer readback is not supported");
+        }
 	};
 
 	inline std::string_view ToString(BufferUsage usage)

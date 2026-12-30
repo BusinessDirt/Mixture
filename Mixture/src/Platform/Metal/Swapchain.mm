@@ -98,6 +98,10 @@ namespace Mixture::Metal
 	{
 		if (m_CurrentDrawable)
 			submission.presentDrawable(m_CurrentDrawable);
+    }
+
+    void Swapchain::ReleaseDrawable() noexcept
+    {
 		m_CurrentTexture.reset();
 		m_CurrentDrawable = nullptr;
 	}

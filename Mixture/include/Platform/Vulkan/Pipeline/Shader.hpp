@@ -36,6 +36,9 @@ namespace Mixture::Vulkan
 		/** Check alignment and the SPIR-V header before passing data to Vulkan. */
 		static void ValidateBytecode(const void* data, size_t size);
 
+        /** True only for a reflected compute entry with a fixed unit workgroup. */
+        bool HasUnitWorkgroup() const { return m_UnitWorkgroup; }
+
 		RHI::ShaderStage GetStage() const override
 		{
 			return m_Stage;
@@ -81,6 +84,7 @@ namespace Mixture::Vulkan
 		RHI::ShaderStage m_Stage;
 		RHI::ShaderIdentity m_Identity;
 		ShaderReflectionData m_ReflectionData;
+        bool m_UnitWorkgroup = false;
 		vk::ShaderModule m_Handle = nullptr;
 	};
 } // namespace Mixture::Vulkan

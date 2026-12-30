@@ -6,6 +6,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstring>
 #include <cstdlib>
+#include <unordered_set>
 
 namespace Mixture
 {
@@ -54,12 +55,12 @@ namespace Mixture
 		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform)
 				   {
             if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({ transform.GetTransform(), mesh.MaterialAsset->GetData() }); });
+                view.Draws.push_back({ transform.GetTransform(), mesh.MaterialAsset->GetData(), mesh.MaterialAsset->GetAlbedoMaps() }); });
 		return view;
 	}
 
 	bool SceneRenderer::AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
-								const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex)
+								const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex, bool keepAlive)
 	{
 		m_DrewScene = false;
 		const auto& target = graph.GetTextureDesc(output);
@@ -91,6 +92,8 @@ namespace Mixture
 		{
 			glm::mat4 Model;
 			RHI::IBuffer* Uniform;
+            RHI::MaterialSnapshot Maps;
+            RHI::MaterialMode Mode;
 		};
 
 		Vector<Draw> draws;
@@ -98,10 +101,26 @@ namespace Mixture
 		// Share identical uploads without changing draw order. Retire unused
 		// entries when this completed frame slot is recorded again.
 		MaterialBuffers used;
+        std::array<bool, 3> needed{};
+        Vector<RHI::ITexture*> sampled;
+        std::unordered_set<RHI::ITexture*> declared;
+        std::unordered_set<void*> pages;
+        const bool supportsIndexing = m_Device.SupportsMaterialIndexing();
 		for (const auto& draw : view.Draws)
 		{
 			MaterialKey key;
-			std::memcpy(key.data(), &draw.Surface, key.size());
+			const auto mode = draw.AlbedoMaps.Mode(supportsIndexing);
+            needed.at(static_cast<size_t>(mode)) = true;
+            auto surface = draw.Surface;
+            surface.MapIndex = mode == RHI::MaterialMode::Indexed ? draw.AlbedoMaps.Index() : 0;
+            std::memcpy(key.data(), &surface, key.size());
+            if (draw.AlbedoMaps && pages.insert(draw.AlbedoMaps.Retain().get()).second)
+            {
+                graph.Retain(draw.AlbedoMaps.Retain());
+                for (const auto& image : draw.AlbedoMaps.Images())
+                    if (declared.insert(image.get()).second)
+                        sampled.push_back(image.get());
+            }
 			auto [entry, first] = used.try_emplace(key);
 			auto& uniform = entry->second;
 			if (first)
@@ -125,7 +144,7 @@ namespace Mixture
 				}
 				graph.Retain(uniform);
 			}
-			draws.push_back({draw.Model, uniform.get()});
+			draws.push_back({draw.Model, uniform.get(), draw.AlbedoMaps, mode});
 		}
 		frame.Materials = std::move(used);
 		graph.Retain(vertices);
@@ -134,7 +153,7 @@ namespace Mixture
 
 		struct ScenePassData
 		{
-			RHI::IPipeline* Pipeline;
+			std::array<RHI::IPipeline*, 3> Pipelines{};
 		};
 
 		RHI::TextureDesc depthDesc;
@@ -144,10 +163,11 @@ namespace Mixture
 		depthDesc.Usage = RHI::TextureUsage::DepthStencilAttachment;
 		depthDesc.DebugName = "SceneDepthBuffer";
 
-		RGResourceHandle depthResource = graph.CreateResource("SceneDepth", depthDesc);
+		RGResourceHandle depthResource = graph.CreateResource(keepAlive ? "SceneDepth" + std::to_string(output.ID) : "SceneDepth", depthDesc);
 
 		graph.AddPass<ScenePassData>("GBufferPass", [&](RenderGraphBuilder& builder, ScenePassData& data)
 									 {
+                builder.AllowParallelRecording();
                 RGAttachmentInfo colorInfo;
                 colorInfo.Handle = output;
                 colorInfo.LoadOp = RHI::LoadOp::Clear;
@@ -162,37 +182,60 @@ namespace Mixture
                 depthInfo.StoreOp = RHI::StoreOp::DontCare;
                 depthInfo.DepthClearValue = 1.0f;
 
+                if (keepAlive)
+                    builder.SetSideEffect();
                 builder.Write(colorInfo);
                 builder.Write(depthInfo);
 
+                for (auto* image : sampled)
+                    builder.ReadSampled(*image);
+                const auto shader = builder.ResolveShader("Default.slang");
                 RHI::PipelineDesc desc;
-                desc.VertexShader = builder.LoadShader("Default.slang", RHI::ShaderStage::Vertex);
-                desc.FragmentShader = builder.LoadShader("Default.slang", RHI::ShaderStage::Fragment);
                 desc.Rasterizer.cullMode = RHI::CullMode::Back;
                 desc.DepthStencil.depthTest = true;
                 desc.DepthStencil.depthWrite = true;
                 desc.DepthStencil.depthCompareOp = RHI::CompareOp::Less;
                 desc.DepthAttachmentFormat = RHI::Format::D32_FLOAT;
-                data.Pipeline = desc.VertexShader && desc.FragmentShader ? builder.CreatePipeline(desc) : nullptr; }, [this, camera = frame.Camera.get(), lights = frame.Lights.get(), vertex = vertices.get(), count, draws = std::move(draws)](const RenderGraphRegistry&, const ScenePassData& data, RHI::ICommandList* cmd)
+                for (size_t i = 0; i < needed.size(); ++i)
+                {
+                    if (!needed[i])
+                        continue;
+                    const auto mode = static_cast<RHI::MaterialMode>(i);
+                    desc.VertexShader = builder.LoadShader(shader, RHI::ShaderStage::Vertex, mode);
+                    desc.FragmentShader = builder.LoadShader(shader, RHI::ShaderStage::Fragment, mode);
+                    if (desc.VertexShader && desc.FragmentShader)
+                        data.Pipelines[i] = builder.CreatePipeline(desc);
+                } }, [this, camera = frame.Camera.get(), lights = frame.Lights.get(), vertex = vertices.get(), count, draws = std::move(draws)](const RenderGraphRegistry&, const ScenePassData& data, RHI::ICommandList* cmd)
 									 {
-                if (!data.Pipeline) return;
-                cmd->BindPipeline(data.Pipeline);
-                cmd->BindVertexBuffer(vertex, 0);
-                cmd->SetUniformBuffer(0, camera, 0);
-                cmd->SetUniformBuffer(0, lights, 2);
+                RHI::IPipeline* pipeline = nullptr;
                 static const bool forceBind = std::getenv("MIXTURE_FORCE_MATERIAL_BIND") != nullptr;
                 RHI::IBuffer* bound = nullptr;
                 for (const auto& draw : draws)
                 {
+                    auto* next = data.Pipelines.at(static_cast<size_t>(draw.Mode));
+                    if (!next)
+                        continue;
+                    if (next != pipeline)
+                    {
+                        pipeline = next;
+                        cmd->BindPipeline(pipeline);
+                        cmd->BindVertexBuffer(vertex, 0);
+                        cmd->SetUniformBuffer(0, camera, 0);
+                        cmd->SetUniformBuffer(0, lights, 2);
+                        bound = nullptr;
+                    }
+                    if (draw.Maps)
+                        cmd->BindMaterial(draw.Maps);
                     if (forceBind || draw.Uniform != bound)
                     {
                         cmd->SetUniformBuffer(0, draw.Uniform, 1);
                         bound = draw.Uniform;
                     }
-                    cmd->PushConstants(data.Pipeline, RHI::ShaderStage::Vertex, &draw.Model, sizeof(draw.Model));
+                    cmd->PushConstants(pipeline, RHI::ShaderStage::Vertex, &draw.Model, sizeof(draw.Model));
                     cmd->Draw(count, 1, 0, 0);
-                    m_DrewScene = true;
-                } });
+                }
+                if (pipeline)
+                    m_DrewScene.store(true, std::memory_order_relaxed); });
 		return true;
 	}
 } // namespace Mixture

@@ -58,18 +58,18 @@ namespace Mixture::Vulkan
 		CreateImageViews();
 	}
 
-	bool Swapchain::AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore)
+	bool Swapchain::AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore, bool& suboptimal)
 	{
 		// Time out: UINT64_MAX (Wait forever)
 		vk::Result result = m_Device->GetHandle().acquireNextImageKHR(
 			m_Swapchain, UINT64_MAX, semaphore,
 			nullptr, outImageIndex);
 
-		if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR)
-		{
-			return false; // Resize required
-		}
-		else if (result != vk::Result::eSuccess)
+        // SUBOPTIMAL still acquires an image and schedules the semaphore signal.
+        suboptimal = result == vk::Result::eSuboptimalKHR;
+        if (result == vk::Result::eErrorOutOfDateKHR)
+            return false;
+        if (result != vk::Result::eSuccess && !suboptimal)
 			throw std::runtime_error("Failed to acquire a Vulkan swapchain image: " + vk::to_string(result));
 
 		return true;
@@ -89,7 +89,7 @@ namespace Mixture::Vulkan
 		vk::Result result;
 		try
 		{
-			result = presentQueue.presentKHR(presentInfo);
+			result = m_Device->Present(presentQueue, presentInfo);
 		}
 		catch (vk::SystemError& err)
 		{

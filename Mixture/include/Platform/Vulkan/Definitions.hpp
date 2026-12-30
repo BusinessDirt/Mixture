@@ -38,6 +38,35 @@ namespace Mixture::Vulkan
 		}
 	};
 
+    /** Prefer independent families for explicit work. Graphics and compute support transfers implicitly. */
+    inline QueueFamilyIndices ChooseCommandFamilies(const Vector<vk::QueueFamilyProperties>& families)
+    {
+        QueueFamilyIndices result;
+        using Flag = vk::QueueFlagBits;
+        for (uint32_t i = 0; i < families.size(); ++i)
+            if (families[i].queueCount && (families[i].queueFlags & Flag::eGraphics))
+            {
+                result.Graphics = i;
+                break;
+            }
+        for (uint32_t i = 0; i < families.size(); ++i)
+            if (families[i].queueCount && (families[i].queueFlags & Flag::eCompute))
+            {
+                result.Compute = i;
+                if (i != result.Graphics)
+                    break;
+            }
+        result.Transfer = result.Graphics;
+        for (uint32_t i = 0; i < families.size(); ++i)
+            if (families[i].queueCount && i != result.Graphics && i != result.Compute &&
+                (families[i].queueFlags & (Flag::eTransfer | Flag::eGraphics | Flag::eCompute)))
+            {
+                result.Transfer = i;
+                break;
+            }
+        return result;
+    }
+
 	inline Vector<uint32_t> CollectQueueFamilyIndices(const QueueFamilyIndices& indices)
 	{
 		Vector<uint32_t> result;

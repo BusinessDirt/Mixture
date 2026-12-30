@@ -17,6 +17,8 @@
 #include "Mixture/Util/FileSystemWatcher.hpp"
 
 #include <array>
+#include <functional>
+#include <utility>
 #include <mutex>
 #include <thread>
 #include <queue>
@@ -78,7 +80,15 @@ namespace Mixture
 		using CommitUpload = std::function<void()>;
 		using PrepareUpload = std::function<CommitUpload(const Ref<IAsset>&)>;
 		void SetUploader(AssetType type, PrepareUpload prepare);
-		void PublishPending(size_t limit = 8);
+        /** Configure on the application thread outside publication. Called without locks
+         * after preparation and before cache replacement. Throw to reject the candidate.
+         */
+        void SetUploadSubmission(std::function<void()> submit)
+        {
+            m_SubmitUploads = std::move(submit);
+        }
+
+        void PublishPending(size_t limit = 8);
 
 		struct MemoryUsage
 		{
@@ -243,7 +253,8 @@ namespace Mixture
 		std::deque<Candidate> m_Pending;
 		size_t m_PendingBytes = 0;
 		size_t m_PendingLimit = 512 * 1024 * 1024;
-		std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
+        std::function<void()> m_SubmitUploads;
+        std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
 		void DropPending(UUID id);
 		void Notify(AssetType type, UUID id);
 		std::mutex m_CacheMutex;

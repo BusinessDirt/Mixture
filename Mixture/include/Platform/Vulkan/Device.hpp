@@ -12,6 +12,10 @@
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 
 #include <vma/vk_mem_alloc.h>
+#include <mutex>
+#include <vector>
+
+namespace Mixture::Tests { class VulkanGraphicsTests; }
 
 namespace Mixture::Vulkan
 {
@@ -21,6 +25,7 @@ namespace Mixture::Vulkan
 	class Device : public RHI::IGraphicsDevice, public std::enable_shared_from_this<Device>
 	{
 	public:
+        bool SupportsMaterialIndexing() const override;
 		/**
 		 * @brief Constructor.
 		 *
@@ -56,8 +61,21 @@ namespace Mixture::Vulkan
 			return *m_PhysicalDevice;
 		}
 
-		/** Submits recorded work on the render thread. */
-		void Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo, vk::Fence fence = {});
+        /** Serialize native submissions, including legacy upload workers sharing this queue. */
+        RHI::QueueToken Submit(vk::Queue queue, const vk::SubmitInfo& submitInfo);
+
+        /** Serialize presentation against submissions to the same physical queue. */
+        vk::Result Present(vk::Queue queue, const vk::PresentInfoKHR& info);
+
+        /** Wait for a token issued by this device. Throws on device loss. */
+        void Wait(RHI::QueueToken token);
+        bool HasSubmitted(RHI::QueueToken token) const override
+        {
+            std::lock_guard lock(m_QueueMutex);
+            return m_Completion.HasSubmitted(token);
+        }
+
+        bool IsComplete(const RHI::CompletionSet& uses) const override;
 
 		/**
 		 * @brief Creates a Vulkan shader module.
@@ -99,13 +117,25 @@ namespace Mixture::Vulkan
 		 * @return Ref<RHI::IPipeline> The created pipeline.
 		 */
 		Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
+        Ref<RHI::IPipeline> CreateComputePipeline(RHI::IShader& shader) override;
 
-		void WaitForIdle() override
-		{
-			m_Device.waitIdle();
-		}
+        void WaitForIdle() override;
 
 	private:
+        friend class Mixture::Tests::VulkanGraphicsTests;
+        struct Submission
+        {
+            Ref<vk::UniqueFence> Fence;
+            RHI::QueueToken Token;
+        };
+
+        void PollLocked() const;
+        mutable std::mutex m_QueueMutex;
+        mutable RHI::CompletionFrontier m_Completion;
+        mutable std::vector<Submission> m_Submissions;
+        bool m_MaterialIndexing = false;
+        std::vector<vk::Queue> m_Queues;
+
 		Ref<Instance> m_Instance;
 		Ref<PhysicalDevice> m_PhysicalDevice;
 		vk::Device m_Device = nullptr;

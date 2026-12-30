@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Render/RHI/ResourceHistory.hpp"
+
 /**
  * @file ITexture.hpp
  * @brief Interface for GPU textures.
@@ -81,7 +83,7 @@ namespace Mixture::RHI
 	/**
 	 * @brief Interface representing a GPU texture.
 	 */
-	class ITexture
+	class ITexture : public TrackedResource
 	{
 	public:
 		/**

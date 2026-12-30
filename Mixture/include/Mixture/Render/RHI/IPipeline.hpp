@@ -13,6 +13,8 @@
 
 #include "Mixture/Assets/Shaders/SlangShaderReflector.hpp"
 
+#include <stdexcept>
+#include <set>
 #include <vector>
 #include <algorithm>
 #include <array>
@@ -148,6 +150,22 @@ namespace Mixture::RHI
 			return std::nullopt;
 		return layout;
 	}
+
+    /** Portable compute contract uses single storage buffers in descriptor set zero. */
+    inline void ValidateComputeBindings(const ShaderReflectionData& reflection)
+    {
+        if (!reflection.Textures.empty() || !reflection.UniformBuffers.empty() || !reflection.StorageImages.empty() ||
+            !reflection.PushConstants.empty() || !reflection.Samplers.empty())
+            throw std::invalid_argument("Compute pipelines currently accept storage buffers only");
+        std::set<uint32_t> logical, native;
+        for (const auto& binding : reflection.StorageBuffers)
+        {
+            const auto slot = binding.NativeBinding.value_or(binding.Binding);
+            if (binding.Set || binding.Count != 1 || binding.Type != ShaderReflectionData::ResourceType::StorageBuffer ||
+                slot >= 31 || !logical.insert(binding.Binding).second || !native.insert(slot).second)
+                throw std::invalid_argument("Invalid or duplicate compute storage binding");
+        }
+    }
 
 	/**
 	 * @brief Interface representing a graphics pipeline state object.

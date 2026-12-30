@@ -5,6 +5,7 @@
 #include "Panels/IEditorPanel.hpp"
 
 #include <concepts>
+#include <map>
 
 namespace Mixture
 {
@@ -96,9 +97,13 @@ namespace Mixture
 		Ref<EditorContext> m_Context;
 		void* PrepareViewport(uint32_t width, uint32_t height);
 		void ReleaseViewport();
-		Ref<RHI::ITexture> m_ViewportTexture;
-		void* m_ViewportTextureID = nullptr;
-		uint32_t m_TextureWidth = 0, m_TextureHeight = 0;
+        struct ViewportTarget
+        {
+            Ref<RHI::ITexture> Texture;
+            void* TextureID = nullptr;
+        };
+        // Each target is sampled by ImGui until its own submission completes.
+        std::map<uint32_t, ViewportTarget> m_ViewportTargets;
 		RGResourceHandle m_CurrentViewportTarget;
 		bool m_IsAttached = false;
 		bool m_ResetLayoutRequested = false;

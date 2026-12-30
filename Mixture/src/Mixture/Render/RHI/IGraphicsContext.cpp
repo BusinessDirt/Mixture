@@ -1,4 +1,11 @@
 #include "mxpch.hpp"
+#include <stdexcept>
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <future>
+#include <iterator>
+#include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
 
 #include "Mixture/Core/Application.hpp"
@@ -11,6 +18,303 @@
 
 namespace Mixture::RHI
 {
+    FrameLease::FrameLease(IGraphicsContext& owner, ITexture& image) noexcept
+        : m_Owner(&owner), m_Image(&image)
+    {
+        owner.m_Lease = this;
+    }
+
+    FrameLease::FrameLease(FrameLease&& other) noexcept
+    {
+        *this = std::move(other);
+    }
+
+    FrameLease& FrameLease::operator=(FrameLease&& other) noexcept
+    {
+        if (this != &other)
+        {
+            if (m_Owner)
+                m_Owner->Release();
+            m_Owner = std::exchange(other.m_Owner, nullptr);
+            m_Image = std::exchange(other.m_Image, nullptr);
+            if (m_Owner)
+                m_Owner->m_Lease = this;
+        }
+        return *this;
+    }
+
+    FrameLease::~FrameLease()
+    {
+        if (m_Owner)
+            m_Owner->Release();
+    }
+
+    ICommandList::~ICommandList()
+    {
+        if (m_Owner)
+            m_Owner->Release();
+    }
+
+    void ICommandList::BeginRecording()
+    {
+        if (m_State == State::Standalone)
+            return;
+        if (m_State != State::Ready)
+            throw std::logic_error("Command list is not ready to record");
+        m_State = State::Recording;
+    }
+
+    void ICommandList::FinishRecording()
+    {
+        RequireRecording();
+        if (m_State != State::Standalone)
+            m_State = State::Ended;
+    }
+
+    std::optional<FrameLease> IGraphicsContext::Acquire()
+    {
+        if (m_Batching || m_List || m_Lease)
+            throw std::logic_error("Cannot acquire during an active frame");
+        PrepareSlot();
+        m_SlotResources.erase(GetCurrentFrameIndex());
+        try
+        {
+            if (auto* image = AcquireImage())
+                return FrameLease(*this, *image);
+        }
+        catch (...)
+        {
+            Release();
+            throw;
+        }
+        Release();
+        return std::nullopt;
+    }
+
+    Scope<ICommandList> IGraphicsContext::GetCommandBuffer()
+    {
+        if (m_Batching || m_List || m_Submitted)
+            throw std::logic_error("Only one command list per frame is supported");
+        if (!m_Lease)
+        {
+            PrepareSlot();
+            m_SlotResources.erase(GetCurrentFrameIndex());
+        }
+        Scope<ICommandList> list;
+        try
+        {
+            list = CreateList();
+        }
+        catch (...)
+        {
+            Release();
+            throw;
+        }
+        if (!list)
+        {
+            Release();
+            return nullptr;
+        }
+        m_List = list.get();
+        m_List->m_Owner = this;
+        m_List->m_State = ICommandList::State::Ready;
+        return list;
+    }
+
+    bool IGraphicsContext::RecordParallel(ICommandList& primary, size_t passes,
+                                          const std::function<void(ICommandList&, size_t, size_t)>& record)
+    {
+        if (passes < 2 || &primary != m_List || !TaskSystem::IsInitialized())
+            return false;
+        constexpr size_t MaxWorkers = 4;
+        const size_t count = std::min(passes, MaxWorkers);
+        try
+        {
+            primary.RequireRecording();
+            auto group = PrepareParallel(count);
+            if (!group.Record)
+                return false;
+
+            std::array<RenderStats, MaxWorkers> counters;
+            std::array<std::future<void>, MaxWorkers> jobs;
+            std::exception_ptr failure;
+            try
+            {
+                for (size_t lane = 0; lane < count; ++lane)
+                {
+                    jobs[lane] = TaskSystem::SubmitFuture([&, lane]
+                    {
+                        group.Record(lane, [&](ICommandList& list)
+                        {
+                            list.SetStats(counters[lane]);
+                            list.Begin();
+                            const size_t width = passes / count;
+                            const size_t extra = passes % count;
+                            const size_t begin = width * lane + std::min(lane, extra);
+                            record(list, begin, begin + width + (lane < extra));
+                            list.End();
+                        });
+                    });
+                }
+            }
+            catch (...)
+            {
+                // Scheduling itself may fail after earlier workers have started.
+                failure = std::current_exception();
+            }
+            for (auto& job : jobs)
+            {
+                if (!job.valid())
+                    continue;
+                try
+                {
+                    job.get();
+                }
+                catch (...)
+                {
+                    if (!failure)
+                        failure = std::current_exception();
+                }
+            }
+            if (failure)
+                std::rethrow_exception(failure);
+
+            group.Append();
+            for (size_t lane = 0; lane < count; ++lane)
+                primary.Stats().MergeRecording(counters[lane]);
+            return true;
+        }
+        catch (...)
+        {
+            Release();
+            throw;
+        }
+    }
+
+    void IGraphicsContext::RetainRecording(ICommandList& commands, Vector<Ref<void>> resources)
+    {
+        if (m_List != &commands)
+            throw std::logic_error("Recording pins require this context's active command list");
+        commands.RequireRecording();
+        if (resources.empty())
+            return;
+        auto& pins = m_SlotResources[GetCurrentFrameIndex()];
+        if (pins.empty())
+            pins = std::move(resources);
+        else
+            pins.insert(pins.end(), std::make_move_iterator(resources.begin()), std::make_move_iterator(resources.end()));
+    }
+
+    QueueToken IGraphicsContext::Submit(ICommandList& commands)
+    {
+        if (m_List != &commands || commands.m_State != ICommandList::State::Ended)
+            throw std::logic_error("Submit requires this context's ended command list");
+        try
+        {
+            const auto token = SubmitList(HasLease());
+            m_Submitted = true;
+            commands.m_Owner = nullptr;
+            commands.m_State = ICommandList::State::Retired;
+            m_List = nullptr;
+            if (!m_Lease)
+                Release();
+            return token;
+        }
+        catch (...)
+        {
+            Release(ReleaseReason::SubmissionFailed);
+            throw;
+        }
+    }
+
+    Vector<QueueToken> IGraphicsContext::Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained)
+    {
+        if (m_List || m_Lease || m_Batching)
+            throw std::logic_error("Offscreen batches require an idle recording context");
+        if (batches.empty())
+            return {};
+        const auto queues = Queues();
+        for (size_t i = 0; i < batches.size(); ++i)
+        {
+            const auto& batch = batches[i];
+            if (!batch.Record || (batch.PhysicalQueue != queues.Resolve(batch.Kind) && batch.PhysicalQueue != queues.Graphics))
+                throw std::invalid_argument("Batch does not match this device's queue mapping");
+            if ((batch.NeedsCompute || batch.Kind == QueueKind::Compute) && !SupportsCompute(batch.PhysicalQueue))
+                throw std::logic_error("Compute is unavailable on the requested queue");
+            for (auto wait : batch.Waits)
+                if (wait.Producer >= i || batches[wait.Producer].PhysicalQueue == batch.PhysicalQueue || wait.Stages == RGStage::None)
+                    throw std::invalid_argument("Invalid cross-queue batch dependency");
+        }
+
+        Vector<QueueToken> accepted;
+        accepted.reserve(batches.size());
+        PrepareSlot();
+        m_Batching = true;
+        try
+        {
+            m_SlotResources[GetCurrentFrameIndex()] = std::move(retained);
+            for (const auto& batch : batches)
+            {
+                auto token = SubmitBatch(batches, accepted);
+                m_Submitted = true;
+                if (!token.Value || token.Queue != batch.PhysicalQueue)
+                    throw std::logic_error("Backend returned an invalid batch token");
+                accepted.push_back(token);
+                if (batch.Accepted)
+                    batch.Accepted(token);
+            }
+        }
+        catch (...)
+        {
+            if (!m_Submitted)
+                m_SlotResources.erase(GetCurrentFrameIndex());
+            Release();
+            throw;
+        }
+        Release();
+        return accepted;
+    }
+
+    void IGraphicsContext::Present(FrameLease&& frame)
+    {
+        if (m_Lease != &frame || !m_Submitted)
+            throw std::logic_error("Present requires this context's submitted frame");
+        try
+        {
+            PresentImage();
+            Release(ReleaseReason::Presented);
+        }
+        catch (...)
+        {
+            Release();
+            throw;
+        }
+    }
+
+    void IGraphicsContext::Release(ReleaseReason reason) noexcept
+    {
+        if (m_List)
+        {
+            m_List->DiscardRecording();
+            // A failed native submission may have queued a prefix. Keep its
+            // resources until the next successful slot wait or device teardown.
+            if (reason != ReleaseReason::SubmissionFailed)
+                m_SlotResources.erase(GetCurrentFrameIndex());
+            m_List->m_Owner = nullptr;
+            m_List->m_State = ICommandList::State::Retired;
+            m_List = nullptr;
+        }
+        ReleaseFrame(reason == ReleaseReason::Presented);
+        m_Batching = false;
+        if (m_Lease)
+        {
+            m_Lease->m_Owner = nullptr;
+            m_Lease->m_Image = nullptr;
+            m_Lease = nullptr;
+        }
+        m_Submitted = false;
+    }
+
 	Scope<IGraphicsContext> IGraphicsContext::Create(const ApplicationDescription& appDescription, void* windowHandle)
 	{
 		switch (appDescription.API)

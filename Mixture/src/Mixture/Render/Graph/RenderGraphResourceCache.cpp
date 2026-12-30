@@ -18,6 +18,7 @@ namespace Mixture
 	void RenderGraphResourceCache::BeginFrame(std::optional<uint32_t> completedSlot, Vector<Ref<void>> retained)
 	{
 		m_FrameActive = false;
+        m_RequireUnpinned = false;
 		if (!completedSlot)
 			throw std::logic_error("Frame slot is still in flight");
 		const auto frameIndex = *completedSlot;
@@ -60,7 +61,8 @@ namespace Mixture
 		auto& entries = m_TextureCache[key];
 		for (auto& entry : entries)
 		{
-			if (entry.FrameIndex == m_CurrentFrameIndex && !entry.UsedInLastFrame)
+			if (entry.FrameIndex == m_CurrentFrameIndex && !entry.UsedInLastFrame &&
+                (!m_RequireUnpinned || entry.ResourceRef.use_count() == 1))
 			{
 				entry.UsedInLastFrame = true;
 				return entry.ResourceRef;
@@ -85,7 +87,8 @@ namespace Mixture
 		auto& entries = m_BufferCache[key];
 		for (auto& entry : entries)
 		{
-			if (entry.FrameIndex == m_CurrentFrameIndex && !entry.UsedInLastFrame)
+			if (entry.FrameIndex == m_CurrentFrameIndex && !entry.UsedInLastFrame &&
+                (!m_RequireUnpinned || entry.ResourceRef.use_count() == 1))
 			{
 				entry.UsedInLastFrame = true;
 				return entry.ResourceRef;

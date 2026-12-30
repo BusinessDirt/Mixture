@@ -38,7 +38,9 @@ namespace Mixture::Vulkan
 		Pipeline(Ref<Device> device, const RHI::PipelineDesc& desc);
 		~Pipeline();
 
-		bool IsValid() const override
+		const RHI::MaterialLayout& Material() const { return m_Material; }
+
+        bool IsValid() const override
 		{
 			return static_cast<bool>(m_Handle) && static_cast<bool>(m_Layout);
 		}
@@ -73,13 +75,18 @@ namespace Mixture::Vulkan
 			return set < m_DescriptorSetLayouts.size() ? m_DescriptorSetLayouts[set] : vk::DescriptorSetLayout{};
 		}
 
-		const vk::PushConstantRange* FindPushConstantRange(vk::ShaderStageFlags stage, uint32_t size) const;
+        /** True when one generic descriptor can be written at this logical binding. */
+        bool AcceptsDescriptor(uint32_t set, uint32_t binding, vk::DescriptorType type) const;
+
+        const vk::PushConstantRange* FindPushConstantRange(vk::ShaderStageFlags stage, uint32_t size) const;
 
 	private:
+        RHI::MaterialLayout m_Material;
 		Ref<Device> m_Device;
 		vk::Pipeline m_Handle = nullptr;
 		vk::PipelineLayout m_Layout = nullptr;
-		Vector<vk::DescriptorSetLayout> m_DescriptorSetLayouts;
+        Vector<Vector<vk::DescriptorSetLayoutBinding>> m_DescriptorBindings;
+        Vector<vk::DescriptorSetLayout> m_DescriptorSetLayouts;
 		Vector<vk::PushConstantRange> m_PushConstantRanges;
 		const ShaderReflectionData* m_ReflectionData = nullptr;
 	};

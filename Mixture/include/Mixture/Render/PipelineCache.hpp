@@ -83,8 +83,8 @@ namespace Mixture
 				std::size_t seed = 0;
 
 				Util::HashCombine(seed,
-								  key.VertexShader.StableID, key.VertexShader.Version, key.VertexShader.Stage,
-								  key.FragmentShader.StableID, key.FragmentShader.Version, key.FragmentShader.Stage);
+								  key.VertexShader.StableID, key.VertexShader.Version, key.VertexShader.Stage, key.VertexShader.Material,
+								  key.FragmentShader.StableID, key.FragmentShader.Version, key.FragmentShader.Stage, key.FragmentShader.Material);
 
 				// Rasterizer
 				Util::HashCombine(seed, key.Rasterizer.polygonMode,

@@ -8,6 +8,7 @@
 #include "Platform/Vulkan/ResourcePolicy.hpp"
 
 #include <stdexcept>
+#include <utility>
 
 namespace Mixture::Vulkan
 {
@@ -26,37 +27,7 @@ namespace Mixture::Vulkan
 
 		if (!data.empty())
 		{
-			const VkDeviceSize imageSize = data.size();
-
-			auto allocator = m_Device->GetAllocator();
-
-			// Staging Buffer
-			VkBufferCreateInfo bufferInfo = {};
-			bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-			bufferInfo.size = imageSize;
-			bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-
-			VmaAllocationCreateInfo allocInfo = AllocationPolicy::Upload(true);
-
-			VkBuffer stagingBuffer;
-			VmaAllocation stagingAllocation;
-			VmaAllocationInfo stagingAllocInfo;
-
-			if (vmaCreateBuffer(allocator, &bufferInfo, &allocInfo, &stagingBuffer, &stagingAllocation, &stagingAllocInfo) != VK_SUCCESS)
-			{
-				Release();
-				throw std::runtime_error("Failed to create Vulkan texture upload staging buffer");
-			}
-
-			// Copy data to staging buffer
-			if (!stagingAllocInfo.pMappedData)
-			{
-				vmaDestroyBuffer(allocator, stagingBuffer, stagingAllocation);
-				Release();
-				throw std::runtime_error("Vulkan texture upload staging buffer was not mapped");
-			}
-			memcpy(stagingAllocInfo.pMappedData, data.data(), data.size());
-
+            auto allocator = m_Device->GetAllocator();
 			// Upload to Image
 			const vk::Image destinationImage = m_Image;
 			const vk::ImageAspectFlags aspect = GetImageAspect(m_Format);
@@ -73,43 +44,59 @@ namespace Mixture::Vulkan
 					finalState = RHI::ResourceState::ShaderResource;
 			}
 			const ResourceStateMapping finalMapping = MapResourceState(finalState);
-			Context::Get().EnqueueTransferUpload(
-				[stagingBuffer, destinationImage, width = m_Width, height = m_Height, aspect, finalMapping](vk::CommandBuffer cmd)
-				{
-					vk::ImageMemoryBarrier barrier{};
-					barrier.oldLayout = vk::ImageLayout::eUndefined;
-					barrier.newLayout = vk::ImageLayout::eTransferDstOptimal;
-					barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-					barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-					barrier.image = destinationImage;
-					barrier.subresourceRange.aspectMask = aspect;
-					barrier.subresourceRange.baseMipLevel = 0;
-					barrier.subresourceRange.levelCount = 1;
-					barrier.subresourceRange.baseArrayLayer = 0;
-					barrier.subresourceRange.layerCount = 1;
-					barrier.srcAccessMask = vk::AccessFlagBits::eNone;
-					barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
-					cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
-										vk::DependencyFlags(), 0, nullptr, 0, nullptr, 1, &barrier);
+            // The shared owner's deleter also runs if its control block allocation fails.
+            auto allocation = std::exchange(m_Allocation, nullptr);
+            try
+            {
+                m_UploadDestination = Ref<VmaAllocation_T>(allocation,
+                    [allocator, handle = m_Image](VmaAllocation owned)
+                    {
+                        vmaDestroyImage(allocator, handle, owned);
+                    });
+                m_Allocation = allocation;
+                Context::Get().EnqueueTransferUpload(History(), finalState, data, RHI::GetFormatStride(m_Format),
+                    m_UploadDestination, [destinationImage, width = m_Width, height = m_Height, aspect, finalMapping]
+                    (vk::CommandBuffer cmd, vk::Buffer source, vk::DeviceSize offset)
+                    {
+                        vk::ImageMemoryBarrier barrier{};
+                        barrier.oldLayout = vk::ImageLayout::eUndefined;
+                        barrier.newLayout = vk::ImageLayout::eTransferDstOptimal;
+                        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        barrier.image = destinationImage;
+                        barrier.subresourceRange.aspectMask = aspect;
+                        barrier.subresourceRange.baseMipLevel = 0;
+                        barrier.subresourceRange.levelCount = 1;
+                        barrier.subresourceRange.baseArrayLayer = 0;
+                        barrier.subresourceRange.layerCount = 1;
+                        barrier.srcAccessMask = vk::AccessFlagBits::eNone;
+                        barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
+                        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
+                                            vk::DependencyFlags(), 0, nullptr, 0, nullptr, 1, &barrier);
 
-					vk::BufferImageCopy region{};
-					region.imageSubresource.aspectMask = aspect;
-					region.imageSubresource.mipLevel = 0;
-					region.imageSubresource.baseArrayLayer = 0;
-					region.imageSubresource.layerCount = 1;
-					region.imageExtent = vk::Extent3D{width, height, 1};
-					cmd.copyBufferToImage(vk::Buffer(stagingBuffer), destinationImage,
-										  vk::ImageLayout::eTransferDstOptimal, 1, &region);
+                        vk::BufferImageCopy region{};
+                        region.bufferOffset = offset; // Zero row length and image height select tightly packed texels.
+                        region.imageSubresource.aspectMask = aspect;
+                        region.imageSubresource.mipLevel = 0;
+                        region.imageSubresource.baseArrayLayer = 0;
+                        region.imageSubresource.layerCount = 1;
+                        region.imageExtent = vk::Extent3D{width, height, 1};
+                        cmd.copyBufferToImage(source, destinationImage,
+                                              vk::ImageLayout::eTransferDstOptimal, 1, &region);
 
-					barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
-					barrier.newLayout = finalMapping.Layout;
-					barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-					barrier.dstAccessMask = finalMapping.Access;
-					cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, finalMapping.Stages,
-										vk::DependencyFlags(), 0, nullptr, 0, nullptr, 1, &barrier);
-				},
-				[allocator, stagingBuffer, stagingAllocation]()
-				{ vmaDestroyBuffer(allocator, stagingBuffer, stagingAllocation); });
+                        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+                        barrier.newLayout = finalMapping.Layout;
+                        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+                        barrier.dstAccessMask = finalMapping.Access;
+                        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, finalMapping.Stages,
+                                            vk::DependencyFlags(), 0, nullptr, 0, nullptr, 1, &barrier);
+                    });
+            }
+            catch (...)
+            {
+                Release();
+                throw;
+            }
 		}
 	}
 
@@ -137,11 +124,12 @@ namespace Mixture::Vulkan
 				device.destroyImageView(m_ImageView);
 			if (m_Sampler)
 				device.destroySampler(m_Sampler);
-			if (m_Image && m_Allocation)
+			if (m_Image && m_Allocation && !m_UploadDestination)
 				vmaDestroyImage(allocator, m_Image, m_Allocation);
 		}
 
-		// Reset handles
+		m_UploadDestination.reset();
+        // Reset handles
 		m_Image = nullptr;
 		m_ImageView = nullptr;
 		m_Allocation = nullptr;

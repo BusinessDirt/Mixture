@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixture/Core/Base.hpp"
+#include "Mixture/Render/RHI/MaterialTable.hpp"
 #include "Mixture/Assets/IAsset.hpp"
 #include "Mixture/Render/RHI/IBuffer.hpp"
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
@@ -23,7 +24,8 @@ namespace Mixture
 		alignas(16) glm::vec3 EmissionColor{0.0f, 0.0f, 0.0f};
 		float _Pad0 = 0.0f;
 		float EmissionIntensity = 1.0f;
-		float _Pad1[3] = {0.0f, 0.0f, 0.0f};
+		uint32_t MapIndex = 0;
+        float _Pad1[2] = {};
 	};
 
 	static_assert(sizeof(MaterialData) == 64, "MaterialData must be 64 bytes to match GPU uniform buffer layout");
@@ -33,6 +35,8 @@ namespace Mixture
 	static_assert(offsetof(MaterialData, Tiling) == 24);
 	static_assert(offsetof(MaterialData, EmissionColor) == 32);
 	static_assert(offsetof(MaterialData, EmissionIntensity) == 48);
+
+    static_assert(offsetof(MaterialData, MapIndex) == 52);
 
 	/**
 	 * @brief Material asset encapsulating CPU shading parameters and texture paths.
@@ -152,7 +156,12 @@ namespace Mixture
 		/** Returns the frame-slot uniform buffer for existing GPU material callers. */
 		RHI::IBuffer* GetUniformBuffer(RHI::IGraphicsDevice& device, uint32_t frameIndex);
 
-		// Texture Map Paths
+		/** Publish an immutable, GPU-ready albedo page on the application thread.
+         * Empty restores untextured shading. Existing SceneViews retain old pins. */
+        void SetAlbedoMaps(RHI::MaterialSnapshot maps) { m_AlbedoMaps = std::move(maps); }
+        const RHI::MaterialSnapshot& GetAlbedoMaps() const { return m_AlbedoMaps; }
+
+        // Texture Map Paths
 		const std::string& GetAlbedoMapPath() const
 		{
 			return m_AlbedoMapPath;
@@ -194,6 +203,7 @@ namespace Mixture
 		UUID m_ID;
 		std::string m_Name;
 		MaterialData m_Data;
+        RHI::MaterialSnapshot m_AlbedoMaps;
 		uint64_t m_DataVersion = 1;
 		std::array<Ref<RHI::IBuffer>, FramesInFlight> m_UniformBuffers;
 		std::array<uint64_t, FramesInFlight> m_BufferVersions{};

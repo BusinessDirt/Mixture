@@ -6,7 +6,10 @@
  */
 
 #include "Mixture/Core/Base.hpp"
+#include <functional>
+#include <map>
 #include <optional>
+#include <utility>
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
 
@@ -28,12 +31,42 @@ namespace Mixture::RHI
 		Metal
 	};
 
+    class IGraphicsContext;
+
+    /**
+     * Exclusive application-thread lease on a drawable. Dropping the lease without
+     * presenting abandons this frame. The context must outlive the lease and list.
+     */
+    class FrameLease
+    {
+    public:
+        FrameLease(const FrameLease&) = delete;
+        FrameLease& operator=(const FrameLease&) = delete;
+        FrameLease(FrameLease&& other) noexcept;
+        FrameLease& operator=(FrameLease&& other) noexcept;
+        ~FrameLease();
+
+        /** Borrowed until presentation or abandonment. Empty after a move. */
+        ITexture* Image() const { return m_Image; }
+
+    private:
+        friend class IGraphicsContext;
+        FrameLease(IGraphicsContext& owner, ITexture& image) noexcept;
+        IGraphicsContext* m_Owner = nullptr;
+        ITexture* m_Image = nullptr;
+    };
+
 	/**
 	 * @brief Interface for the graphics context.
 	 *
 	 * Handles initialization of the graphics API and creation of the device.
 	 * User-interface framework lifecycle and rendering are application-owned
 	 * concerns and intentionally do not form part of this contract.
+     *
+     * @note Frame API migration (source breaking): replace BeginFrame() with
+     * Acquire() and keep the lease alive. Replace EndFrame() with Submit()
+     * on the ended list followed by Present() on the moved lease. See
+     * Mixture/THREADING.md for the complete frame sequence.
 	 */
 	class IGraphicsContext
 	{
@@ -44,6 +77,10 @@ namespace Mixture::RHI
 		 */
 		IGraphicsContext() = default;
 		virtual ~IGraphicsContext() = default;
+
+        /** CPU time in native submission and frame-slot wait, excluding presentation and acquisition. */
+        double SubmissionMilliseconds() const { return m_SubmissionMs; }
+        double FrameWaitMilliseconds() const { return m_FrameWaitMs; }
 
 		/**
 		 * @brief Gets the current graphics API.
@@ -67,24 +104,51 @@ namespace Mixture::RHI
 		 */
 		virtual void OnResize(uint32_t width, uint32_t height) = 0;
 
-		/**
-		 * @brief Begins a new frame and acquires the next swapchain image.
-		 *
-		 * @return RHI::ITexture* Pointer to the current backbuffer texture.
-		 */
-		virtual RHI::ITexture* BeginFrame() = 0;
+        /** Acquire a drawable on the application thread. Empty when unavailable. */
+        std::optional<FrameLease> Acquire();
 
-		/**
-		 * @brief Ends the current frame and presents the swapchain image.
-		 */
-		virtual void EndFrame() = 0;
+        /**
+         * Begin a single submission on the application thread. Without a lease
+         * this waits for a free frame slot but never acquires a drawable.
+         * Dropping the list before submission abandons the frame and its lease.
+         */
+        Scope<ICommandList> GetCommandBuffer();
 
-		/**
-		 * @brief Gets a command buffer for the current frame.
-		 *
-		 * @return Scope<RHI::ICommandList> The command buffer.
-		 */
-		virtual Scope<RHI::ICommandList> GetCommandBuffer() = 0;
+        /**
+         * Record disjoint graphics pass ranges on isolated lists. The application
+         * thread joins every worker before appending in lane order. Returns false
+         * for serial fallback. Worker exceptions abandon the unsubmitted frame.
+         */
+        bool RecordParallel(ICommandList& primary, size_t passes,
+                            const std::function<void(ICommandList&, size_t, size_t)>& record);
+
+        /** Pin resources for the active primary list on the application thread.
+         * Calls append so independent graphs can share a recording. A completed
+         * slot wait or an abandoned recording releases the pins.
+         */
+        void RetainRecording(ICommandList& commands, Vector<Ref<void>> resources);
+
+        /** Submit this context's ended list once. Throws on failure. */
+        QueueToken Submit(ICommandList& commands);
+
+        /** Submit pending immutable uploads before resolving persistent batch imports.
+         * Backends with CPU-visible initialization need no queue work.
+         */
+        virtual void FlushUploads() {}
+
+        /** Physical queue IDs valid for this device, with aliases collapsed. */
+        virtual QueueMapping Queues() const { return {}; }
+        virtual bool SupportsCompute(uint32_t) const { return false; }
+
+        /**
+         * Record and submit ordered offscreen batches on the application thread.
+         * Keep resources until the slot drains, including on partial failure.
+         * A rejection throws and no later batch is recorded or submitted.
+         */
+        Vector<QueueToken> Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained);
+
+        /** Consume a submitted lease on the application thread. */
+        void Present(FrameLease&& frame);
 
 		/**
 		 * @brief Gets the current width of the swapchain.
@@ -104,11 +168,11 @@ namespace Mixture::RHI
 		 * @brief Gets the synchronized frame slot currently being recorded.
 		 *
 		 * Resource caches may retire objects associated with this slot because
-		 * BeginFrame has waited for its previous GPU submission to complete.
+		 * the context has waited for its previous GPU submission to complete.
 		 */
 		virtual uint32_t GetCurrentFrameIndex() const = 0;
 
-		/** Only available between a successful BeginFrame wait and submission. */
+		/** Only available between a successful slot wait and submission. */
 		virtual std::optional<uint32_t> CompletedFrameSlot() const
 		{
 			return std::nullopt;
@@ -127,5 +191,50 @@ namespace Mixture::RHI
 		 * @return Scope<IGraphicsContext> The created context.
 		 */
 		static Scope<IGraphicsContext> Create(const ApplicationDescription& appDescription, void* windowHandle);
+    protected:
+        using RecordCommands = std::function<void(ICommandList&)>;
+        struct RecordingGroup
+        {
+            // Record is concurrent for different lanes. Append runs once after all lanes finish.
+            std::function<void(size_t, const RecordCommands&)> Record;
+            std::function<void()> Append;
+        };
+        /** Allocate one native recording per lane on the application thread.
+         * Returning an empty group opts out without modifying the primary list.
+         */
+        virtual RecordingGroup PrepareParallel(size_t) { return {}; }
+        ICommandList& PrimaryList() const { return *m_List; }
+
+        /** Accepted tokens are indexed by the recording order of the producers. */
+        virtual QueueToken SubmitBatch(std::span<const CommandBatch>, std::span<const QueueToken>)
+        {
+            throw std::logic_error("Backend does not support batch submission");
+        }
+
+        virtual void PrepareSlot() = 0;
+        virtual ITexture* AcquireImage() = 0;
+        virtual Scope<ICommandList> CreateList() = 0;
+        virtual QueueToken SubmitList(bool presenting) = 0;
+        virtual void PresentImage() = 0;
+        virtual void ReleaseFrame(bool presented) noexcept = 0;
+        /** Call after draining work and before destroying the backend device. */
+        void ClearSlotResources() noexcept { m_SlotResources.clear(); }
+        bool HasLease() const { return m_Lease != nullptr; }
+        bool WasSubmitted() const { return m_Submitted; }
+
+        double m_SubmissionMs = 0;
+        double m_FrameWaitMs = 0;
+
+    private:
+        friend class FrameLease;
+        friend class ICommandList;
+        enum class ReleaseReason { Normal, Presented, SubmissionFailed };
+        void Release(ReleaseReason reason = ReleaseReason::Normal) noexcept;
+
+        bool m_Batching = false;
+        std::map<uint32_t, Vector<Ref<void>>> m_SlotResources;
+        FrameLease* m_Lease = nullptr;
+        ICommandList* m_List = nullptr;
+        bool m_Submitted = false;
 	};
 } // namespace Mixture::RHI

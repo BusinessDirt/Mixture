@@ -11,9 +11,9 @@ namespace Mixture::Vulkan
 		{
 			m_Ratios =
 				{
-					{vk::DescriptorType::eSampler, 0.5f},
+					{vk::DescriptorType::eSampler, static_cast<float>(RHI::MaterialPageSize)},
 					{vk::DescriptorType::eCombinedImageSampler, 4.0f},
-					{vk::DescriptorType::eSampledImage, 4.0f},
+					{vk::DescriptorType::eSampledImage, static_cast<float>(RHI::MaterialPageSize)},
 					{vk::DescriptorType::eStorageImage, 1.0f},
 					{vk::DescriptorType::eUniformTexelBuffer, 1.0f},
 					{vk::DescriptorType::eStorageTexelBuffer, 1.0f},
@@ -64,7 +64,7 @@ namespace Mixture::Vulkan
 		}
 
 		// Otherwise create a new one
-		return CreatePool(m_SetsPerPool, vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind);
+		return CreatePool(m_SetsPerPool, {});
 	}
 
 	bool DescriptorAllocator::Allocate(vk::DescriptorSetLayout layout, vk::DescriptorSet& outSet)

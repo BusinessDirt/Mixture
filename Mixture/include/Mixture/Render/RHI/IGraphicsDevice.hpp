@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Render/RHI/Completion.hpp"
+#include <stdexcept>
 #include <bit>
 
 /**
@@ -62,6 +64,9 @@ namespace Mixture::RHI
 		 * Virtual destructor.
 		 */
 		virtual ~IGraphicsDevice() = default;
+
+        /** True when the fixed material page and dynamically uniform index are supported. */
+        virtual bool SupportsMaterialIndexing() const { return false; }
 
 		/** Bit mask of supported attachment sample counts. Legacy devices are single-sampled. */
 		virtual uint32_t AttachmentSamples(Format) const
@@ -127,6 +132,12 @@ namespace Mixture::RHI
 		 */
 		virtual Ref<IPipeline> CreatePipeline(const PipelineDesc& desc) = 0;
 
+        /** Build a compute pipeline from a borrowed compute shader and its reflected storage bindings. */
+        virtual Ref<IPipeline> CreateComputePipeline(IShader&)
+        {
+            throw std::logic_error("Compute pipelines are unavailable on this device");
+        }
+
 		// ---------------------------------------------------------------------
 		// Frame Management
 		// ---------------------------------------------------------------------
@@ -135,5 +146,11 @@ namespace Mixture::RHI
 		 * Waits for the GPU to finish all work (useful for resizing/shutdown).
 		 */
 		virtual void WaitForIdle() = 0;
+
+        /** On the application thread, validate an external token before ordering new work behind it. */
+        virtual bool HasSubmitted(QueueToken) const { return false; }
+
+        /** Poll this device's submitted uses. Device failure throws. Legacy devices issue no tokens. */
+        virtual bool IsComplete(const CompletionSet& uses) const { return uses.Empty(); }
 	};
 } // namespace Mixture::RHI

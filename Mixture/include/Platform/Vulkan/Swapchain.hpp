@@ -49,9 +49,10 @@ namespace Mixture::Vulkan
 		 * @brief Acquires the next available image index from the swapchain.
 		 * @param[out] outImageIndex The index of the acquired image.
 		 * @param semaphore A semaphore to signal when the image is available.
-		 * @return true if successful, false if the swapchain is out of date (needs resize).
+		 * @param[out] suboptimal A valid acquisition that needs recreation after presentation.
+         * @return true if successful, false if the swapchain is out of date (needs resize).
 		 */
-		bool AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore);
+		bool AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore, bool& suboptimal);
 
 		/**
 		 * @brief Submits the image to the presentation queue.

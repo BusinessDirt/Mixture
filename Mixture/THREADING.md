@@ -1,11 +1,58 @@
 # Thread ownership
 
 The application thread owns window polling, event delivery, the layer stack,
-scene mutation, UI, render graph recording and GPU submission. Event delivery
+scene mutation, UI, render graph orchestration and GPU submission. Event delivery
 uses the attachment order at dispatch start. Removed layers lose their turn.
 A newly attached layer starts receiving events on the next dispatch. Keep
 the currently executing layer alive until its callback returns. Change the
 stack outside update and render traversal.
+
+## Migrating frame callers
+
+The graphics context frame API has a source-breaking change. Replace
+`BeginFrame()` with `Acquire()`. For direct rendering, use `frame->Image()`
+as the borrowed backbuffer. For a render graph, import the lease itself so
+the graph knows the backend already handles the initial image transition.
+Replace `EndFrame()` with explicit submission and presentation while the
+command list is still alive.
+
+```cpp
+graph.Clear();
+if (auto frame = context.Acquire())
+{
+    graph.ImportResource("SwapchainBackbuffer", *frame);
+    // Add passes targeting SwapchainBackbuffer here.
+    graph.Compile();
+    auto commands = context.GetCommandBuffer();
+    if (!commands)
+        throw std::runtime_error("Graphics context could not create a command list");
+    commands->Begin();
+    graph.Execute(commands.get(), &context);
+    commands->End();
+    context.Submit(*commands);
+    context.Present(std::move(*frame));
+}
+```
+
+Skip the frame when acquisition returns empty. Dropping the lease abandons
+presentation and invalidates the associated list. For offscreen work, omit
+acquisition and presentation and still call `Submit`. Keep the context alive
+until both the lease and the list are destroyed. ImGui's own frame methods
+are unchanged.
+
+## Recording ownership
+
+Graphics frame recording defaults to serial. With `SetParallelRecording(true)`,
+the application thread freezes the registry, resolves resources and groups
+contiguous independent passes marked `AllowParallelRecording()`. Only these
+callbacks may run on the task pool. Capture immutable data, pin GPU resources,
+declare all accesses, use the supplied list and its counters, and never submit
+work, wait on sibling tasks, mutate the graph or access UI from a callback.
+Each pass binds its own state. The application thread joins all jobs before
+appending their results in graph order and releasing logical handles. Worker
+failure invalidates the unsubmitted list and drops recording pins after the
+join. Native command storage remains slot-owned until completion. Legacy passes
+and explicit offscreen multi-queue batches continue to record serially.
 
 The watcher reports filesystem changes from its own thread. The asset executor
 reads files and decodes CPU data. Neither may call into layers or a graphics

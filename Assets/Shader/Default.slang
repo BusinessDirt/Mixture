@@ -1,4 +1,19 @@
 // Default.slang
+#ifndef MX_MATERIAL_MODE
+#define MX_MATERIAL_MODE 0
+#endif
+
+#if MX_MATERIAL_MODE == 2
+struct MaterialMaps
+{
+    Texture2D<float4> textures[4];
+    SamplerState samplers[4];
+};
+[[vk::binding(0, 3)]] ParameterBlock<MaterialMaps> u_MaterialMaps;
+#elif MX_MATERIAL_MODE == 1
+[[vk::binding(0, 3)]] Texture2D<float4> u_MaterialMap;
+[[vk::binding(1, 3)]] SamplerState u_MaterialSampler;
+#endif
 
 struct CameraData
 {
@@ -12,8 +27,14 @@ struct MaterialData
     float metallic;
     float roughness;
     float2 tiling;
+#if MX_MATERIAL_MODE
+    float4 emissionColor;
+    float emissionIntensity;
+    uint mapIndex;
+#else
     float3 emissionColor;
     float emissionIntensity;
+#endif
 };
 
 struct PushConstants
@@ -78,11 +99,21 @@ float4 PS_Main(VS_Output input) : SV_TARGET
     const float roughness = clamp(u_Material.roughness, 0.04f, 1.0f);
     const float metallic = saturate(u_Material.metallic);
 
-    const float3 albedo = u_Material.albedoColor.rgb;
+    float3 albedo = u_Material.albedoColor.rgb;
+#if MX_MATERIAL_MODE
+    // The scene mesh stream currently has positions and normals only.
+    float2 uv = input.worldPosition.xy * u_Material.tiling;
+#if MX_MATERIAL_MODE == 2
+    uint index = min(u_Material.mapIndex, 3u);
+    albedo *= u_MaterialMaps.textures[index].Sample(u_MaterialMaps.samplers[index], uv).rgb;
+#else
+    albedo *= u_MaterialMap.Sample(u_MaterialSampler, uv).rgb;
+#endif
+#endif
     const float3 dielectricF0 = float3(0.04f, 0.04f, 0.04f);
     const float3 F0 = lerp(dielectricF0, albedo, metallic);
     const float3 ambient = albedo * 0.08f;
-    const float3 emission = u_Material.emissionColor * u_Material.emissionIntensity;
+    const float3 emission = u_Material.emissionColor.rgb * u_Material.emissionIntensity;
     float3 directLighting = float3(0.0f, 0.0f, 0.0f);
 
     const uint lightCount = min(u_SceneLighting.header.x, MaxSceneLights);

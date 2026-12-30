@@ -17,6 +17,7 @@ namespace Mixture::Metal
 	class Device : public RHI::IGraphicsDevice, public std::enable_shared_from_this<Device>
 	{
 	public:
+        bool SupportsMaterialIndexing() const override;
 		/**
 		 * @brief Constructor.
 		 */
@@ -83,11 +84,22 @@ namespace Mixture::Metal
 		 * @return Ref<RHI::IPipeline> The created pipeline.
 		 */
 		Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc& desc) override;
+        Ref<RHI::IPipeline> CreateComputePipeline(RHI::IShader& shader) override;
 
-		void WaitForIdle() override;
+        /** Commit an unsubmitted buffer from this device's queue on the application thread. */
+        RHI::QueueToken Submit(MTL::CommandBuffer& buffer);
+        bool HasSubmitted(RHI::QueueToken token) const override
+        {
+            return m_Completion->HasSubmitted(token);
+        }
+
+        bool IsComplete(const RHI::CompletionSet& uses) const override;
+        void WaitForIdle() override;
 
 	private:
-		bool SupportsFormat(RHI::Format format) const;
+        // Handlers can outlive the device wrapper, so retain the frontier independently.
+        Ref<RHI::CompletionFrontier> m_Completion = CreateRef<RHI::CompletionFrontier>();
+        bool SupportsFormat(RHI::Format format) const;
 		MTL::Device* m_Device = nullptr;
 		MTL::CommandQueue* m_CommandQueue = nullptr;
 	};

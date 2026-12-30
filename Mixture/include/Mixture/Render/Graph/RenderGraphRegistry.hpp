@@ -48,7 +48,7 @@ namespace Mixture
 		 * @param handle The virtual handle.
 		 * @return RHI::ITexture* Pointer to the physical texture.
 		 */
-		RHI::ITexture* GetTexture(RGResourceHandle handle);
+		RHI::ITexture* GetTexture(RGResourceHandle handle) const;
 
 		/** @brief Removes a transient texture mapping after its last graph use. */
 		void UnregisterTexture(RGResourceHandle handle);
@@ -74,7 +74,7 @@ namespace Mixture
 		 * @param handle The virtual handle.
 		 * @return RHI::IBuffer* Pointer to the physical buffer.
 		 */
-		RHI::IBuffer* GetBuffer(RGResourceHandle handle);
+		RHI::IBuffer* GetBuffer(RGResourceHandle handle) const;
 
 		/** @brief Removes a transient buffer mapping after its last graph use. */
 		void UnregisterBuffer(RGResourceHandle handle);

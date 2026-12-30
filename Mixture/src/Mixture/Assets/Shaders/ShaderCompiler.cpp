@@ -227,6 +227,11 @@ namespace Mixture
 					return true;
 				};
 				auto& native = result.Reflection;
+                if (native.Material.Mode != logical.Material.Mode)
+                {
+                    result.Diagnostics += "Material argument buffer does not match its logical layout";
+                    result.Bytecode.clear();
+                }
 				if (!mapSlots(native.UniformBuffers, logical.UniformBuffers) || !mapSlots(native.Textures, logical.Textures) || !mapSlots(native.Samplers, logical.Samplers) || !mapSlots(native.StorageBuffers, logical.StorageBuffers) || !mapSlots(native.StorageImages, logical.StorageImages))
 					result.Bytecode.clear();
 			}
@@ -236,6 +241,11 @@ namespace Mixture
 			result.Diagnostics += result.Diagnostics.empty() ? "Shader reflection is unavailable" : "\nShader reflection is unavailable";
 		}
 
+        if (!result.Reflection.ValidMaterialLayout())
+        {
+            result.Diagnostics += "Material shader requires matched image and sampler bindings at set 3";
+            result.Bytecode.clear();
+        }
 		return result;
 	}
 } // namespace Mixture

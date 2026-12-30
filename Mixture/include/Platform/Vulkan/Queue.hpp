@@ -84,11 +84,10 @@ namespace Mixture::Vulkan
 		 * @param signalSemaphores Semaphores to signal when execution completes.
 		 * @param waitSemaphores Semaphores to wait on before execution begins.
 		 * @param waitStages Pipeline stages to wait at.
-		 * @param fence Fence to signal when execution completes.
+		 * @return Completion token on the physical queue. Rejected submissions throw.
 		 */
-		void Submit(uint32_t frameIndex, Vector<vk::Semaphore> signalSemaphores,
-					Vector<vk::Semaphore> waitSemaphores = {}, Vector<vk::PipelineStageFlags> waitStages = {},
-					vk::Fence fence = {});
+		RHI::QueueToken Submit(uint32_t frameIndex, Vector<vk::Semaphore> signalSemaphores,
+					Vector<vk::Semaphore> waitSemaphores = {}, Vector<vk::PipelineStageFlags> waitStages = {});
 
 	private:
 		Device* m_Device;
