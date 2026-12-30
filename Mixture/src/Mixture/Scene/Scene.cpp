@@ -1,11 +1,12 @@
 #include "mxpch.hpp"
+#include "Mixture/Core/Threading/FlecsTasks.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Entity.hpp"
 
 namespace Mixture
 {
 	Scene::Scene(const std::string& name)
-		: m_Name(name)
+		: m_World((FlecsTasks::Install(), flecs::world{})), m_Name(name)
 	{
 	}
 
@@ -103,7 +104,7 @@ namespace Mixture
 
 	void Scene::OnUpdate(float dt)
 	{
-		m_World.progress(dt);
+		FlecsTasks::Progress(m_World, dt);
 	}
 
 	void Scene::OnRender()

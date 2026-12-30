@@ -83,5 +83,8 @@ namespace Mixture
 
 			return res;
 		}
-	};
+    private:
+        friend class FlecsTasks;
+        static bool TryReserveWorker(Job job, JobToken& token);
+    };
 } // namespace Mixture

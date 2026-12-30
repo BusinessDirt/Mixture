@@ -1,3 +1,6 @@
+#include "Mixture/Core/Threading/FlecsTasks.hpp"
+#include <flecs.h>
+
 #include <gtest/gtest.h>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <array>
@@ -315,3 +318,112 @@ namespace Mixture::Tests
     }
 
 } // namespace Mixture::Tests
+
+namespace Mixture::Tests
+{
+    namespace
+    {
+        struct Counter { int Value; };
+
+        int RunCounters(int expectedStages, const std::array<std::thread::id, 2>* pool = nullptr)
+        {
+            flecs::world world;
+            std::atomic<int> stages = 0;
+            world.system<Counter>().multi_threaded().each([&](flecs::entity e, Counter& counter)
+            {
+                const int stage = e.world().get_stage_id();
+                if (stage && pool)
+                {
+                    const auto current = std::this_thread::get_id();
+                    EXPECT_TRUE(current == pool->front() || current == pool->back());
+                }
+                stages |= 1 << stage;
+                ++counter.Value;
+            });
+            for (int i = 0; i < 16; ++i)
+                world.entity().set<Counter>({i});
+            FlecsTasks::Progress(world, 0.01f);
+            EXPECT_EQ(stages.load(), expectedStages);
+            int sum = 0;
+            world.each([&](Counter& counter) { sum += counter.Value; });
+            return sum;
+        }
+    }
+
+    TEST_F(TaskSystemTests, OneLane)
+    {
+        FlecsTasks::Install();
+        const int staged = RunCounters(3);
+        EXPECT_EQ(staged, 136);
+        TaskSystem::Shutdown();
+        TaskSystem::Init(1);
+        EXPECT_EQ(RunCounters(1), staged);
+    }
+
+    TEST_F(TaskSystemTests, SaturatedWorld)
+    {
+        FlecsTasks::Install();
+        std::latch occupied(2), release(1);
+        std::array<std::thread::id, 2> pool;
+        std::array<JobToken, 2> jobs;
+        for (size_t i = 0; i < jobs.size(); ++i)
+        {
+            jobs[i] = TaskSystem::Submit([&, i]
+            {
+                pool[i] = std::this_thread::get_id();
+                occupied.count_down();
+                release.wait();
+            }, Priority::Normal);
+        }
+        occupied.wait();
+        EXPECT_EQ(RunCounters(1), 136);
+        release.count_down();
+        for (const auto& job : jobs)
+            TaskSystem::Join(job);
+        EXPECT_EQ(RunCounters(3, &pool), 136);
+    }
+
+    TEST_F(TaskSystemTests, TwoWorlds)
+    {
+        FlecsTasks::Install();
+        flecs::world first, second;
+        std::latch entered(1), requested(1);
+        std::atomic<bool> finished = false;
+        first.system().run([&](flecs::iter&)
+        {
+            entered.count_down();
+            requested.wait();
+            finished = true;
+        });
+        second.system().run([&](flecs::iter&) { EXPECT_TRUE(finished.load()); });
+        auto other = std::async(std::launch::async, [&]
+        {
+            entered.wait();
+            requested.count_down();
+            FlecsTasks::Progress(second, 0.01f);
+        });
+        FlecsTasks::Progress(first, 0.01f);
+        other.get();
+    }
+
+    TEST_F(TaskSystemTests, Teardown)
+    {
+        FlecsTasks::Install();
+        const auto hooks = ecs_os_get_api();
+        {
+            flecs::world world;
+            FlecsTasks::Progress(world, 0.01f);
+            EXPECT_EQ(ecs_os_get_api().task_new_, hooks.task_new_);
+        }
+        TaskSystem::Shutdown();
+        EXPECT_EQ(RunCounters(1), 136);
+        int value = 0;
+        auto task = ecs_os_task_new(+[](void* arg) -> void*
+        {
+            ++*static_cast<int*>(arg);
+            return nullptr;
+        }, &value);
+        ecs_os_task_join(task);
+        EXPECT_EQ(value, 1);
+    }
+}

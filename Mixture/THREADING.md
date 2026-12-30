@@ -101,3 +101,17 @@ the handle valid. Resolve it again to access the replacement. Existing shared re
 remain usable after eviction. Memory counters measure decoded candidates
 (including preparation) and cache entries. They exclude decoder scratch space,
 GPU allocations and references retained exclusively by callers.
+
+## Flecs progression
+
+Application and standalone scenes install the process-wide Flecs OS hooks before
+creating worlds. Flecs locks its OS API once, so hooks stay installed through
+the final world destructor. Tasks outside the reserved stage use the original
+OS callbacks. Layer shutdown releases scene worlds before scheduler shutdown.
+
+Only world owners call Progress, never scheduler jobs or systems. A process-wide
+gate serializes updates. Initially use two participants, the owner and one
+reserved worker. Count all outstanding jobs against worker availability and
+run serially on a single worker, saturation or stopped admission. Configure
+stages before progression. Flecs runs staged systems and owns merges. Systems
+must not throw, recursively progress worlds or wait on another world update.

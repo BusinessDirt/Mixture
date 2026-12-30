@@ -59,6 +59,7 @@ namespace Mixture
             bool Stopping = false;
             std::vector<std::thread> Threads;
             std::vector<std::array<Queue, 3>> Lanes;
+            Queue Reserved;
             size_t NextLane = 0;
             size_t Outstanding = 0;
             size_t Background = 0;
@@ -119,6 +120,9 @@ namespace Mixture
 
             Ref<Group> Take()
             {
+                if (Reserved.Head)
+                    return Reserved.Pop();
+
                 const bool allowBackground = s_Background || Background < std::max<size_t>(1, Lanes.size() / 2);
                 Queue* oldest = nullptr;
                 if (allowBackground)
@@ -287,6 +291,27 @@ namespace Mixture
         JobToken token;
         token.m_Group = std::move(group);
         return token;
+    }
+
+    bool TaskSystem::TryReserveWorker(Job job, JobToken& token)
+    {
+        auto group = CreateRef<Group>();
+        group->Callback = std::move(job);
+        group->Level = Priority::Critical;
+        {
+            std::scoped_lock lock(s_Scheduler.Mutex);
+            // Count even blocked jobs against capacity. Dispatch ahead of all queued
+            // work so later submissions cannot take the guaranteed lane.
+            if (!s_Scheduler.Running || s_Worker != External || s_Scheduler.Lanes.size() < 2 ||
+                s_Scheduler.Outstanding >= s_Scheduler.Lanes.size() ||
+                s_Scheduler.Outstanding >= NormalCapacity + CriticalReserve)
+                return false;
+            ++s_Scheduler.Outstanding;
+            s_Scheduler.Reserved.Push(group);
+            token.m_Group = std::move(group);
+        }
+        s_Scheduler.Changed.notify_all();
+        return true;
     }
 
     JobResult TaskSystem::Join(const JobToken& token)

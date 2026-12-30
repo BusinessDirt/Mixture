@@ -197,6 +197,7 @@ namespace Mixture
 
 		mutable RenderStats m_Stats;
 		bool m_Running = true;
+		// Release layer-owned worlds before shutting down TaskSystem.
 		LayerStack m_LayerStack;
 
 		Scope<Window> m_Window;

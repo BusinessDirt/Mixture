@@ -59,7 +59,7 @@ namespace Mixture
 		/** Process scene rendering passes and draw mesh entities. */
 		void OnRender();
 
-		/** Gets reference to underlying Flecs world instance. */
+		/** Borrow the world for owner-thread setup. Leave progression and task configuration to Scene. */
 		flecs::world& GetFlecsWorld()
 		{
 			return m_World;

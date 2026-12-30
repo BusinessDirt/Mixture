@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include "Mixture/Core/Threading/FlecsTasks.hpp"
 #include "Mixture/Core/Application.hpp"
 
 #include "Mixture/Core/Time.hpp"
@@ -34,6 +35,7 @@ namespace Mixture
 		s_Instance = this;
 		try
 		{
+			FlecsTasks::Install();
 			TaskSystem::Init();
 
 			AssetManager::Get().Init();
