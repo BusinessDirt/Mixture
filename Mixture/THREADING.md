@@ -7,6 +7,27 @@ A newly attached layer starts receiving events on the next dispatch. Keep
 the currently executing layer alive until its callback returns. Change the
 stack outside update and render traversal.
 
+## CPU dependency groups
+
+The application thread starts and stops TaskSystem. Shutdown closes admission,
+drains accepted work and joins workers. Submit owned callbacks from any thread.
+Keep borrowed data alive through Join, including on cancellation. A rejected
+submission owns no work and does not wait for its inputs. Join accepted inputs
+individually if submission of their final group fails. Legacy Submit and
+SubmitFuture throw on rejection.
+
+Declare dependencies at submission. A job runs only after all parents succeed.
+Failure or rejection cancels dependent callbacks after their other parents settle.
+Worker joins can run other ready jobs, including locally queued children. Keep
+waits acyclic, release locks before joining and use token joins for nested work.
+External callers wait without running callbacks. QueueDelay starts at readiness
+and JoinTime includes work performed while waiting.
+
+The initial limits are 1024 outstanding jobs plus 64 reserved critical slots.
+At most half the workers (at least one) can run background work. Background
+jobs waiting 16 ms take precedence on eligible lanes. These are starting
+values pending workload measurements.
+
 ## Migrating frame callers
 
 The graphics context frame API has a source-breaking change. Replace

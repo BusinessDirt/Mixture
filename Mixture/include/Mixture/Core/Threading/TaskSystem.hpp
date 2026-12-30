@@ -7,6 +7,9 @@
 
 #include "Mixture/Core/Base.hpp"
 
+#include "Mixture/Core/Threading/JobGroup.hpp"
+
+#include <cstddef>
 #include <functional>
 #include <future>
 
@@ -37,9 +40,23 @@ namespace Mixture
 		 * @brief Submits a task to be executed asynchronously.
 		 *
 		 * @param task The function to execute.
-		 * @throws std::runtime_error If the task system is not running.
+		 * @throws std::runtime_error If stopped or the admission limit is reached.
 		 */
 		static void Submit(std::function<void()> task);
+
+        /** Maximum outstanding normal/background work, including blocked and running jobs. */
+        static constexpr size_t NormalCapacity = 1024;
+
+        /** Submit from any thread. Workers run the owned callback once after all parents succeed.
+         *  Stopped or saturated submissions return a rejected token. Parent failure cancels
+         *  execution after all accepted parents settle. The dependency span is borrowed only here.
+         */
+        static JobToken Submit(Job job, Priority priority, std::span<const JobToken> parents = {});
+
+        /** Wait for completion on any thread. Workers help run ready jobs. Keep joins acyclic
+         *  and never join a descendant that depends on the caller. Failures retain their exception.
+         */
+        static JobResult Join(const JobToken& token);
 
 		/**
 		 * @brief Submits a task and returns a future to wait for the result.

@@ -1,5 +1,11 @@
 #include <gtest/gtest.h>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
+#include <array>
+#include <exception>
+#include <future>
+#include <latch>
+#include <stdexcept>
+#include <vector>
 #include <atomic>
 #include <thread>
 #include <chrono>
@@ -144,5 +150,127 @@ namespace Mixture::Tests
 											  { return 42; }),
 					 std::runtime_error);
 	}
+
+    TEST_F(TaskSystemTests, DiamondRunsOnce)
+    {
+        std::promise<void> release;
+        std::atomic<int> parents = 0;
+        std::atomic<int> children = 0;
+        const std::array root{TaskSystem::Submit([&] { release.get_future().wait(); }, Priority::Normal)};
+        auto parent = [&] { ++parents; };
+        const std::array branches{
+            TaskSystem::Submit(parent, Priority::Normal, root),
+            TaskSystem::Submit(parent, Priority::Normal, root)};
+        auto child = TaskSystem::Submit([&]
+        {
+            EXPECT_EQ(parents.load(), 2);
+            ++children;
+        }, Priority::Critical, branches);
+
+        release.set_value();
+        EXPECT_EQ(TaskSystem::Join(child).Status, JobStatus::Completed);
+        EXPECT_EQ(TaskSystem::Join(child).Status, JobStatus::Completed);
+        EXPECT_EQ(children.load(), 1);
+    }
+
+    TEST_F(TaskSystemTests, SaturatedQueue)
+    {
+        TaskSystem::Shutdown();
+        TaskSystem::Init(1);
+        std::promise<void> release;
+        auto blocker = TaskSystem::SubmitFuture([&] { release.get_future().wait(); });
+        std::atomic<int> normalRuns = 0;
+        for (size_t i = 1; i < TaskSystem::NormalCapacity; ++i)
+            TaskSystem::Submit([&] { ++normalRuns; });
+
+        const std::array rejected{TaskSystem::Submit([] { FAIL(); }, Priority::Normal)};
+        auto group = TaskSystem::Submit([] { FAIL(); }, Priority::Critical, rejected);
+        auto reserved = TaskSystem::Submit([&] { EXPECT_EQ(normalRuns.load(), 0); }, Priority::Critical);
+        release.set_value();
+        blocker.get();
+
+        EXPECT_EQ(TaskSystem::Join(rejected.front()).Status, JobStatus::Rejected);
+        EXPECT_EQ(TaskSystem::Join(group).Status, JobStatus::Cancelled);
+        EXPECT_EQ(TaskSystem::Join(reserved).Status, JobStatus::Completed);
+        TaskSystem::Shutdown();
+        EXPECT_EQ(static_cast<size_t>(normalRuns.load()), TaskSystem::NormalCapacity - 1);
+    }
+
+    TEST_F(TaskSystemTests, BackgroundLeavesLaneAvailable)
+    {
+        std::latch started(1);
+        std::latch release(1);
+        std::atomic<bool> secondRan = false;
+        auto first = TaskSystem::Submit([&]
+        {
+            started.count_down();
+            release.wait();
+        }, Priority::Background);
+        started.wait();
+        auto second = TaskSystem::Submit([&] { secondRan = true; }, Priority::Background);
+        auto foreground = TaskSystem::SubmitFuture([&] { return secondRan.load(); });
+        EXPECT_FALSE(foreground.get());
+        release.count_down();
+        EXPECT_EQ(TaskSystem::Join(first).Status, JobStatus::Completed);
+        EXPECT_EQ(TaskSystem::Join(second).Status, JobStatus::Completed);
+        EXPECT_TRUE(secondRan.load());
+    }
+
+    TEST_F(TaskSystemTests, ShutdownRace)
+    {
+        std::atomic<int> executed = 0;
+        std::vector<std::future<int>> accepted;
+        auto submit = [&] { accepted.push_back(TaskSystem::SubmitFuture([&] { return ++executed; })); };
+        submit();
+        std::latch start(2);
+        std::thread shutdown([&]
+        {
+            start.arrive_and_wait();
+            TaskSystem::Shutdown();
+        });
+        start.arrive_and_wait();
+        for (int i = 0; i < 256; ++i)
+        {
+            try
+            {
+                submit();
+            }
+            catch (const std::runtime_error&)
+            {
+                break;
+            }
+        }
+        shutdown.join();
+        EXPECT_EQ(static_cast<size_t>(executed.load()), accepted.size());
+        for (auto& future : accepted)
+        {
+            ASSERT_EQ(future.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+            EXPECT_GT(future.get(), 0);
+        }
+    }
+
+    TEST_F(TaskSystemTests, WorkerJoinsReadyDependencyWithOneLane)
+    {
+        TaskSystem::Shutdown();
+        TaskSystem::Init(1);
+        auto result = TaskSystem::SubmitFuture([]
+        {
+            auto child = TaskSystem::Submit([] {}, Priority::Background);
+            return TaskSystem::Join(child);
+        });
+        EXPECT_EQ(result.get().Status, JobStatus::Completed);
+    }
+
+    TEST_F(TaskSystemTests, FailureCancelsDescendants)
+    {
+        const std::array failed{TaskSystem::Submit([] { throw std::runtime_error("failed"); }, Priority::Normal)};
+        const std::array cancelled{TaskSystem::Submit([] { FAIL(); }, Priority::Normal, failed)};
+        auto leaf = TaskSystem::Submit([] { FAIL(); }, Priority::Normal, cancelled);
+        EXPECT_EQ(TaskSystem::Join(leaf).Status, JobStatus::Cancelled);
+        auto result = TaskSystem::Join(failed.front());
+        EXPECT_EQ(result.Status, JobStatus::Failed);
+        ASSERT_TRUE(result.Error);
+        EXPECT_THROW(std::rethrow_exception(result.Error), std::runtime_error);
+    }
 
 } // namespace Mixture::Tests
