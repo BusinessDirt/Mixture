@@ -62,6 +62,11 @@ namespace Mixture::RHI
 	 * Handles initialization of the graphics API and creation of the device.
 	 * User-interface framework lifecycle and rendering are application-owned
 	 * concerns and intentionally do not form part of this contract.
+     *
+     * @note Frame API migration (source breaking): replace BeginFrame() with
+     * Acquire() and keep the lease alive. Replace EndFrame() with Submit()
+     * on the ended list followed by Present() on the moved lease. See
+     * Mixture/THREADING.md for the complete frame sequence.
 	 */
 	class IGraphicsContext
 	{
