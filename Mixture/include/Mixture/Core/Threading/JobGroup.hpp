@@ -3,6 +3,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <span>
@@ -51,6 +52,7 @@ namespace Mixture
             Ref<JobGroup> Next;
             std::vector<Ref<JobGroup>> Children;
             size_t Remaining = 0;
+            uint64_t LastSearch = 0;
             bool Cancelled = false;
 
             static void Attach(const Ref<JobGroup>& child, std::span<const JobToken> parents);

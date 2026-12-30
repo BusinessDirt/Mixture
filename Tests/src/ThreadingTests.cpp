@@ -261,6 +261,47 @@ namespace Mixture::Tests
         EXPECT_EQ(result.get().Status, JobStatus::Completed);
     }
 
+    TEST_F(TaskSystemTests, WorkerJoinSkipsUnrelatedCriticalWaiter)
+    {
+        TaskSystem::Shutdown();
+        TaskSystem::Init(1);
+        std::latch ready(1);
+        JobToken b;
+        auto a = TaskSystem::Submit([&]
+        {
+            ready.wait();
+            EXPECT_EQ(TaskSystem::Join(b).Status, JobStatus::Completed);
+        }, Priority::Critical);
+        auto c = TaskSystem::Submit([&]
+        {
+            EXPECT_EQ(TaskSystem::Join(a).Status, JobStatus::Completed);
+        }, Priority::Critical);
+        const std::array prerequisite{TaskSystem::Submit([] {}, Priority::Normal)};
+        b = TaskSystem::Submit([] {}, Priority::Normal, prerequisite);
+        ready.count_down();
+        EXPECT_EQ(TaskSystem::Join(c).Status, JobStatus::Completed);
+    }
+
+    TEST_F(TaskSystemTests, WorkerJoinMakesProgressWhenBackgroundIsFull)
+    {
+        std::latch started(1);
+        std::latch release(1);
+        auto busy = TaskSystem::Submit([&]
+        {
+            started.count_down();
+            release.wait();
+        }, Priority::Background);
+        started.wait();
+        auto waiter = TaskSystem::Submit([&]
+        {
+            auto child = TaskSystem::Submit([] {}, Priority::Background);
+            EXPECT_EQ(TaskSystem::Join(child).Status, JobStatus::Completed);
+            release.count_down();
+        }, Priority::Critical);
+        EXPECT_EQ(TaskSystem::Join(waiter).Status, JobStatus::Completed);
+        EXPECT_EQ(TaskSystem::Join(busy).Status, JobStatus::Completed);
+    }
+
     TEST_F(TaskSystemTests, FailureCancelsDescendants)
     {
         const std::array failed{TaskSystem::Submit([] { throw std::runtime_error("failed"); }, Priority::Normal)};

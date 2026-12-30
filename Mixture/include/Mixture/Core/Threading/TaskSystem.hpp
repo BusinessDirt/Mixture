@@ -53,7 +53,7 @@ namespace Mixture
          */
         static JobToken Submit(Job job, Priority priority, std::span<const JobToken> parents = {});
 
-        /** Wait for completion on any thread. Workers help run ready jobs. Keep joins acyclic
+        /** Wait for completion on any thread. Workers help only the target and its ready prerequisites. Keep joins acyclic
          *  and never join a descendant that depends on the caller. Failures retain their exception.
          */
         static JobResult Join(const JobToken& token);

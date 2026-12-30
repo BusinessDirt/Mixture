@@ -33,12 +33,13 @@ namespace Mixture
                 Tail = group.get();
             }
 
-            Ref<Group> Pop()
+            Ref<Group> Pop(Group* previous = nullptr)
             {
-                auto group = std::move(Head);
-                Head = std::move(group->Next);
-                if (!Head)
-                    Tail = nullptr;
+                auto& link = previous ? previous->Next : Head;
+                auto group = std::move(link);
+                link = std::move(group->Next);
+                if (!link)
+                    Tail = previous;
                 group->Result.QueueDelay = Clock::now() - group->ReadyAt;
                 return group;
             }
@@ -61,6 +62,54 @@ namespace Mixture
             size_t NextLane = 0;
             size_t Outstanding = 0;
             size_t Background = 0;
+
+            // One search at a time under Mutex. Each outstanding node enters the stack
+            // at most once, so helping cannot allocate or recurse through a deep diamond.
+            std::array<Group*, TaskSystem::NormalCapacity + CriticalReserve> SearchStack{};
+            uint64_t Search = 0;
+
+            bool LeadsTo(Group* candidate, const Group* target)
+            {
+                size_t count = 0;
+                SearchStack[count++] = candidate;
+                while (count)
+                {
+                    auto* node = SearchStack[--count];
+                    if (node == target)
+                        return true;
+                    for (const auto& child : node->Children)
+                    {
+                        if (child->LastSearch != Search)
+                        {
+                            child->LastSearch = Search;
+                            SearchStack[count++] = child.get();
+                        }
+                    }
+                }
+                return false;
+            }
+
+            Ref<Group> TakePrerequisite(const Group* target)
+            {
+                // An unrelated ready callback could join the suspended caller. Only
+                // descend into its wait chain, lending it this lane even at the
+                // background limit to avoid priority inversion.
+                ++Search;
+                for (auto& lane : Lanes)
+                {
+                    for (auto& queue : lane)
+                    {
+                        Group* previous = nullptr;
+                        for (auto* node = queue.Head.get(); node; node = node->Next.get())
+                        {
+                            if (LeadsTo(node, target))
+                                return queue.Pop(previous);
+                            previous = node;
+                        }
+                    }
+                }
+                return {};
+            }
 
             void Enqueue(const Ref<Group>& group)
             {
@@ -256,7 +305,7 @@ namespace Mixture
         {
             if (s_Worker != External)
             {
-                if (auto ready = s_Scheduler.Take())
+                if (auto ready = s_Scheduler.TakePrerequisite(group.get()))
                 {
                     s_Scheduler.Execute(lock, std::move(ready));
                     continue;

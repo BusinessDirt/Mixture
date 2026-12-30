@@ -18,13 +18,15 @@ SubmitFuture throw on rejection.
 
 Declare dependencies at submission. A job runs only after all parents succeed.
 Failure or rejection cancels dependent callbacks after their other parents settle.
-Worker joins can run other ready jobs, including locally queued children. Keep
+Worker joins can run only the target and its unfinished prerequisites. Keep
 waits acyclic, release locks before joining and use token joins for nested work.
 External callers wait without running callbacks. QueueDelay starts at readiness
 and JoinTime includes work performed while waiting.
 
 The initial limits are 1024 outstanding jobs plus 64 reserved critical slots.
-At most half the workers (at least one) can run background work. Background
+At most half the workers (at least one) pick up ordinary background work.
+A worker joining a prerequisite lends its lane to that work even when the
+background limit is full, so the limit cannot stall its own wait chain. Background
 jobs waiting 16 ms take precedence on eligible lanes. These are starting
 values pending workload measurements.
 
