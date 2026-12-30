@@ -126,6 +126,9 @@ namespace Mixture::RHI
             throw std::logic_error("This backend does not support material textures");
         }
 
+        /** Call at native rendering boundaries. Rebind graphics state before the next RHI draw. */
+        virtual void InvalidateGraphicsState() {}
+
         virtual ~ICommandList();
         ICommandList() = default;
         ICommandList(const ICommandList&) = delete;

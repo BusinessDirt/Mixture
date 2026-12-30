@@ -47,7 +47,10 @@ namespace Mixture
                 return;
             std::printf("MIX_API %s\n", stats.GraphicsAPI.c_str());
             for (const auto& sample : m_Samples)
+            {
                 std::printf("MIX_WORKER_PASSES %u\n", sample.ParallelPassCount);
+                std::printf("MIX_STATE_CALLS %zu\n", sample.NativeStateCalls);
+            }
             for (const auto& sample : m_Samples)
                 std::printf("MIX_FRAME %.6f %.6f %.3f %u %u %.6f %.6f %zu %.6f %.6f %zu %zu %zu %.6f\n",
                             sample.FrameTimeMs, sample.GraphCompileMs,
@@ -150,6 +153,8 @@ namespace Mixture
                 std::exit(EXIT_FAILURE);
             }
 #endif
+            if (option == "--vulkan")
+                desc.API = RHI::GraphicsAPI::Vulkan;
             if (option == "--no-ui")
                 desc.EnableImGui = false;
         }

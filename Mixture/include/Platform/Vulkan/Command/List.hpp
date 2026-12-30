@@ -10,6 +10,7 @@
 #include "Platform/Vulkan/Definitions.hpp"
 #include "Platform/Vulkan/FrameSubmission.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
+#include <array>
 
 namespace Mixture::Vulkan
 {
@@ -46,6 +47,7 @@ namespace Mixture::Vulkan
 		~CommandList() = default;
 
 		void Begin() override;
+        void InvalidateGraphicsState() override;
 		void End() override;
 
 		void BeginRendering(const RHI::RenderingInfo& info) override;
@@ -102,7 +104,10 @@ namespace Mixture::Vulkan
         DescriptorAllocator* Descriptors() const;
         friend class Context;
         void AppendWorkers(std::span<const vk::CommandBuffer> buffers);
-        void InvalidateBindings();
+        std::optional<vk::Viewport> m_Viewport;
+        std::optional<vk::Rect2D> m_Scissor;
+        std::array<vk::Buffer, 11> m_VertexBuffers{};
+        vk::Buffer m_IndexBuffer;
 
 	private:
 		// Staging area for bindings

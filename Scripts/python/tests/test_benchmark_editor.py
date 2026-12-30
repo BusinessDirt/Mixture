@@ -23,6 +23,11 @@ class BenchmarkTimestampTests(unittest.TestCase):
             self.assertEqual(result["recording_ms"], {"median": 299.5, "p95": 569})
             self.assertEqual(result["submission_ms"]["median"], 6)
             self.assertEqual(result["frame_wait_ms"]["median"], 10)
+        self.assertIsNone(result["native_state_calls"])
+        state = "MIX_STATE_CALLS 6\n"
+        self.assertEqual(summarize(header + rows + state * 600, scene)["native_state_calls"]["p95"], 6)
+        with self.assertRaisesRegex(RuntimeError, "Incomplete native state-call"):
+            summarize(header + rows + state * 599, scene)
         worker = "MIX_WORKER_PASSES 64\n"
         parallel = summarize(header + rows + worker * 600, "many-pass", parallel=True)
         self.assertEqual(parallel["worker_passes"], 64)

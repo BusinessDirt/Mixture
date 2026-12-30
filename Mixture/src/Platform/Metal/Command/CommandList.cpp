@@ -58,6 +58,20 @@ namespace Mixture::Metal
         m_Compute = nullptr;
     }
 
+    void CommandList::InvalidateGraphicsState()
+    {
+        RequireRecording();
+        m_BoundPipeline = nullptr;
+        m_IndexBuffer = nullptr;
+        m_Material.reset();
+        m_Viewport.reset();
+        m_Scissor.reset();
+        m_VertexBuffers.fill(nullptr);
+        m_FragmentBuffers.fill(nullptr);
+        m_VertexTextures.fill(nullptr);
+        m_FragmentTextures.fill(nullptr);
+    }
+
     void CommandList::BeginRendering(const RHI::RenderingInfo& info)
     {
         RequireRecording();
@@ -109,8 +123,9 @@ namespace Mixture::Metal
 		}
 
 		m_Encoder = m_CommandBuffer->renderCommandEncoder(passDesc);
-		m_BoundPipeline = nullptr;
-		m_IndexBuffer = nullptr;
+        if (!m_Encoder)
+            throw std::runtime_error("Unable to create Metal render encoder");
+        InvalidateGraphicsState();
 	}
 
 	void CommandList::EndRendering()
@@ -134,7 +149,12 @@ namespace Mixture::Metal
         RequireRecording();
 		if (m_Encoder)
 		{
-			MTL::Viewport vp{x, y, width, height, minDepth, maxDepth};
+            const std::array values{x, y, width, height, minDepth, maxDepth};
+            if (m_Viewport == values)
+                return;
+            m_Viewport = values;
+            Stats().RecordStateCall();
+            MTL::Viewport vp{x, y, width, height, minDepth, maxDepth};
 			m_Encoder->setViewport(vp);
 		}
 	}
@@ -145,7 +165,12 @@ namespace Mixture::Metal
 		if (m_Encoder)
 		{
 			MTL::ScissorRect rect{static_cast<NS::UInteger>(x > 0 ? x : 0), static_cast<NS::UInteger>(y > 0 ? y : 0), width, height};
-			m_Encoder->setScissorRect(rect);
+            if (m_Scissor && m_Scissor->x == rect.x && m_Scissor->y == rect.y &&
+                m_Scissor->width == rect.width && m_Scissor->height == rect.height)
+                return;
+            m_Scissor = rect;
+            Stats().RecordStateCall();
+            m_Encoder->setScissorRect(rect);
 		}
 	}
 
@@ -220,21 +245,33 @@ namespace Mixture::Metal
 	void CommandList::BindPipeline(RHI::IPipeline* pipeline)
     {
         RequireRecording();
-		if (m_Encoder && pipeline)
-		{
-			if (m_BoundPipeline != pipeline)
-                m_Material.reset();
+        if (!pipeline)
+        {
+            m_BoundPipeline = nullptr;
+            m_Material.reset();
+            return;
+        }
+        if (m_Encoder)
+        {
+            if (m_BoundPipeline == pipeline)
+                return;
+            m_Material.reset();
             m_BoundPipeline = dynamic_cast<Pipeline*>(pipeline);
             if (!m_BoundPipeline)
                 throw std::invalid_argument("Expected a Metal graphics pipeline");
-			m_Encoder->setRenderPipelineState(m_BoundPipeline->GetPipelineState());
-			m_Encoder->setCullMode(m_BoundPipeline->GetCullMode());
-			m_Encoder->setFrontFacingWinding(m_BoundPipeline->GetWinding());
+            Stats().RecordStateCall();
+            m_Encoder->setRenderPipelineState(m_BoundPipeline->GetPipelineState());
+            Stats().RecordStateCall();
+            m_Encoder->setCullMode(m_BoundPipeline->GetCullMode());
+            Stats().RecordStateCall();
+            m_Encoder->setFrontFacingWinding(m_BoundPipeline->GetWinding());
 			if (m_BoundPipeline->GetDepthStencilState())
 			{
-				m_Encoder->setStencilReferenceValue(m_BoundPipeline->GetStencilReference());
-				m_Encoder->setDepthStencilState(m_BoundPipeline->GetDepthStencilState());
-			}
+                Stats().RecordStateCall();
+                m_Encoder->setStencilReferenceValue(m_BoundPipeline->GetStencilReference());
+                Stats().RecordStateCall();
+                m_Encoder->setDepthStencilState(m_BoundPipeline->GetDepthStencilState());
+            }
 		}
 	}
 
@@ -250,7 +287,11 @@ namespace Mixture::Metal
 			}
 			auto* mtlBuf = static_cast<Buffer*>(buffer);
 			const uint32_t vertexSlot = 20 + binding;
-			m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, vertexSlot);
+            if (m_VertexBuffers[vertexSlot] == mtlBuf->GetHandle())
+                return;
+            m_VertexBuffers[vertexSlot] = mtlBuf->GetHandle();
+            Stats().RecordStateCall();
+            m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, vertexSlot);
 		}
 	}
 
@@ -280,6 +321,12 @@ namespace Mixture::Metal
 			return;
 		}
 		const uint32_t binding = pc->Binding;
+        if (binding >= m_VertexBuffers.size())
+            throw std::invalid_argument("Invalid Metal push constant slot");
+        if (stage == RHI::ShaderStage::Vertex)
+            m_VertexBuffers[binding] = nullptr;
+        else if (stage == RHI::ShaderStage::Fragment)
+            m_FragmentBuffers[binding] = nullptr;
 
 		if (stage == RHI::ShaderStage::Vertex)
 			m_Encoder->setVertexBytes(data, size, binding);
@@ -301,10 +348,18 @@ namespace Mixture::Metal
 		const auto slots = m_BoundPipeline->ResolveSlots(ShaderReflectionData::ResourceType::UniformBuffer, binding, set);
 		if (!slots.Vertex && !slots.Fragment)
 			OPAL_ERROR("Core/Metal", "Missing uniform at set {}, binding {}", set, binding);
-		if (slots.Vertex)
-			m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, *slots.Vertex);
-		if (slots.Fragment)
-			m_Encoder->setFragmentBuffer(mtlBuf->GetHandle(), 0, *slots.Fragment);
+        if (slots.Vertex && m_VertexBuffers.at(*slots.Vertex) != mtlBuf->GetHandle())
+        {
+            m_VertexBuffers[*slots.Vertex] = mtlBuf->GetHandle();
+            Stats().RecordStateCall();
+            m_Encoder->setVertexBuffer(mtlBuf->GetHandle(), 0, *slots.Vertex);
+        }
+        if (slots.Fragment && m_FragmentBuffers.at(*slots.Fragment) != mtlBuf->GetHandle())
+        {
+            m_FragmentBuffers[*slots.Fragment] = mtlBuf->GetHandle();
+            Stats().RecordStateCall();
+            m_Encoder->setFragmentBuffer(mtlBuf->GetHandle(), 0, *slots.Fragment);
+        }
 	}
 
 	void CommandList::BindMaterial(const RHI::MaterialSnapshot& material)
@@ -330,7 +385,11 @@ namespace Mixture::Metal
         auto* sampler = m_BoundPipeline->MaterialSampler();
         if (!indexed)
         {
-            m_Encoder->setFragmentTexture(native(material.Selected()), layout.NativeSlot);
+            auto* image = native(material.Selected());
+            m_FragmentTextures.at(layout.NativeSlot) = image;
+            Stats().RecordStateCall();
+            m_Encoder->setFragmentTexture(image, layout.NativeSlot);
+            Stats().RecordStateCall();
             m_Encoder->setFragmentSamplerState(sampler, layout.SamplerSlot);
         }
         else
@@ -357,6 +416,8 @@ namespace Mixture::Metal
             // Argument buffer references are indirect. Declare residency for each encoder.
             for (const auto& image : material.Images())
                 m_Encoder->useResource(native(image.get()), MTL::ResourceUsageRead, MTL::RenderStageFragment);
+            m_FragmentBuffers.at(layout.NativeSlot) = found->second.get();
+            Stats().RecordStateCall();
             m_Encoder->setFragmentBuffer(found->second.get(), 0, layout.NativeSlot);
         }
         m_Material = material.Retain();
@@ -374,42 +435,50 @@ namespace Mixture::Metal
 		const auto slots = m_BoundPipeline->ResolveSlots(ShaderReflectionData::ResourceType::SampledImage, binding, set);
 		if (!slots.Vertex && !slots.Fragment)
 			OPAL_ERROR("Core/Metal", "Missing texture at set {}, binding {}", set, binding);
-		if (slots.Vertex)
-			m_Encoder->setVertexTexture(mtlTex->GetHandle(), *slots.Vertex);
-		if (slots.Fragment)
-			m_Encoder->setFragmentTexture(mtlTex->GetHandle(), *slots.Fragment);
+        if (slots.Vertex && m_VertexTextures.at(*slots.Vertex) != mtlTex->GetHandle())
+        {
+            m_VertexTextures[*slots.Vertex] = mtlTex->GetHandle();
+            Stats().RecordStateCall();
+            m_Encoder->setVertexTexture(mtlTex->GetHandle(), *slots.Vertex);
+        }
+        if (slots.Fragment && m_FragmentTextures.at(*slots.Fragment) != mtlTex->GetHandle())
+        {
+            m_FragmentTextures[*slots.Fragment] = mtlTex->GetHandle();
+            Stats().RecordStateCall();
+            m_Encoder->setFragmentTexture(mtlTex->GetHandle(), *slots.Fragment);
+        }
 	}
 
 	void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
     {
         RequireRecording();
-		if (m_BoundPipeline && m_BoundPipeline->Material().Mode != RHI::MaterialMode::None && !m_Material)
+        if (!m_Encoder || !m_BoundPipeline)
+            throw std::logic_error("Metal draw requires active rendering and a bound graphics pipeline");
+        if (m_BoundPipeline->Material().Mode != RHI::MaterialMode::None && !m_Material)
             throw std::logic_error("Missing Metal material binding");
-        if (m_Encoder && m_BoundPipeline)
-        {
-            Stats().RecordDraw(vertexCount, instanceCount);
-			m_Encoder->drawPrimitives(m_BoundPipeline->GetPrimitiveType(), firstVertex, vertexCount, instanceCount, firstInstance);
-		}
-	}
+        Stats().RecordDraw(vertexCount, instanceCount);
+        m_Encoder->drawPrimitives(m_BoundPipeline->GetPrimitiveType(), firstVertex, vertexCount, instanceCount, firstInstance);
+    }
 
-	void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
+    void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
     {
         RequireRecording();
-		if (m_BoundPipeline && m_BoundPipeline->Material().Mode != RHI::MaterialMode::None && !m_Material)
+        if (!m_Encoder || !m_BoundPipeline)
+            throw std::logic_error("Metal draw requires active rendering and a bound graphics pipeline");
+        if (m_BoundPipeline->Material().Mode != RHI::MaterialMode::None && !m_Material)
             throw std::logic_error("Missing Metal material binding");
-        if (m_Encoder && m_BoundPipeline && m_IndexBuffer)
-		{
-			Stats().RecordDrawIndexed(indexCount, instanceCount);
-			m_Encoder->drawIndexedPrimitives(
-				m_BoundPipeline->GetPrimitiveType(),
-				indexCount,
-				MTL::IndexTypeUInt32,
-				m_IndexBuffer,
-				firstIndex * sizeof(uint32_t),
-				instanceCount,
-				vertexOffset,
-				firstInstance);
-		}
-	}
+        if (!m_IndexBuffer)
+            throw std::logic_error("Metal indexed draw requires an index buffer");
+        Stats().RecordDrawIndexed(indexCount, instanceCount);
+        m_Encoder->drawIndexedPrimitives(
+            m_BoundPipeline->GetPrimitiveType(),
+            indexCount,
+            MTL::IndexTypeUInt32,
+            m_IndexBuffer,
+            firstIndex * sizeof(uint32_t),
+            instanceCount,
+            vertexOffset,
+            firstInstance);
+    }
 } // namespace Mixture::Metal
 #endif

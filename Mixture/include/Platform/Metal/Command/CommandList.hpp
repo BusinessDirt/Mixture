@@ -8,6 +8,8 @@
 
 #include "Platform/Metal/Definitions.hpp"
 #include "Mixture/Render/RHI/ICommandList.hpp"
+#include <array>
+#include <optional>
 
 namespace Mixture::Metal
 {
@@ -29,6 +31,7 @@ namespace Mixture::Metal
 		~CommandList();
 
 		void Begin() override;
+        void InvalidateGraphicsState() override;
 		void End() override;
 
 		void BeginRendering(const RHI::RenderingInfo& info) override;
@@ -81,6 +84,13 @@ namespace Mixture::Metal
         std::map<uint32_t, RHI::IBuffer*> m_Storage;
 	private:
 		void DiscardRecording() noexcept override;
+        std::optional<std::array<float, 6>> m_Viewport;
+        std::optional<MTL::ScissorRect> m_Scissor;
+        // Metal uniforms, push constants and geometry share native buffer slots.
+        std::array<MTL::Buffer*, 31> m_VertexBuffers{};
+        std::array<MTL::Buffer*, 31> m_FragmentBuffers{};
+        std::array<MTL::Texture*, 128> m_VertexTextures{};
+        std::array<MTL::Texture*, 128> m_FragmentTextures{};
         Device* m_Device = nullptr;
 		MTL::CommandBuffer* m_CommandBuffer = nullptr;
 		MTL::RenderCommandEncoder* m_Encoder = nullptr;

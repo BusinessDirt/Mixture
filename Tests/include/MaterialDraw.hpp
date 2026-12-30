@@ -110,6 +110,17 @@ namespace Mixture::Tests
                 list.SetViewport(0, 0, 4, 4);
                 list.BindPipeline(legacy.get());
                 list.SetTexture(0, a.get(), 3);
+#if !defined(OPAL_DIST)
+                const auto beforeUI = list.Stats().GetStats().NativeStateCalls;
+#endif
+                list.InvalidateGraphicsState();
+                EXPECT_THROW(list.Draw(3, 1, 0, 0), std::logic_error);
+                list.SetViewport(0, 0, 4, 4);
+                list.BindPipeline(legacy.get());
+                list.SetTexture(0, a.get(), 3);
+#if !defined(OPAL_DIST)
+                EXPECT_EQ(list.Stats().GetStats().NativeStateCalls, 2 * beforeUI);
+#endif
                 list.BindPipeline(pipeline.get());
                 list.BindVertexBuffer(geometry.get(), 0);
                 list.SetUniformBuffer(0, cameraBuffer.get(), 0);
@@ -119,6 +130,16 @@ namespace Mixture::Tests
                 list.PushConstants(pipeline.get(), RHI::ShaderStage::Vertex, &model, sizeof(model));
                 list.SetScissor(0, 0, 1, 4);
                 list.BindMaterial(original);
+#if !defined(OPAL_DIST)
+                const auto previous = list.Stats().GetStats().NativeStateCalls;
+                list.BindPipeline(pipeline.get());
+                list.SetViewport(0, 0, 4, 4);
+                list.SetScissor(0, 0, 1, 4);
+                list.BindVertexBuffer(geometry.get(), 0);
+                list.SetUniformBuffer(0, cameraBuffer.get(), 0);
+                list.BindMaterial(original);
+                EXPECT_EQ(list.Stats().GetStats().NativeStateCalls, previous);
+#endif
                 ASSERT_THROW(list.SetTexture(0, a.get(), 3), std::invalid_argument);
                 ASSERT_THROW(list.SetUniformBuffer(1, uniform.get(), 3), std::invalid_argument);
                 list.Draw(3, 1, 0, 0);
@@ -129,7 +150,13 @@ namespace Mixture::Tests
                 replacement = table.Pin(table.Replace(first, {b, a}, 1));
                 list.SetUniformBuffer(0, uniform.get(), 1);
                 list.SetScissor(2, 0, 2, 4);
+#if !defined(OPAL_DIST)
+                const auto beforeReplacement = list.Stats().GetStats().NativeStateCalls;
+#endif
                 list.BindMaterial(replacement);
+#if !defined(OPAL_DIST)
+                EXPECT_GT(list.Stats().GetStats().NativeStateCalls, beforeReplacement);
+#endif
                 list.Draw(3, 1, 0, 0);
             });
             for (size_t i = 0; i < pixels.size(); ++i)

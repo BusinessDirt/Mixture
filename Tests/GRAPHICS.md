@@ -40,6 +40,43 @@ Compare each workload against itself on the same hardware. The many-pass workloa
 
 Descriptor allocations count successful command-list descriptor sets, barriers count explicit native command-list barrier calls, and staging bytes count upload payloads staged on the application thread since the previous submission. Native Metal bindings, implicit hazards and direct mapped writes do not increase those counters.
 
+### Recording comparison on Apple M2
+
+Serial recording remains the default. On macOS, add `--vulkan` to either
+`--rhi` command to use MoltenVK. The [36 Release sessions](Benchmarks/m2-rhi-recording.json)
+used the same Apple M2, 1280 × 720, 120 warm-up frames and 600 samples as
+the [initial Metal benchmark](Benchmarks/metal-m2-rhi.json). Each number
+is the median of three session medians or three session p95s, in milliseconds.
+The opt-in mode still records one-pass workloads on the application thread.
+The initial benchmark did not measure Vulkan or native state calls.
+
+| Backend | Workload | Initial recording | Serial recording | Opt-in recording | Serial render CPU | Opt-in render CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Metal | Small | 0.123 / 0.172 | 0.126 / 0.157 | 0.125 / 0.160 | 0.537 | 0.535 |
+| Metal | Single pass | 1.663 / 1.780 | 1.801 / 1.936 | 1.793 / 1.930 | 3.663 | 3.664 |
+| Metal | Many passes | 0.952 / 1.094 | 1.819 / 2.031 | 0.777 / 1.352 | 6.513 | 5.955 |
+| MoltenVK | Small | — | 0.048 / 0.065 | 0.047 / 0.066 | 16.329 | 16.365 |
+| MoltenVK | Single pass | — | 0.936 / 1.313 | 1.139 / 1.313 | 16.025 | 16.009 |
+| MoltenVK | Many passes | — | 0.610 / 0.638 | 0.355 / 0.470 | 16.483 | 16.546 |
+
+Recording columns show median / p95. Render CPU columns show medians.
+With workers, many-pass recording fell in all three sessions on both APIs.
+Metal many-pass GPU time rose from 4.717 to 5.295 ms. Metal serial single-pass
+recording was about 8% slower than the initial build. MoltenVK submission
+dominated total render CPU time, with no net many-pass CPU improvement.
+Vulkan GPU timestamps were unavailable. The two one-pass MoltenVK session
+groups varied even with no worker passes. These measurements cover the full
+rework and do not isolate virtual dispatch or the state cache.
+
+`native_state_calls` counts graphics pipeline and descriptor binds, buffer
+and texture setters, sampler state, rasterizer and depth settings, viewport
+and scissor. It excludes push constants, resource residency declarations,
+shader table construction and raw native UI commands. Both modes emitted
+14 calls per pass on Metal and 7 on Vulkan at the median, independent of
+draw count. Native APIs group operations differently. To interleave native
+UI and RHI draws, call `InvalidateGraphicsState()` at the boundary and
+rebind all state before the next RHI draw.
+
 ## Release editor benchmark
 
 Run `python3 Scripts/python/BenchmarkEditor.py bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor`. The [M2 baseline](Benchmarks/metal-m2-release.json) uses the default 1280 × 720 editor, one cube, default lights, UI and Metal. Each of three fresh processes loads a disposable asset tree, waits for the first scene draw, skips 120 frames and measures 600. System file caches are left warm.

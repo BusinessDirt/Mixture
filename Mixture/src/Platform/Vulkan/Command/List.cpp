@@ -49,8 +49,13 @@ namespace Mixture::Vulkan
 		} // namespace Utils
 	} // namespace
 
-    void CommandList::InvalidateBindings()
+    void CommandList::InvalidateGraphicsState()
     {
+        RequireRecording();
+        m_Viewport.reset();
+        m_Scissor.reset();
+        m_VertexBuffers.fill(nullptr);
+        m_IndexBuffer = nullptr;
         m_IsPipelineBound = false;
         m_CurrentPipeline = nullptr;
         m_CurrentPipelineLayout = nullptr;
@@ -69,13 +74,13 @@ namespace Mixture::Vulkan
             throw std::logic_error("Parallel recording requires complete rendering scopes");
         m_CommandContext.graphicsCommandBuffer.executeCommands(static_cast<uint32_t>(buffers.size()), buffers.data());
         // Vulkan leaves primary binding state undefined after secondary execution.
-        InvalidateBindings();
+        InvalidateGraphicsState();
     }
 
     void CommandList::Begin()
     {
         BeginRecording();
-        InvalidateBindings();
+        InvalidateGraphicsState();
 		if (m_CommandContext.Activity)
 			m_CommandContext.Activity->Graphics = true;
 
@@ -236,6 +241,14 @@ namespace Mixture::Vulkan
         RequireRecording();
 		m_CommandContext.graphicsCommandBuffer.endRendering();
         m_Rendering = false;
+        // A new rendering scope must emit all dynamic and pipeline commands.
+        m_Viewport.reset();
+        m_Scissor.reset();
+        m_VertexBuffers.fill(nullptr);
+        m_IndexBuffer = nullptr;
+        m_IsPipelineBound = false;
+        m_MaterialSet = nullptr;
+        m_DescriptorsDirty = !m_Bindings.empty();
 	}
 
 	void CommandList::SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth)
@@ -243,14 +256,22 @@ namespace Mixture::Vulkan
         RequireRecording();
 		// Vulkan Y-flip standard: negative height, y = y + height
 		vk::Viewport viewport(x, y + height, width, -height, minDepth, maxDepth);
-		m_CommandContext.graphicsCommandBuffer.setViewport(0, 1, &viewport);
+        if (m_Viewport == viewport)
+            return;
+        m_Viewport = viewport;
+        Stats().RecordStateCall();
+        m_CommandContext.graphicsCommandBuffer.setViewport(0, 1, &viewport);
 	}
 
 	void CommandList::SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
     {
         RequireRecording();
 		vk::Rect2D scissor({x, y}, {width, height});
-		m_CommandContext.graphicsCommandBuffer.setScissor(0, 1, &scissor);
+        if (m_Scissor == scissor)
+            return;
+        m_Scissor = scissor;
+        Stats().RecordStateCall();
+        m_CommandContext.graphicsCommandBuffer.setScissor(0, 1, &scissor);
 	}
 
     void CommandList::BindComputePipeline(RHI::IPipeline& pipeline)
@@ -379,6 +400,8 @@ namespace Mixture::Vulkan
 			return;
 		}
 
+        if (m_IsPipelineBound && m_CurrentPipeline == pipeline)
+            return;
         auto* vkPipeline = dynamic_cast<Pipeline*>(pipeline);
         if (!vkPipeline)
             throw std::invalid_argument("Expected a Vulkan graphics pipeline");
@@ -397,7 +420,8 @@ namespace Mixture::Vulkan
         }
 		m_CurrentPipeline = vkPipeline;
 		m_CurrentPipelineLayout = vkPipeline->GetLayout();
-		m_CommandContext.graphicsCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, vkPipeline->GetHandle());
+        Stats().RecordStateCall();
+        m_CommandContext.graphicsCommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, vkPipeline->GetHandle());
 	}
 
 	void CommandList::BindVertexBuffer(RHI::IBuffer* buffer, uint32_t binding)
@@ -412,7 +436,11 @@ namespace Mixture::Vulkan
 
 		auto vkBuffer = static_cast<Buffer*>(buffer);
 
-		vk::Buffer buffers[] = {vkBuffer->GetHandle()};
+        if (m_VertexBuffers[binding] == vkBuffer->GetHandle())
+            return;
+        m_VertexBuffers[binding] = vkBuffer->GetHandle();
+        Stats().RecordStateCall();
+        vk::Buffer buffers[] = {vkBuffer->GetHandle()};
 		vk::DeviceSize offsets[] = {0};
 
 		m_CommandContext.graphicsCommandBuffer.bindVertexBuffers(binding, 1, buffers, offsets);
@@ -421,7 +449,7 @@ namespace Mixture::Vulkan
 	void CommandList::BindIndexBuffer(RHI::IBuffer* buffer)
     {
         RequireRecording();
-		if (buffer->GetUsage() != RHI::BufferUsage::Index)
+        if (!buffer || buffer->GetUsage() != RHI::BufferUsage::Index)
 		{
 			OPAL_ERROR("Core/Vulkan", "Trying to bind non-index buffer as index buffer!");
 			return;
@@ -429,7 +457,11 @@ namespace Mixture::Vulkan
 
 		auto vkBuffer = static_cast<Buffer*>(buffer);
 
-		// Default to 32-bit indices for simplicity
+        if (m_IndexBuffer == vkBuffer->GetHandle())
+            return;
+        m_IndexBuffer = vkBuffer->GetHandle();
+        Stats().RecordStateCall();
+        // Default to 32-bit indices for simplicity
 		m_CommandContext.graphicsCommandBuffer.bindIndexBuffer(vkBuffer->GetHandle(), 0, vk::IndexType::eUint32);
 	}
 
@@ -504,17 +536,17 @@ namespace Mixture::Vulkan
         RequireRecording();
         if (m_CurrentPipeline && m_CurrentPipeline->Material().ReservesSet(set))
             throw std::invalid_argument("Set 3 is reserved for BindMaterial on this pipeline");
-		m_Bindings[{set, binding}].Buffer = buffer;
-		m_Bindings[{set, binding}].Texture = nullptr;
-		m_Bindings[{set, binding}].Type = vk::DescriptorType::eUniformBuffer;
-
-		m_DescriptorsDirty = true;
+        auto& state = m_Bindings[{set, binding}];
+        if (state.Type == vk::DescriptorType::eUniformBuffer && state.Buffer == buffer)
+            return;
+        state = {buffer, nullptr, vk::DescriptorType::eUniformBuffer};
+        m_DescriptorsDirty = true;
 	}
 
 	void CommandList::BindMaterial(const RHI::MaterialSnapshot& material)
     {
         RequireRecording();
-        if (!m_Rendering || !m_CurrentPipeline || !material)
+        if (!m_Rendering || !m_IsPipelineBound || !m_CurrentPipeline || !material)
             throw std::logic_error("Material binding requires a render pass, pipeline and pinned textures");
         const auto mode = m_CurrentPipeline->Material().Mode;
         if (mode == RHI::MaterialMode::None || material.Mode(mode == RHI::MaterialMode::Indexed) != mode)
@@ -551,6 +583,7 @@ namespace Mixture::Vulkan
         if (m_MaterialSet != found->second)
         {
             m_MaterialSet = found->second;
+            Stats().RecordStateCall();
             m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
                 vk::PipelineBindPoint::eGraphics, m_CurrentPipelineLayout, 3, 1, &m_MaterialSet, 0, nullptr);
         }
@@ -561,17 +594,19 @@ namespace Mixture::Vulkan
         RequireRecording();
         if (m_CurrentPipeline && m_CurrentPipeline->Material().ReservesSet(set))
             throw std::invalid_argument("Set 3 is reserved for BindMaterial on this pipeline");
-		m_Bindings[{set, binding}].Buffer = nullptr;
-		m_Bindings[{set, binding}].Texture = texture;
-		m_Bindings[{set, binding}].Type = vk::DescriptorType::eCombinedImageSampler;
-
-		m_DescriptorsDirty = true;
+        auto& state = m_Bindings[{set, binding}];
+        if (state.Type == vk::DescriptorType::eCombinedImageSampler && state.Texture == texture)
+            return;
+        state = {nullptr, texture, vk::DescriptorType::eCombinedImageSampler};
+        m_DescriptorsDirty = true;
 	}
 
 	void CommandList::Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance)
     {
         RequireRecording();
-		if (!m_IsPipelineBound || !FlushDescriptors())
+        if (!m_Rendering || !m_IsPipelineBound)
+            throw std::logic_error("Vulkan draw requires active rendering and a bound graphics pipeline");
+        if (!FlushDescriptors())
 			return;
 
 		Stats().RecordDraw(vertexCount, instanceCount);
@@ -582,10 +617,14 @@ namespace Mixture::Vulkan
 	void CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance)
     {
         RequireRecording();
-		if (!m_IsPipelineBound || !FlushDescriptors())
+        if (!m_Rendering || !m_IsPipelineBound)
+            throw std::logic_error("Vulkan draw requires active rendering and a bound graphics pipeline");
+        if (!FlushDescriptors())
 			return;
 
-		Stats().RecordDrawIndexed(indexCount, instanceCount);
+        if (!m_IndexBuffer)
+            throw std::logic_error("Vulkan indexed draw requires an index buffer");
+        Stats().RecordDrawIndexed(indexCount, instanceCount);
 
 		m_CommandContext.graphicsCommandBuffer.drawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 	}
@@ -655,6 +694,7 @@ namespace Mixture::Vulkan
 				return false;
 			}
 			Stats().RecordDescriptorAllocation();
+            Stats().RecordStateCall();
             m_CommandContext.graphicsCommandBuffer.bindDescriptorSets(
 				vk::PipelineBindPoint::eGraphics, m_CurrentPipelineLayout,
 				set, 1, &newSet, 0, nullptr);

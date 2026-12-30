@@ -30,6 +30,7 @@ namespace Mixture
 	{
         m_FrameStats.DescriptorAllocations = 0;
         m_FrameStats.BarrierCalls = 0;
+        m_FrameStats.NativeStateCalls = 0;
         ResetGraphStats();
     }
 

@@ -26,6 +26,7 @@ namespace Mixture
         size_t DescriptorAllocations = 0;
         size_t StagingBytes = 0;
         size_t BarrierCalls = 0;
+        size_t NativeStateCalls = 0;
         uint64_t SubmittedFrames = 0;
 
 		float RenderCpuMs = 0.0f;
@@ -73,6 +74,7 @@ namespace Mixture
             m_FrameStats.RenderPassCount += data.RenderPassCount;
             m_FrameStats.ParallelPassCount += data.RenderPassCount;
             m_FrameStats.BarrierCalls += data.BarrierCalls;
+            m_FrameStats.NativeStateCalls += data.NativeStateCalls;
             m_FrameStats.DescriptorAllocations += data.DescriptorAllocations;
         }
 
@@ -80,6 +82,8 @@ namespace Mixture
         void RecordSubmission(double cpuMs, std::optional<double> gpuMs);
         void RecordDescriptorAllocation() { ++m_FrameStats.DescriptorAllocations; }
         void RecordBarrier() { ++m_FrameStats.BarrierCalls; }
+        /** Count native graphics bindings and dynamic state setters, excluding per-draw push constants. */
+        void RecordStateCall() { ++m_FrameStats.NativeStateCalls; }
         void RecordRecording(double cpuMs, double waitMs)
         {
             m_FrameStats.RecordingMs = cpuMs;
@@ -130,6 +134,7 @@ namespace Mixture
         void RecordSubmission(double, std::optional<double>) {}
         void RecordDescriptorAllocation() {}
         void RecordBarrier() {}
+        void RecordStateCall() {}
         void RecordRecording(double, double) {}
         static void RecordStaging(size_t) {}
 

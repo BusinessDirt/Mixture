@@ -72,6 +72,10 @@ namespace Mixture::Tests
         EXPECT_EQ(BenchmarkWorkload::Many().Passes, 64u);
 #if !defined(OPAL_DIST)
         RenderStats stats;
+        RenderStats worker;
+        worker.RecordStateCall();
+        stats.MergeRecording(worker);
+        EXPECT_EQ(stats.GetStats().NativeStateCalls, 1u);
         stats.RecordStaging(512);
         stats.RecordRecording(0.75, 0.125);
         stats.RecordSubmission(1.5, 3.0);
@@ -91,6 +95,7 @@ namespace Mixture::Tests
         stats.ResetFrameStats();
         EXPECT_EQ(stats.GetStats().DescriptorAllocations, 0u);
         EXPECT_EQ(stats.GetStats().BarrierCalls, 0u);
+        EXPECT_EQ(stats.GetStats().NativeStateCalls, 0u);
 #endif
     }
 }
@@ -401,6 +406,42 @@ namespace Mixture::Tests
         CheckMaskedDraw(*device, vertex, fragment, draw);
         CheckMaterialDraw(context, draw);
 	}
+
+    TEST(GraphicsTests, EncoderInvalidation)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto device = CreateRef<Metal::Device>();
+        if (!device->GetHandle())
+            GTEST_SKIP() << "Metal unavailable";
+        RHI::TextureDesc color;
+        color.Width = color.Height = 4;
+        color.Usage = RHI::TextureUsage::ColorAttachment;
+        auto target = device->CreateTexture(color, {});
+        ASSERT_TRUE(target);
+        RHI::RenderingInfo pass;
+        pass.ColorAttachments.emplace_back().Image = target.get();
+        pass.RenderAreaWidth = pass.RenderAreaHeight = 4;
+        RenderStats stats;
+        Metal::CommandList list(*device);
+        list.SetStats(stats);
+        list.Begin();
+        for (unsigned encoder = 0; encoder < 2; ++encoder)
+        {
+            list.BeginRendering(pass);
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                list.SetViewport(0, 0, 4, 4);
+                list.SetScissor(0, 0, 4, 4);
+            }
+#if !defined(OPAL_DIST)
+            EXPECT_EQ(stats.GetStats().NativeStateCalls, 2 * (encoder + 1));
+#endif
+            EXPECT_THROW(list.Draw(3, 1, 0, 0), std::logic_error);
+            list.EndRendering();
+        }
+        list.End();
+        device->WaitForIdle();
+    }
 
 	TEST_P(MetalGraphicsTests, SampleWithDepthTest)
 	{

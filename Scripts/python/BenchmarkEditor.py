@@ -27,7 +27,7 @@ def parse_timestamp(output: str, marker: str) -> float:
         raise RuntimeError(f"Benchmark output has an invalid timing marker {marker}") from error
 
 
-def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False, workload=None, parallel=False) -> dict:
+def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=False, workload=None, parallel=False, vulkan=False) -> dict:
     with editor.open("rb") as binary, mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if data.find(b"MIX_BENCHMARK_V3") < 0:
             raise RuntimeError("Rebuild the Release Editor target before running the benchmark")
@@ -38,6 +38,8 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
         if disable_reuse:
             env["MIXTURE_DISABLE_PLAN_REUSE"] = "1"
         args = [editor.resolve(), "--benchmark"]
+        if vulkan:
+            args.append("--vulkan")
         if parallel:
             args.append("--parallel-recording")
         if workload:
@@ -51,7 +53,10 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
             env["MIXTURE_FORCE_MATERIAL_BIND"] = "1"
         run = subprocess.run(args, cwd=root, text=True, env=env,
                              stdout=subprocess.PIPE, timeout=90, check=True)
-    return summarize(run.stdout, workload, grid, parallel)
+    result = summarize(run.stdout, workload, grid, parallel)
+    if vulkan and result["backend"] != "Vulkan":
+        raise RuntimeError("Vulkan requested but unavailable. Rebuild the Release Editor.")
+    return result
 
 
 def summarize(output: str, workload=None, grid=None, parallel=False) -> dict:
@@ -71,6 +76,9 @@ def summarize(output: str, workload=None, grid=None, parallel=False) -> dict:
         if set(zip(draws, passes)) != {expected[workload]}:
             raise RuntimeError(f"Unexpected draws or passes for {workload}: {set(zip(draws, passes))}")
     workers = [int(line.split()[1]) for line in output.splitlines() if line.startswith("MIX_WORKER_PASSES ")]
+    calls = [int(line.split()[1]) for line in output.splitlines() if line.startswith("MIX_STATE_CALLS ")]
+    if calls and (len(calls) != len(rows) or min(calls) < 1):
+        raise RuntimeError("Incomplete native state-call counters")
     if parallel or workers:
         expected_workers = 64 if parallel and workload == "many-pass" else 0
         if len(workers) != len(rows) or set(workers) != {expected_workers}:
@@ -84,6 +92,7 @@ def summarize(output: str, workload=None, grid=None, parallel=False) -> dict:
         return {"median": statistics.median(samples), "p95": sorted(samples)[569]}
 
     return {"backend": backend, "scene": workload or grid or "default",
+            "native_state_calls": summary(calls) if calls else None,
             "worker_passes": workers[0] if workers else None,
             "recording_ms": summary(recording), "submission_ms": summary(submission),
             "descriptor_allocations": summary(descriptors), "staging_bytes": summary(staging),
@@ -103,7 +112,10 @@ if __name__ == "__main__":
     modes.add_argument("--compare-materials", action="store_true")
     modes.add_argument("--rhi", action="store_true", help="Compare three UI-free RHI workloads")
     parser.add_argument("--parallel-recording", action="store_true", help="Opt into parallel RHI graphics recording")
+    parser.add_argument("--vulkan", action="store_true", help="Run the RHI benchmark on Vulkan")
     args = parser.parse_args()
+    if args.vulkan and not args.rhi:
+        parser.error("--vulkan requires --rhi")
     if args.parallel_recording and not args.rhi:
         parser.error("--parallel-recording requires --rhi")
     if args.rhi:
@@ -112,7 +124,8 @@ if __name__ == "__main__":
                    "runs": {scene: [] for scene in workloads}}
         for _ in range(3):
             for scene in workloads:
-                results["runs"][scene].append(measure(args.editor, workload=scene, parallel=args.parallel_recording))
+                results["runs"][scene].append(measure(
+                    args.editor, workload=scene, parallel=args.parallel_recording, vulkan=args.vulkan))
         print(json.dumps(results, indent=2))
         raise SystemExit(0)
     if args.compare_materials:
