@@ -13,8 +13,6 @@
 #include <memory_resource>
 #include <filesystem>
 #include <fstream>
-#include <queue>
-#include <unordered_map>
 #include <unordered_set>
 #include <stdexcept>
 #include <string_view>
@@ -168,217 +166,6 @@ namespace Mixture
 		};
 	} // namespace
 
-	void RenderGraphAlgorithms::CullPasses(Vector<RGPassNode>& passes, const Vector<RGResourceNode>& resources)
-	{
-		std::unordered_set<RGResourceHandle::IDType> requiredResources;
-		Vector<bool> livePasses(passes.size(), false);
-
-		auto isImported = [&](RGResourceHandle handle) -> bool
-		{
-			if (!handle.IsValid() || handle.ID >= resources.size())
-				return false;
-			const RGResourceType type = resources[handle.ID].Type;
-			return type == RGResourceType::ImportedTexture || type == RGResourceType::ImportedBuffer;
-		};
-
-		auto isRequired = [&](RGResourceHandle handle) -> bool
-		{
-			return handle.IsValid() && requiredResources.contains(handle.ID);
-		};
-
-		for (size_t passIndex = passes.size(); passIndex-- > 0;)
-		{
-			const auto& pass = passes[passIndex];
-			const bool hasWrites = !pass.Writes.empty() || !pass.BufferWrites.empty();
-
-			bool writesImportedResource = false;
-			bool producesRequiredResource = false;
-
-			for (const auto& write : pass.Writes)
-			{
-				writesImportedResource |= isImported(write.Handle);
-				producesRequiredResource |= isRequired(write.Handle);
-			}
-			for (const auto handle : pass.BufferWrites)
-			{
-				writesImportedResource |= isImported(handle);
-				producesRequiredResource |= isRequired(handle);
-			}
-
-			const bool isLive = pass.HasSideEffects || !hasWrites ||
-								writesImportedResource || producesRequiredResource;
-			if (!isLive)
-				continue;
-
-			livePasses[passIndex] = true;
-
-			// The latest live writer satisfies the downstream requirement.
-			for (const auto& write : pass.Writes)
-			{
-				requiredResources.erase(write.Handle.ID);
-				if (write.LoadOp == RHI::LoadOp::Load)
-				{
-					requiredResources.insert(write.Handle.ID);
-				}
-			}
-			for (const auto handle : pass.BufferWrites)
-			{
-				requiredResources.erase(handle.ID);
-			}
-
-			for (const auto handle : pass.Reads)
-			{
-				if (handle.IsValid())
-					requiredResources.insert(handle.ID);
-			}
-		}
-
-		Vector<RGPassNode> culledPasses;
-		culledPasses.reserve(passes.size());
-		for (size_t passIndex = 0; passIndex < passes.size(); ++passIndex)
-		{
-			if (livePasses[passIndex])
-			{
-				culledPasses.push_back(std::move(passes[passIndex]));
-			}
-		}
-		passes = std::move(culledPasses);
-	}
-
-	auto RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions) -> bool
-	{
-		const size_t passCount = passes.size();
-        if (submissions)
-        {
-            submissions->Batches.clear();
-            submissions->Batches.resize(passCount);
-        }
-		if (passCount < 2)
-			return true;
-
-		Vector<Vector<size_t>> adjacencyList(passCount);
-		Vector<std::unordered_set<size_t>> adjacencySets(passCount);
-		Vector<size_t> inDegree(passCount, 0);
-
-		std::unordered_map<RGResourceHandle::IDType, size_t> lastWriters;
-		std::unordered_map<RGResourceHandle::IDType, Vector<size_t>> readersSinceLastWrite;
-
-		auto addDependency = [&](size_t before, size_t after) -> void
-		{
-			if (before == after)
-				return;
-
-			if (adjacencySets[before].insert(after).second)
-			{
-				adjacencyList[before].push_back(after);
-				++inDegree[after];
-			}
-		};
-
-		auto registerRead = [&](RGResourceHandle handle, size_t passIndex) -> void
-		{
-			const auto writer = lastWriters.find(handle.ID);
-			if (writer != lastWriters.end())
-			{
-				// Read-after-write (RAW).
-				addDependency(writer->second, passIndex);
-			}
-
-			auto& readers = readersSinceLastWrite[handle.ID];
-			if (std::ranges::find(readers, passIndex) == readers.end())
-			{
-				readers.push_back(passIndex);
-			}
-		};
-
-		auto registerWrite = [&](RGResourceHandle handle, size_t passIndex) -> void
-		{
-			const auto writer = lastWriters.find(handle.ID);
-			if (writer != lastWriters.end())
-			{
-				// Write-after-write (WAW).
-				addDependency(writer->second, passIndex);
-			}
-
-			auto& readers = readersSinceLastWrite[handle.ID];
-			for (const size_t reader : readers)
-			{
-				// Write-after-read (WAR).
-				addDependency(reader, passIndex);
-			}
-			readers.clear();
-
-			lastWriters[handle.ID] = passIndex;
-		};
-
-		for (size_t passIndex = 0; passIndex < passCount; ++passIndex)
-		{
-			const auto& pass = passes[passIndex];
-
-			for (const auto handle : pass.Reads)
-			{
-				registerRead(handle, passIndex);
-			}
-			for (const auto& write : pass.Writes)
-			{
-				registerWrite(write.Handle, passIndex);
-			}
-			for (const auto handle : pass.BufferWrites)
-			{
-				registerWrite(handle, passIndex);
-			}
-		}
-
-		// Always choose the earliest declared ready pass. This keeps independent
-		// passes stable while still honoring every resource dependency.
-		std::priority_queue<size_t, Vector<size_t>, std::greater<>> readyPasses;
-		for (size_t passIndex = 0; passIndex < passCount; ++passIndex)
-		{
-			if (inDegree[passIndex] == 0)
-				readyPasses.push(passIndex);
-		}
-
-		Vector<size_t> sortedIndices;
-		sortedIndices.reserve(passCount);
-
-		while (!readyPasses.empty())
-		{
-			const size_t passIndex = readyPasses.top();
-			readyPasses.pop();
-			sortedIndices.push_back(passIndex);
-
-			for (const size_t dependentPass : adjacencyList[passIndex])
-			{
-				if (--inDegree[dependentPass] == 0)
-				{
-					readyPasses.push(dependentPass);
-				}
-			}
-		}
-
-		if (sortedIndices.size() != passCount)
-			return false;
-
-        if (submissions)
-        {
-            Vector<size_t> batchIndex(passCount);
-            for (size_t i = 0; i < passCount; ++i)
-                batchIndex[sortedIndices[i]] = i;
-            for (const auto producer : sortedIndices)
-                for (const auto consumer : adjacencyList[producer])
-                    submissions->Batches[batchIndex[consumer]].Predecessors.push_back(batchIndex[producer]);
-        }
-
-		Vector<RGPassNode> sortedPasses;
-		sortedPasses.reserve(passCount);
-		for (const size_t passIndex : sortedIndices)
-		{
-			sortedPasses.push_back(std::move(passes[passIndex]));
-		}
-		passes = std::move(sortedPasses);
-		return true;
-	}
-
 	void RenderGraphAlgorithms::CalculateResourceLifetimes(
 		const Vector<RGPassNode>& passes,
 		Vector<RGResourceNode>& resources)
@@ -467,6 +254,16 @@ namespace Mixture
 			auto& pass = passes[i];
 			pass.RecordingIndex = i;
 			append(pass.HasSideEffects);
+            append(pass.Root);
+            append(pass.Versions.size());
+            for (const auto& use : pass.Versions)
+            {
+                append(use.Version.Resource.ID);
+                append(use.Version.Producer);
+                append(use.Range.Offset);
+                append(use.Range.Count);
+                append(use.Write);
+            }
             append(pass.Queue);
             append(pass.ExplicitUses.size());
             for (const auto& use : pass.ExplicitUses)

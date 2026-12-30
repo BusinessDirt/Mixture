@@ -193,7 +193,7 @@ namespace Mixture
                 depthInfo.DepthClearValue = 1.0f;
 
                 if (keepAlive)
-                    builder.SetSideEffect();
+                    builder.SetRoot(RGRoot::Export);
                 builder.Write(colorInfo);
                 builder.Write(depthInfo);
 

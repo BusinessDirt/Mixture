@@ -223,3 +223,17 @@ argument buffer. Vulkan samplers belong to each texture and the Metal sampler
 belongs to the retained pipeline. Both use linear repeat sampling. Larger
 pages, entries beyond the table budget and unsupported devices bind the selected
 image and sampler directly. Untextured materials keep the original shader.
+
+## Versioned graph checks
+
+During setup, use `WriteVersion` and `ReadVersion` within one graph recording.
+Ranges are buffer bytes or texture mip levels. Current native texture views
+expose mip zero only. An exact read must fit its producer's write. A legacy
+whole-resource read consumes every contributing range. Use `WriteNewVersion`
+for separate texture storage when both versions must survive a live overwrite.
+
+Run the Release `RenderGraphTests.*` cases for producer validation, attachment
+loads, roots, conflicting versions, partial overwrites and cache invalidation.
+`SubmissionPlan::AdjacencyAllocations` counts growth of the flat predecessor
+array during compilation. Cache hits preserve the original count. Native
+barriers still cover the full allocation.

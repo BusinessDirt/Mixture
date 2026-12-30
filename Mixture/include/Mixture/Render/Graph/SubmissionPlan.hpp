@@ -8,12 +8,28 @@
 
 namespace Mixture
 {
+    /** Half-open range in buffer bytes or texture mip levels. The default covers the remaining extent. */
+    struct UseRange
+    {
+        uint64_t Offset = 0;
+        uint64_t Count = UINT64_MAX;
+    };
+
+    /** Frame-local write identity. Producer indexes declaration order before culling. */
+    struct ResourceVersion
+    {
+        RGResourceHandle Resource;
+        size_t Producer = SIZE_MAX;
+    };
+
     struct RGUsage
     {
         RGResourceHandle Resource;
         RGStage Stages;
         RGAccess Access;
         RHI::ResourceState State;
+        UseRange Range{};
+        size_t Producer = SIZE_MAX;
     };
 
     /** A cross-queue transition appears in both producer releases and consumer barriers. */
@@ -47,5 +63,7 @@ namespace Mixture
     struct SubmissionPlan
     {
         Vector<SubmissionBatch> Batches;
+        /** Growth allocations in the compiler's contiguous dependency edge array. */
+        size_t AdjacencyAllocations = 0;
     };
 }

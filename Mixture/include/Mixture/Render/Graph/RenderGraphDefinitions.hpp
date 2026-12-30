@@ -89,6 +89,15 @@ namespace Mixture
 		int32_t LastPassIndex = -1;
 	};
 
+    enum class RGRoot : uint8_t { None, Export, Effect, Readback, Presentation };
+
+    struct VersionUse
+    {
+        ResourceVersion Version;
+        UseRange Range;
+        bool Write;
+    };
+
 	/**
 	 * @brief Represents a pass node in the render graph (The "Logic").
 	 */
@@ -99,6 +108,8 @@ namespace Mixture
 		// Dependencies (Built during Setup phase)
         QueueKind Queue = QueueKind::Graphics;
         Vector<RGUsage> ExplicitUses;
+        Vector<VersionUse> Versions;
+        RGRoot Root = RGRoot::None;
 		Vector<RGResourceHandle> Reads;
 		Vector<RGAttachmentInfo> Writes;	   // Texture Attachments
 		Vector<RGResourceHandle> BufferWrites; // Non-attachment writes

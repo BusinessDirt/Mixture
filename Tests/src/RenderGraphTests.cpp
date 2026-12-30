@@ -714,6 +714,131 @@ namespace Mixture::Tests
         std::destroy_at(buffer);
     }
 
+    TEST(RenderGraphTests, Overwrite)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion latest;
+        graph.AddPass<int>("Unused", [&](RenderGraphBuilder& b, int&) { b.Write(color); }, execute);
+        graph.AddPass<int>("Replace", [&](RenderGraphBuilder& b, int&) { latest = b.WriteVersion(color, {}); }, execute);
+        graph.AddPass<int>("Load", [&](RenderGraphBuilder& b, int&)
+        {
+            RGAttachmentInfo output;
+            output.Handle = latest.Resource;
+            output.LoadOp = RHI::LoadOp::Load;
+            b.Write(output);
+            b.SetSideEffect();
+        }, execute);
+        graph.Compile();
+        ExpectOrder(graph.GetPlan().Passes, {"Replace", "Load"});
+        EXPECT_GT(graph.GetPlan().Submissions.AdjacencyAllocations, 0u);
+    }
+
+    TEST(RenderGraphTests, Roots)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        for (auto root : {RGRoot::Export, RGRoot::Effect, RGRoot::Readback, RGRoot::Presentation})
+            graph.AddPass<int>("Root", [&](RenderGraphBuilder& b, int&)
+            {
+                b.WriteVersion(data, {});
+                b.SetRoot(root);
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        graph.Compile();
+        ASSERT_EQ(graph.GetPlan().Passes.size(), 4u);
+    }
+
+    TEST(RenderGraphTests, PartialOverwrite)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion first;
+        graph.AddPass<int>("First", [&](RenderGraphBuilder& b, int&) { first = b.WriteVersion(data, {0, 8}); }, execute);
+        graph.AddPass<int>("Second", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {8, 8}); }, execute);
+        graph.AddPass<int>("Read", [&](RenderGraphBuilder& b, int&) { b.ReadVersion(first, {0, 8}); }, execute);
+        graph.AddPass<int>("Both", [&](RenderGraphBuilder& b, int&) { b.Read(data); }, execute);
+        graph.Compile();
+        ExpectOrder(graph.GetPlan().Passes, {"First", "Second", "Read", "Both"});
+        EXPECT_TRUE(graph.GetPlan().Submissions.Batches[1].Predecessors.empty());
+        EXPECT_EQ(graph.GetPlan().Submissions.Batches[3].Predecessors, (Vector<size_t>{0, 1}));
+    }
+
+    void ExpectVersionError(UseRange range, bool overwrite, const char* reason)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Pixels", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion first;
+        graph.AddPass<int>("Produce", [&](RenderGraphBuilder& b, int&) { first = b.WriteVersion(data, {0, 8}); }, execute);
+        if (overwrite)
+            graph.AddPass<int>("Overwrite", [&](RenderGraphBuilder& b, int&) { b.Write(data); b.SetSideEffect(); }, execute);
+        graph.AddPass<int>("Consume", [&](RenderGraphBuilder& b, int&) { b.ReadVersion(first, range); }, execute);
+        try
+        {
+            graph.Compile();
+            FAIL() << "Expected compilation failure";
+        }
+        catch (const std::invalid_argument& error)
+        {
+            const std::string message = error.what();
+            EXPECT_NE(message.find("Consume"), std::string::npos);
+            EXPECT_NE(message.find("Pixels"), std::string::npos);
+            EXPECT_NE(message.find(reason), std::string::npos);
+        }
+    }
+
+    TEST(RenderGraphTests, InvalidRange)
+    {
+        ExpectVersionError({15, 2}, false, "range");
+        ExpectVersionError({1, 0}, false, "range");
+    }
+
+    TEST(RenderGraphTests, VersionRangeInvalidatesCache)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        auto record = [&](UseRange range)
+        {
+            graph.Clear();
+            const auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+            graph.AddPass<int>("WriteMip", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.WriteVersion(color, range);
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile();
+        };
+        record({0, 1});
+        record({0, 1});
+        EXPECT_TRUE(graph.ReusedPlan());
+        EXPECT_THROW(record({1, 1}), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, RejectsUninitializedLegacyReads)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        graph.AddPass<int>("Read", [&](RenderGraphBuilder& builder, int&) { builder.Read(data); },
+            [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        EXPECT_THROW(graph.Compile(), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, Cycle)
+    {
+        ExpectVersionError({0, 8}, true, "cycle");
+    }
+
+    TEST(RenderGraphTests, MissingProducer)
+    {
+        ExpectVersionError({8, 8}, false, "producer");
+    }
+
     TEST(RenderGraphTests, QueueHazards)
     {
         MockGraphicsDevice device;
@@ -790,6 +915,11 @@ namespace Mixture::Tests
         {
             graph.Clear();
             const auto buffer = imported ? graph.ImportResource("External", &external) : graph.CreateResource("Local", desc);
+            if (!imported && access == RGAccess::Read)
+                graph.AddPass<int>("InitializeVertex", [&](RenderGraphBuilder& builder, int&)
+                {
+                    builder.Use(buffer, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+                }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
             graph.AddPass<int>("CheckUsage", [&](RenderGraphBuilder& builder, int&)
             {
                 if (stage == RGStage::Compute)
@@ -814,6 +944,10 @@ namespace Mixture::Tests
         HeadlessGraphicsContext context;
         RenderGraph graph(device);
         const auto buffer = graph.CreateResource("Storage", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        graph.AddPass<int>("Initialize", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.Write(buffer);
+        }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
         graph.AddPass<int>("ImplicitGraphics", [&](RenderGraphBuilder& builder, int&)
         {
             builder.Use(buffer, RGStage::Compute, RGAccess::Read, RHI::ResourceState::ShaderResource);
@@ -1267,6 +1401,7 @@ namespace Mixture::Tests
 		Vector<RGResourceNode> resources(1);
 		resources[0].Handle = transient;
 		resources[0].Type = RGResourceType::Buffer;
+        resources[0].BufferDesc.Size = 16;
 
 		Vector<RGPassNode> passes;
 		passes.push_back(MakePass("Explicit side effect"));

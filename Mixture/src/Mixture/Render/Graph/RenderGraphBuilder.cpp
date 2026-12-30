@@ -27,6 +27,20 @@ namespace Mixture
 		return handle;
 	}
 
+    ResourceVersion RenderGraphBuilder::WriteVersion(RGResourceHandle handle, UseRange range)
+    {
+        Write(handle);
+        const ResourceVersion version{handle, m_Graph.m_Plan.Passes.size() - 1};
+        m_PassNode.Versions.push_back({version, range, true});
+        return version;
+    }
+
+    void RenderGraphBuilder::ReadVersion(ResourceVersion version, UseRange range)
+    {
+        Read(version.Resource);
+        m_PassNode.Versions.push_back({version, range, false});
+    }
+
     void RenderGraphBuilder::ReadSampled(RHI::ITexture& texture)
     {
         auto& resources = m_Graph.m_Plan.Resources;
