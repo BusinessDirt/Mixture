@@ -4,6 +4,7 @@
 #include <array>
 #include <exception>
 #include <future>
+#include <iterator>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
 
@@ -75,7 +76,7 @@ namespace Mixture::RHI
         if (m_Batching || m_List || m_Lease)
             throw std::logic_error("Cannot acquire during an active frame");
         PrepareSlot();
-        m_BatchResources.erase(GetCurrentFrameIndex());
+        m_SlotResources.erase(GetCurrentFrameIndex());
         try
         {
             if (auto* image = AcquireImage())
@@ -97,7 +98,7 @@ namespace Mixture::RHI
         if (!m_Lease)
         {
             PrepareSlot();
-            m_BatchResources.erase(GetCurrentFrameIndex());
+            m_SlotResources.erase(GetCurrentFrameIndex());
         }
         Scope<ICommandList> list;
         try
@@ -190,6 +191,20 @@ namespace Mixture::RHI
         }
     }
 
+    void IGraphicsContext::RetainRecording(ICommandList& commands, Vector<Ref<void>> resources)
+    {
+        if (m_List != &commands)
+            throw std::logic_error("Recording pins require this context's active command list");
+        commands.RequireRecording();
+        if (resources.empty())
+            return;
+        auto& pins = m_SlotResources[GetCurrentFrameIndex()];
+        if (pins.empty())
+            pins = std::move(resources);
+        else
+            pins.insert(pins.end(), std::make_move_iterator(resources.begin()), std::make_move_iterator(resources.end()));
+    }
+
     QueueToken IGraphicsContext::Submit(ICommandList& commands)
     {
         if (m_List != &commands || commands.m_State != ICommandList::State::Ended)
@@ -207,7 +222,7 @@ namespace Mixture::RHI
         }
         catch (...)
         {
-            Release();
+            Release(ReleaseReason::SubmissionFailed);
             throw;
         }
     }
@@ -237,7 +252,7 @@ namespace Mixture::RHI
         m_Batching = true;
         try
         {
-            m_BatchResources[GetCurrentFrameIndex()] = std::move(retained);
+            m_SlotResources[GetCurrentFrameIndex()] = std::move(retained);
             for (const auto& batch : batches)
             {
                 auto token = SubmitBatch(batches, accepted);
@@ -252,7 +267,7 @@ namespace Mixture::RHI
         catch (...)
         {
             if (!m_Submitted)
-                m_BatchResources.erase(GetCurrentFrameIndex());
+                m_SlotResources.erase(GetCurrentFrameIndex());
             Release();
             throw;
         }
@@ -267,7 +282,7 @@ namespace Mixture::RHI
         try
         {
             PresentImage();
-            Release(true);
+            Release(ReleaseReason::Presented);
         }
         catch (...)
         {
@@ -276,16 +291,20 @@ namespace Mixture::RHI
         }
     }
 
-    void IGraphicsContext::Release(bool presented) noexcept
+    void IGraphicsContext::Release(ReleaseReason reason) noexcept
     {
         if (m_List)
         {
             m_List->DiscardRecording();
+            // A failed native submission may have queued a prefix. Keep its
+            // resources until the next successful slot wait or device teardown.
+            if (reason != ReleaseReason::SubmissionFailed)
+                m_SlotResources.erase(GetCurrentFrameIndex());
             m_List->m_Owner = nullptr;
             m_List->m_State = ICommandList::State::Retired;
             m_List = nullptr;
         }
-        ReleaseFrame(presented);
+        ReleaseFrame(reason == ReleaseReason::Presented);
         m_Batching = false;
         if (m_Lease)
         {

@@ -140,6 +140,7 @@ namespace Mixture::Vulkan
         {
             OPAL_ERROR("Core/Vulkan", "Context teardown after idle failure: {}", error.what());
         }
+        ClearSlotResources();
 		s_Instance = nullptr;
 	}
 

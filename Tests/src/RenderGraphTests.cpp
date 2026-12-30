@@ -183,13 +183,17 @@ namespace Mixture::Tests
 				++BufferCreationCount;
 				if (BufferCreationCount == FailBufferCreationAt)
 					return nullptr;
-				return CreateRef<MockBuffer>(desc);
+				auto result = CreateRef<MockBuffer>(desc);
+                LastBuffer = result;
+                return result;
 			}
 
 			Ref<RHI::ITexture> CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte>) override
 			{
 				++TextureCreationCount;
-				return CreateRef<MockTexture>(desc);
+				auto result = CreateRef<MockTexture>(desc);
+                LastTexture = result;
+                return result;
 			}
 
 			Ref<RHI::IPipeline> CreatePipeline(const RHI::PipelineDesc&) override
@@ -200,7 +204,9 @@ namespace Mixture::Tests
 
 			void WaitForIdle() override {}
 
-			size_t BufferCreationCount = 0;
+			std::weak_ptr<RHI::ITexture> LastTexture;
+            std::weak_ptr<RHI::IBuffer> LastBuffer;
+            size_t BufferCreationCount = 0;
 			size_t FailBufferCreationAt = SIZE_MAX;
 			size_t TextureCreationCount = 0;
 			size_t PipelineCreationCount = 0;
@@ -334,9 +340,9 @@ namespace Mixture::Tests
         EXPECT_EQ(shared.Graphics, shared.Transfer);
     }
 
-    TEST(RenderGraphTests, ReverseWorkerFinish)
+    namespace
     {
-        struct List final : RHI::ICommandList
+        struct RecordingList final : RHI::ICommandList
         {
             Vector<uint32_t> Draws;
             void Begin() override { BeginRecording(); }
@@ -361,6 +367,81 @@ namespace Mixture::Tests
             void DrawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {}
         };
 
+    }
+
+    TEST(RenderGraphTests, KeepsAllRecordedGraphsUntilSlotCompletion)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            Scope<RHI::ICommandList> CreateList() override { return CreateScope<RecordingList>(); }
+            RHI::QueueToken SubmitList(bool) override { return {0, 1}; }
+        } context;
+        auto& device = static_cast<MockGraphicsDevice&>(context.GetDevice());
+        std::array<std::weak_ptr<int>, 2> pins;
+        std::array<std::weak_ptr<RHI::ITexture>, 2> textures;
+        std::array<std::weak_ptr<RHI::IBuffer>, 2> buffers;
+        auto list = context.GetCommandBuffer();
+        list->Begin();
+        {
+            RenderGraph graph(device);
+            for (size_t i = 0; i < pins.size(); ++i)
+            {
+                graph.Clear();
+                auto pin = CreateRef<int>(42);
+                pins[i] = pin;
+                graph.Retain(std::move(pin));
+                const auto image = graph.CreateResource("Color", RHI::TextureDesc{});
+                const auto data = graph.CreateResource("Data", RHI::BufferDesc{.Size = 16, .Usage = RHI::BufferUsage::Storage});
+                graph.AddPass<int>("Record", [=](RenderGraphBuilder& builder, int&)
+                {
+                    builder.Write(image);
+                    builder.Write(data);
+                    builder.SetSideEffect();
+                }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+                graph.Compile();
+                graph.Execute(list.get(), &context);
+                textures[i] = device.LastTexture;
+                buffers[i] = device.LastBuffer;
+            }
+            EXPECT_NE(textures[0].lock(), textures[1].lock());
+            EXPECT_NE(buffers[0].lock(), buffers[1].lock());
+        }
+        auto checkExpired = [&](bool expired)
+        {
+            for (size_t i = 0; i < pins.size(); ++i)
+            {
+                EXPECT_EQ(pins[i].expired(), expired);
+                EXPECT_EQ(textures[i].expired(), expired);
+                EXPECT_EQ(buffers[i].expired(), expired);
+            }
+        };
+        checkExpired(false);
+        list->End();
+        context.Submit(*list);
+        checkExpired(false);
+        auto next = context.GetCommandBuffer();
+        checkExpired(true);
+
+        // An ended list abandoned before submission never reached the GPU.
+        std::weak_ptr<int> discarded;
+        next->Begin();
+        {
+            RenderGraph graph(device);
+            auto pin = CreateRef<int>(42);
+            discarded = pin;
+            graph.Retain(std::move(pin));
+            graph.Compile();
+            graph.Execute(next.get(), &context);
+        }
+        next->End();
+        EXPECT_FALSE(discarded.expired());
+        next.reset();
+        EXPECT_TRUE(discarded.expired());
+    }
+
+    TEST(RenderGraphTests, ReverseWorkerFinish)
+    {
+        using List = RecordingList;
         struct Context final : HeadlessGraphicsContext
         {
             List* Primary = nullptr;

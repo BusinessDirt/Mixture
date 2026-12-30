@@ -117,6 +117,12 @@ namespace Mixture::RHI
         bool RecordParallel(ICommandList& primary, size_t passes,
                             const std::function<void(ICommandList&, size_t, size_t)>& record);
 
+        /** Pin resources for the active primary list on the application thread.
+         * Calls append so independent graphs can share a recording. A completed
+         * slot wait or an abandoned recording releases the pins.
+         */
+        void RetainRecording(ICommandList& commands, Vector<Ref<void>> resources);
+
         /** Submit this context's ended list once. Throws on failure. */
         QueueToken Submit(ICommandList& commands);
 
@@ -206,6 +212,8 @@ namespace Mixture::RHI
         virtual QueueToken SubmitList(bool presenting) = 0;
         virtual void PresentImage() = 0;
         virtual void ReleaseFrame(bool presented) noexcept = 0;
+        /** Call after draining work and before destroying the backend device. */
+        void ClearSlotResources() noexcept { m_SlotResources.clear(); }
         bool HasLease() const { return m_Lease != nullptr; }
         bool WasSubmitted() const { return m_Submitted; }
 
@@ -215,10 +223,11 @@ namespace Mixture::RHI
     private:
         friend class FrameLease;
         friend class ICommandList;
-        void Release(bool presented = false) noexcept;
+        enum class ReleaseReason { Normal, Presented, SubmissionFailed };
+        void Release(ReleaseReason reason = ReleaseReason::Normal) noexcept;
 
         bool m_Batching = false;
-        std::map<uint32_t, Vector<Ref<void>>> m_BatchResources;
+        std::map<uint32_t, Vector<Ref<void>>> m_SlotResources;
         FrameLease* m_Lease = nullptr;
         ICommandList* m_List = nullptr;
         bool m_Submitted = false;

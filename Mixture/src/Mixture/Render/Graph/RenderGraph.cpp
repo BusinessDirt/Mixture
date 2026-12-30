@@ -543,7 +543,10 @@ namespace Mixture
         }
         auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
         stats.ResetGraphStats();
-		m_Cache.BeginFrame(context->CompletedFrameSlot(), std::move(m_FrameResources));
+        m_Cache.BeginRecording(context->CompletedFrameSlot());
+        // The graph and its allocation cache can be destroyed before submission.
+        // Keep recording pins separate from the graph's reusable input list.
+        auto pins = m_FrameResources;
 
 		// Realize Resources (Allocation Phase)
 		for (const auto& node : m_Plan.Resources)
@@ -564,14 +567,19 @@ namespace Mixture
 				// Get from Cache
 				auto texture = m_Cache.GetOrCreateTexture(node.TextureDesc);
 				m_Registry.RegisterTexture(node.Handle, texture.get());
+                pins.push_back(std::move(texture));
 			}
 			else if (node.Type == RGResourceType::Buffer)
 			{
 				// Get from Cache
 				auto buffer = m_Cache.GetOrCreateBuffer(node.BufferDesc);
 				m_Registry.RegisterBuffer(node.Handle, buffer.get());
+                pins.push_back(std::move(buffer));
 			}
 		}
+
+        if (cmdList)
+            context->RetainRecording(*cmdList, std::move(pins));
 
         // Resource realization and registry changes stay on the application thread.
         // A worker range sees the same frozen mapping until all its workers join.
@@ -597,7 +605,6 @@ namespace Mixture
                 }
                 catch (...)
                 {
-                    m_Cache.DiscardRecordingPins();
                     Clear();
                     throw;
                 }

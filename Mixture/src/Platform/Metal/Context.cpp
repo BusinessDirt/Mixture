@@ -39,6 +39,7 @@ namespace Mixture::Metal
         {
             OPAL_ERROR("Core/Metal", "Context teardown after idle failure: {}", error.what());
         }
+        ClearSlotResources();
 		m_Recording.reset();
 		m_Swapchain.reset();
 		m_FramePool.reset();
