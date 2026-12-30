@@ -49,6 +49,10 @@ namespace Mixture
 		Vector<SceneDraw> Draws;
 
 		static SceneView Extract(Scene& scene, float aspect);
+
+    private:
+        friend class Scene;
+        static SceneView Interpolate(Scene& scene, float aspect, float alpha);
 	};
 
 	class SceneRenderer

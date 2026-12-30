@@ -3,6 +3,7 @@
 #include "Mixture/Core/Application.hpp"
 
 #include "Mixture/Core/Time.hpp"
+#include "Mixture/Events/KeyEvent.hpp"
 #include "Mixture/Core/Version.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
@@ -19,6 +20,7 @@
 #include <Opal/Base.hpp>
 
 #include <stdexcept>
+#include <chrono>
 
 namespace Mixture
 {
@@ -117,11 +119,14 @@ namespace Mixture
 
 	void Application::Run() const
 	{
-		Timer frameTimer{};
+		auto last = std::chrono::steady_clock::now();
 
 		while (m_Running)
 		{
-			float timestep = frameTimer.Tick();
+			const auto now = std::chrono::steady_clock::now();
+            const double elapsed = std::chrono::duration<double>(now - last).count();
+            last = now;
+            const auto timestep = static_cast<float>(elapsed);
 			float frameTimeMs = timestep * 1000.0f;
 			float fps = timestep > 0.0f ? 1.0f / timestep : 0.0f;
 			m_Stats.UpdateFrameTiming(frameTimeMs, fps);
@@ -148,7 +153,19 @@ namespace Mixture
 			AssetManager::Get().PublishPending();
 			AssetManager::Get().DispatchReloadCallbacks();
 
-			// CPU Logic
+			for (const auto& layer : m_LayerStack)
+                layer->OnFrameBoundary();
+            const auto batch = m_Clock.Advance(elapsed);
+            if (batch.dropped)
+                OPAL_WARN("Application", "Dropped {} simulation ticks", batch.dropped);
+            m_Alpha = batch.alpha;
+            for (uint32_t tick = 0; tick < batch.count; ++tick)
+            {
+                for (const auto& layer : m_LayerStack)
+                    layer->OnFixedUpdate(static_cast<float>(FrameClock::TickSeconds), m_Input);
+                m_Input.EndTick();
+            }
+
 			for (const auto& layer : m_LayerStack)
 				layer->OnUpdate(timestep);
 
@@ -199,6 +216,17 @@ namespace Mixture
 	void Application::OnEvent(Event& event)
 	{
 		EventDispatcher dispatcher(event);
+        dispatcher.Dispatch<KeyPressedEvent>([this](KeyPressedEvent& key)
+        {
+            if (!key.IsRepeat())
+                m_Input.Press(key.GetKeyCode());
+            return false;
+        });
+        dispatcher.Dispatch<KeyReleasedEvent>([this](KeyReleasedEvent& key)
+        {
+            m_Input.Release(key.GetKeyCode());
+            return false;
+        });
 		dispatcher.Dispatch<WindowCloseEvent>(OPAL_BIND_EVENT_FN(OnWindowClose));
 		dispatcher.Dispatch<FramebufferResizeEvent>(OPAL_BIND_EVENT_FN(OnFramebufferResize));
 

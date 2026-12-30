@@ -29,7 +29,8 @@ namespace Mixture
 
 		void OnEvent(Event& event) override;
 
-		void OnUpdate(float dt) override;
+		void OnFrameBoundary() override { m_Context->ApplyEdits(); }
+        void OnUpdate(float dt) override;
 		void OnPreRender(RenderGraph& graph) override;
 		void OnRender(RenderGraph& graph) override;
 		void OnDrawImGui() override;

@@ -128,7 +128,8 @@ namespace Mixture
 	void MainLayer::OnDetach()
 	{
 		OPAL_INFO("Client", "MainLayer::OnDetach()");
-		m_Renderer.reset();
+		m_View = {};
+        m_Renderer.reset();
 		m_VertexBuffer.reset();
 		m_Scene.reset();
 	}
@@ -153,9 +154,21 @@ namespace Mixture
 			Application::Get().Close();
 		}
 		if (m_Scene)
-		{
-			m_Scene->OnUpdate(dt);
-		}
+        {
+            auto& app = Application::Get();
+            int width = 0, height = 0;
+            app.GetWindow().GetFramebufferSize(&width, &height);
+            if (width > 0 && height > 0)
+                m_View = m_Scene->Freeze(app.PresentationAlpha(), static_cast<float>(width) / height);
+            else
+                m_View = {};
+        }
+    }
+
+    void MainLayer::OnFixedUpdate(float dt, const TickInput&)
+    {
+        if (m_Scene)
+            m_Scene->OnUpdate(dt);
 	}
 
 	void MainLayer::OnRender(RenderGraph& graph)
@@ -166,7 +179,7 @@ namespace Mixture
 		const auto& target = graph.GetTextureDesc(output);
 		if (!target.Width || !target.Height)
 			return;
-		auto view = SceneView::Extract(*m_Scene, static_cast<float>(target.Width) / target.Height);
+		auto view = std::move(m_View);
         if (m_Workload.Parallel)
             graph.SetParallelRecording(true);
         const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();

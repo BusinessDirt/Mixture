@@ -10,6 +10,7 @@
 namespace Mixture
 {
 	class RenderGraph;
+    class TickInput;
 
 	/**
 	 * @brief Abstract base class for application layers.
@@ -53,6 +54,12 @@ namespace Mixture
 		 * @param dt Delta time in seconds.
 		 */
 		virtual void OnUpdate(float dt) {};
+
+        /** Owner thread before ticks, including paused frames. Apply pending UI edits here. */
+        virtual void OnFrameBoundary() {}
+
+        /** Owner thread, once per simulation tick. Input is borrowed for this callback. */
+        virtual void OnFixedUpdate(float, const TickInput&) {}
 
 		/**
 		 * @brief Called before OnRender to configure render targets and aliases.

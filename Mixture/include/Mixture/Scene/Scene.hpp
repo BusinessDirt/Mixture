@@ -11,12 +11,14 @@
 #include "Mixture/Scene/Entity.hpp"
 
 #include <flecs.h>
+#include <unordered_map>
 #include <string>
 #include <vector>
 #include <string_view>
 
 namespace Mixture
 {
+    struct SceneView;
 	/**
 	 * @brief Container class representing an active scene containing entities and ECS systems.
 	 */
@@ -55,6 +57,11 @@ namespace Mixture
 
 		/** Advance scene logic and run Flecs systems. */
 		void OnUpdate(float dt);
+
+        /** Owner-thread presentation snapshot after progression. Owns its data and pins assets. */
+        SceneView Freeze(float alpha, float aspect = 1.0f);
+        /** Apply a discontinuous edit between ticks. Ignore foreign or removed entities. */
+        void Teleport(Entity entity, const TransformComponent& transform);
 
 		/** Process scene rendering passes and draw mesh entities. */
 		void OnRender();
@@ -95,5 +102,8 @@ namespace Mixture
 		std::string m_Name;
 
 		friend class Entity;
+        friend struct SceneView;
+        TransformComponent Sample(uint64_t id, const TransformComponent& current, float alpha) const;
+        std::unordered_map<uint64_t, TransformComponent> m_Previous;
 	};
 } // namespace Mixture

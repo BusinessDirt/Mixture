@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <typeinfo>
+#include <type_traits>
 
 namespace Mixture
 {
@@ -37,7 +38,7 @@ namespace Mixture
 
 		const ImGuiTreeNodeFlags treeNodeFlags = ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_FramePadding;
 
-		auto& component = entity.GetComponent<T>();
+		auto component = entity.GetComponent<T>();
 		ImVec2 contentRegionAvailable = ImGui::GetContentRegionAvail();
 
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{4.0f, 4.0f});
@@ -65,13 +66,28 @@ namespace Mixture
 
 		if (open)
 		{
-			uiFunc(component);
+			if (uiFunc(component))
+            {
+                m_Context->Defer([entity, component](EditorContext& context) mutable
+                {
+                    if (!entity.IsValid() || !entity.HasComponent<T>())
+                        return;
+                    if constexpr (std::is_same_v<T, TransformComponent>)
+                        context.GetScene()->Teleport(entity, component);
+                    else
+                        entity.GetComponent<T>() = component;
+                });
+            }
 			ImGui::TreePop();
 		}
 
 		if (removeComponent)
 		{
-			entity.RemoveComponent<T>();
+			m_Context->Defer([entity](EditorContext&) mutable
+            {
+                if (entity.IsValid() && entity.HasComponent<T>())
+                    entity.RemoveComponent<T>();
+            });
 		}
 	}
 
@@ -80,9 +96,9 @@ namespace Mixture
 		// Tag / Active state Component UI
 		if (entity.HasComponent<TagComponent>())
 		{
-			auto& tag = entity.GetComponent<TagComponent>();
+			auto tag = entity.GetComponent<TagComponent>();
 
-			ImGui::Checkbox("##Active", &tag.Active);
+			bool changed = ImGui::Checkbox("##Active", &tag.Active);
 			ImGui::SameLine();
 
 			char buffer[256];
@@ -91,28 +107,41 @@ namespace Mixture
 			if (ImGui::InputText("##Name", buffer, sizeof(buffer)))
 			{
 				tag.Name = std::string(buffer);
-			}
+                changed = true;
+            }
+            if (changed)
+                m_Context->Defer([entity, tag](EditorContext&) mutable
+                {
+                    if (entity.IsValid() && entity.HasComponent<TagComponent>())
+                        entity.GetComponent<TagComponent>() = tag;
+                });
 		}
 
 		// Transform Component UI
 		DrawComponentUI<TransformComponent>("Transform", entity, [](TransformComponent& transform)
 											{
+            const auto previous = transform;
             DrawVec3Control("Position", transform.Position);
             glm::vec3 rotationDeg = glm::degrees(transform.GetRotationEuler());
             DrawVec3Control("Rotation", rotationDeg);
-            transform.SetRotationEuler(glm::radians(rotationDeg));
-            DrawVec3Control("Scale", transform.Scale, 1.0f); });
+            if (rotationDeg != glm::degrees(previous.GetRotationEuler()))
+                transform.SetRotationEuler(glm::radians(rotationDeg));
+            DrawVec3Control("Scale", transform.Scale, 1.0f);
+            return transform.Position != previous.Position || transform.Rotation != previous.Rotation ||
+                   transform.Scale != previous.Scale;
+        });
 
 		// Mesh Renderer Component UI
-		DrawComponentUI<MeshRendererComponent>("Mesh Renderer", entity, [](MeshRendererComponent& meshRenderer)
+		DrawComponentUI<MeshRendererComponent>("Mesh Renderer", entity, [this](MeshRendererComponent& meshRenderer)
 											   {
-            ImGui::Checkbox("Enabled", &meshRenderer.Enabled);
+            bool changed = ImGui::Checkbox("Enabled", &meshRenderer.Enabled);
 
             char pathBuf[256];
             memset(pathBuf, 0, sizeof(pathBuf));
             strncpy(pathBuf, meshRenderer.MeshPath.c_str(), sizeof(pathBuf) - 1);
             if (ImGui::InputText("Mesh Path", pathBuf, sizeof(pathBuf)))
             {
+                changed = true;
                 meshRenderer.MeshPath = std::string(pathBuf);
             }
 
@@ -120,6 +149,7 @@ namespace Mixture
             {
                 if (ImGui::Button("Create Material"))
                 {
+                    changed = true;
                     meshRenderer.MaterialAsset = Material::Create("New Material");
                 }
             }
@@ -135,50 +165,63 @@ namespace Mixture
                     float emissionIntensity = matData.EmissionIntensity;
                     glm::vec2 tiling = matData.Tiling;
 
-                    if (ImGui::ColorEdit4("Albedo Color", &albedoColor.x)) meshRenderer.MaterialAsset->SetAlbedoColor(albedoColor);
-                    if (ImGui::SliderFloat("Roughness", &roughness, 0.0f, 1.0f)) meshRenderer.MaterialAsset->SetRoughness(roughness);
-                    if (ImGui::SliderFloat("Metallic", &metallic, 0.0f, 1.0f)) meshRenderer.MaterialAsset->SetMetallic(metallic);
-                    if (ImGui::ColorEdit3("Emission Color", &emissionColor.x)) meshRenderer.MaterialAsset->SetEmissionColor(emissionColor);
-                    if (ImGui::DragFloat("Emission Intensity", &emissionIntensity, 0.1f, 0.0f, 100.0f)) meshRenderer.MaterialAsset->SetEmissionIntensity(emissionIntensity);
-                    if (ImGui::DragFloat2("Tiling", &tiling.x, 0.1f)) meshRenderer.MaterialAsset->SetTiling(tiling);
+                    if (ImGui::ColorEdit4("Albedo Color", &albedoColor.x))
+                        m_Context->Defer([material = meshRenderer.MaterialAsset, albedoColor](EditorContext&) { material->SetAlbedoColor(albedoColor); });
+                    if (ImGui::SliderFloat("Roughness", &roughness, 0.0f, 1.0f))
+                        m_Context->Defer([material = meshRenderer.MaterialAsset, roughness](EditorContext&) { material->SetRoughness(roughness); });
+                    if (ImGui::SliderFloat("Metallic", &metallic, 0.0f, 1.0f))
+                        m_Context->Defer([material = meshRenderer.MaterialAsset, metallic](EditorContext&) { material->SetMetallic(metallic); });
+                    if (ImGui::ColorEdit3("Emission Color", &emissionColor.x))
+                        m_Context->Defer([material = meshRenderer.MaterialAsset, emissionColor](EditorContext&) { material->SetEmissionColor(emissionColor); });
+                    if (ImGui::DragFloat("Emission Intensity", &emissionIntensity, 0.1f, 0.0f, 100.0f))
+                        m_Context->Defer([material = meshRenderer.MaterialAsset, emissionIntensity](EditorContext&) { material->SetEmissionIntensity(emissionIntensity); });
+                    if (ImGui::DragFloat2("Tiling", &tiling.x, 0.1f))
+                        m_Context->Defer([material = meshRenderer.MaterialAsset, tiling](EditorContext&) { material->SetTiling(tiling); });
 
                     ImGui::TreePop();
                 }
-            } });
+            }
+            return changed;
+        });
 
 		// Light Component UI
 		DrawComponentUI<LightComponent>("Light Component", entity, [](LightComponent& light)
 										{
-            ImGui::ColorEdit3("Light Color", &light.Color.x);
-            ImGui::DragFloat("Intensity", &light.Intensity, 0.1f, 0.0f, 100.0f);
-            ImGui::DragFloat("Range", &light.Range, 0.1f, 0.0f, 1000.0f);
+            bool changed = ImGui::ColorEdit3("Light Color", &light.Color.x);
+            changed |= ImGui::DragFloat("Intensity", &light.Intensity, 0.1f, 0.0f, 100.0f);
+            changed |= ImGui::DragFloat("Range", &light.Range, 0.1f, 0.0f, 1000.0f);
 
             const char* lightTypeNames[] = { "Directional", "Point", "Spot" };
             int currentType = static_cast<int>(light.Type);
             if (ImGui::Combo("Type", &currentType, lightTypeNames, 3))
             {
+                changed = true;
                 light.Type = static_cast<LightType>(currentType);
             }
 
             if (light.Type == LightType::Spot)
             {
-                ImGui::SliderFloat("Spot Angle", &light.SpotAngle, 1.0f, 179.0f);
+                changed |= ImGui::SliderFloat("Spot Angle", &light.SpotAngle, 1.0f, 179.0f);
             }
 
-            ImGui::Checkbox("Enabled", &light.Enabled); });
+            changed |= ImGui::Checkbox("Enabled", &light.Enabled);
+            return changed;
+        });
 
 		// Camera Component UI
 		DrawComponentUI<CameraComponent>("Camera Component", entity, [](CameraComponent& camera)
 										 {
-            ImGui::SliderFloat("Field Of View", &camera.Fov, 10.0f, 120.0f);
-            ImGui::DragFloat("Near Clip", &camera.NearClip, 0.01f, 0.001f, 10.0f);
-            ImGui::DragFloat("Far Clip", &camera.FarClip, 10.0f, 10.0f, 10000.0f);
-            ImGui::Checkbox("Primary Camera", &camera.Primary);
-            ImGui::Checkbox("Fixed Aspect Ratio", &camera.FixedAspectRatio);
+            bool changed = ImGui::SliderFloat("Field Of View", &camera.Fov, 10.0f, 120.0f);
+            changed |= ImGui::DragFloat("Near Clip", &camera.NearClip, 0.01f, 0.001f, 10.0f);
+            changed |= ImGui::DragFloat("Far Clip", &camera.FarClip, 10.0f, 10.0f, 10000.0f);
+            changed |= ImGui::Checkbox("Primary Camera", &camera.Primary);
+            changed |= ImGui::Checkbox("Fixed Aspect Ratio", &camera.FixedAspectRatio);
             if (camera.FixedAspectRatio)
             {
-                ImGui::DragFloat("Aspect Ratio", &camera.AspectRatio, 0.01f, 0.1f, 10.0f);
-            } });
+                changed |= ImGui::DragFloat("Aspect Ratio", &camera.AspectRatio, 0.01f, 0.1f, 10.0f);
+            }
+            return changed;
+        });
 
 		ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
@@ -192,17 +235,29 @@ namespace Mixture
 		{
 			if (!entity.HasComponent<MeshRendererComponent>() && ImGui::MenuItem("Mesh Renderer"))
 			{
-				entity.AddComponent<MeshRendererComponent>();
+				m_Context->Defer([entity](EditorContext&) mutable
+                {
+                    if (entity.IsValid() && !entity.HasComponent<MeshRendererComponent>())
+                        entity.AddComponent<MeshRendererComponent>();
+                });
 				ImGui::CloseCurrentPopup();
 			}
 			if (!entity.HasComponent<LightComponent>() && ImGui::MenuItem("Light Component"))
 			{
-				entity.AddComponent<LightComponent>();
+				m_Context->Defer([entity](EditorContext&) mutable
+                {
+                    if (entity.IsValid() && !entity.HasComponent<LightComponent>())
+                        entity.AddComponent<LightComponent>();
+                });
 				ImGui::CloseCurrentPopup();
 			}
 			if (!entity.HasComponent<CameraComponent>() && ImGui::MenuItem("Camera Component"))
 			{
-				entity.AddComponent<CameraComponent>();
+				m_Context->Defer([entity](EditorContext&) mutable
+                {
+                    if (entity.IsValid() && !entity.HasComponent<CameraComponent>())
+                        entity.AddComponent<CameraComponent>();
+                });
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::EndPopup();

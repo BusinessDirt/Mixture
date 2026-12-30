@@ -7,6 +7,38 @@
 
 namespace Mixture::Tests
 {
+    TEST(SceneRendererTests, LatestCameraLookDoesNotChangeSimulation)
+    {
+        Scene scene;
+        auto camera = scene.CreateEntity();
+        camera.AddComponent<CameraComponent>();
+        scene.OnUpdate(1.0f / 60);
+        auto& pose = camera.GetComponent<TransformComponent>();
+        pose.Position.x = 8;
+        pose.Rotation = glm::angleAxis(0.5f, glm::vec3(0, 1, 0));
+        const auto sampled = scene.Freeze(0.25f);
+        const auto current = SceneView::Extract(scene, 1);
+        EXPECT_FLOAT_EQ(sampled.Camera.Position.x, 2);
+        EXPECT_EQ(sampled.Camera.ViewProjection[0], current.Camera.ViewProjection[0]);
+        EXPECT_FLOAT_EQ(pose.Position.x, 8);
+    }
+
+    TEST(SceneRendererTests, Teleport)
+    {
+        Scene scene;
+        auto entity = scene.CreateEntity();
+        entity.AddComponent<MeshRendererComponent>();
+        auto& world = scene.GetFlecsWorld();
+        world.system<TransformComponent>().each([](TransformComponent& t) { t.Position.x += 2; });
+        scene.OnUpdate(1.0f / 60);
+        const auto frozen = scene.Freeze(0.5f);
+        ASSERT_EQ(frozen.Draws.size(), 1u);
+        EXPECT_FLOAT_EQ(frozen.Draws.front().Model[3].x, 1);
+        scene.Teleport(entity, TransformComponent(glm::vec3(42)));
+        EXPECT_FLOAT_EQ(scene.Freeze(0).Draws.at(0).Model[3].x, 42);
+        EXPECT_FLOAT_EQ(frozen.Draws.front().Model[3].x, 1);
+    }
+
 	TEST(SceneRendererTests, SnapshotSurvivesSceneEditsAndSkipsDisabledMeshes)
 	{
 		Scene scene;

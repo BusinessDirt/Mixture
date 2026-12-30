@@ -76,26 +76,38 @@ namespace Mixture
 		{
 			if (ImGui::MenuItem("Create Empty Entity"))
 			{
-				auto newEntity = CreateEntity("Empty Entity");
-				SetSelectedEntity(newEntity);
+                m_Context->Defer([](EditorContext& context)
+                {
+                    auto newEntity = context.GetScene()->CreateEntity("Empty Entity");
+                    context.Select(newEntity);
+                });
 			}
 			if (ImGui::MenuItem("Create 3D Object (Cube)"))
 			{
-				auto cube = CreateEntity("Cube");
-				cube.AddComponent<MeshRendererComponent>();
-				SetSelectedEntity(cube);
+                m_Context->Defer([](EditorContext& context)
+                {
+                    auto cube = context.GetScene()->CreateEntity("Cube");
+                    cube.AddComponent<MeshRendererComponent>();
+                    context.Select(cube);
+                });
 			}
 			if (ImGui::MenuItem("Create Point Light"))
 			{
-				auto light = CreateEntity("Point Light");
-				light.AddComponent<LightComponent>();
-				SetSelectedEntity(light);
+                m_Context->Defer([](EditorContext& context)
+                {
+                    auto light = context.GetScene()->CreateEntity("Point Light");
+                    light.AddComponent<LightComponent>();
+                    context.Select(light);
+                });
 			}
 			if (ImGui::MenuItem("Create Camera"))
 			{
-				auto camera = CreateEntity("Main Camera");
-				camera.AddComponent<CameraComponent>();
-				SetSelectedEntity(camera);
+                m_Context->Defer([](EditorContext& context)
+                {
+                    auto camera = context.GetScene()->CreateEntity("Main Camera");
+                    camera.AddComponent<CameraComponent>();
+                    context.Select(camera);
+                });
 			}
 			ImGui::EndPopup();
 		}
@@ -135,14 +147,21 @@ namespace Mixture
 		{
 			if (ImGui::MenuItem("Create Child Entity"))
 			{
-				auto child = CreateEntity("Child Entity");
-				child.SetParent(entity);
-				SetSelectedEntity(child);
+                m_Context->Defer([entity](EditorContext& context)
+                {
+                    if (!entity.IsValid()) return;
+                    auto child = context.GetScene()->CreateEntity("Child Entity");
+                    child.SetParent(entity);
+                    context.Select(child);
+                });
 			}
 
 			if (entity.HasParent() && ImGui::MenuItem("Unparent"))
 			{
-				entity.RemoveParent();
+				m_Context->Defer([entity](EditorContext&) mutable
+                {
+                    if (entity.IsValid()) entity.RemoveParent();
+                });
 			}
 
 			if (ImGui::MenuItem("Delete Entity"))
@@ -163,7 +182,13 @@ namespace Mixture
 
 		if (entityDeleted)
 		{
-			DeleteEntity(entity);
+			m_Context->Defer([entity](EditorContext& context)
+            {
+                if (!entity.IsValid()) return;
+                if (context.GetSelectedEntity() == entity)
+                    context.Select({});
+                context.GetScene()->DestroyEntity(entity);
+            });
 		}
 	}
 } // namespace Mixture

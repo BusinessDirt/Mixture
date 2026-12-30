@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Core/FrameClock.hpp"
+
 /**
  * @file Application.hpp
  * @brief Defines the Application class and entry point.
@@ -67,6 +69,10 @@ namespace Mixture
 	class Application
 	{
 	public:
+        /** Application-thread simulation controls. UI timing remains independent. */
+        FrameClock& SimulationClock() { return m_Clock; }
+        float PresentationAlpha() const { return m_Alpha; }
+
 		OPAL_NON_COPIABLE(Application);
 
 		/**
@@ -197,6 +203,9 @@ namespace Mixture
 
 		mutable RenderStats m_Stats;
 		bool m_Running = true;
+        mutable FrameClock m_Clock;
+        mutable TickInput m_Input;
+        mutable float m_Alpha = 0;
 		// Release layer-owned worlds before shutting down TaskSystem.
 		LayerStack m_LayerStack;
 

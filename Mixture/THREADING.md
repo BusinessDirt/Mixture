@@ -115,3 +115,18 @@ reserved worker. Count all outstanding jobs against worker availability and
 run serially on a single worker, saturation or stopped admission. Configure
 stages before progression. Flecs runs staged systems and owns merges. Systems
 must not throw, recursively progress worlds or wait on another world update.
+
+### Fixed simulation and presentation
+
+The application thread pumps events and publishes assets, then runs every
+layer's frame boundary before any fixed update. The editor drains queued UI
+edits here, even on paused or zero-tick frames. Scene replacement cancels
+pending edits. Keyboard transitions remain pending until every layer has
+seen the same tick input. Held keys persist across ticks.
+
+Only fixed updates progress Flecs. Each scene captures transforms before
+progression using generation-bearing entity IDs. Use Scene::Teleport for
+discontinuous edits between ticks. After progression the editor freezes an
+owned view with interpolated transforms and the current primary camera look.
+Real-time updates and ImGui continue when simulation pauses. Rendering uses
+the frozen view even if the next simulation tick is several frames away.

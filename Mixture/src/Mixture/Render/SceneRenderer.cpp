@@ -12,7 +12,12 @@ namespace Mixture
 {
 	auto SceneView::Extract(Scene& scene, float aspect) -> SceneView
 	{
-		SceneView view;
+		return scene.Freeze(1, aspect);
+    }
+
+    SceneView SceneView::Interpolate(Scene& scene, float aspect, float alpha)
+    {
+        SceneView view;
 		// Compute ViewProjection matrix from active camera in scene
 		glm::mat4 viewMatrix(1.0f);
 		glm::mat4 projectionMatrix(1.0f);
@@ -23,8 +28,11 @@ namespace Mixture
 				   {
             if (camera.Primary && !foundCamera)
             {
-                viewMatrix = glm::inverse(transform.GetTransform());
-                cameraPosition = transform.Position;
+                auto pose = scene.Sample(e.id(), transform, alpha);
+                // Local look uses the latest camera orientation without modifying simulation.
+                pose.Rotation = transform.Rotation;
+                viewMatrix = glm::inverse(pose.GetTransform());
+                cameraPosition = pose.Position;
                 float camAspect = camera.FixedAspectRatio ? camera.AspectRatio : aspect;
                 projectionMatrix = glm::perspective(glm::radians(camera.Fov), camAspect, camera.NearClip, camera.FarClip);
                 foundCamera = true;
@@ -41,10 +49,11 @@ namespace Mixture
 		camData.Position = glm::vec4(cameraPosition.x, cameraPosition.y, cameraPosition.z, 0.0f);
 
 		auto& lightingData = view.Lighting;
-		scene.Each([&](flecs::entity, const LightComponent& light, const TransformComponent& transform) -> void
+		scene.Each([&](flecs::entity e, const LightComponent& light, const TransformComponent& current) -> void
 				   {
             if (!light.Enabled || lightingData.Header.x >= MaxSceneLights) return;
 
+            const auto transform = scene.Sample(e.id(), current, alpha);
             SceneLightData& gpuLight = lightingData.Lights[lightingData.Header.x++];
             const glm::vec3 direction = transform.Rotation * glm::vec3(0.0f, 0.0f, -1.0f);
             gpuLight.PositionRange = glm::vec4(transform.Position, light.Range);
@@ -52,10 +61,10 @@ namespace Mixture
             gpuLight.ColorIntensity = glm::vec4(light.Color, light.Intensity);
             gpuLight.SpotAngles = glm::vec4(glm::cos(glm::radians(light.SpotAngle)), 0.0f, 0.0f, 0.0f); });
 
-		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
+		scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
             if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({.Model = transform.GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
+                view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
                                       .AlbedoMaps = mesh.MaterialAsset->GetAlbedoMaps()}); });
 		return view;
 	}

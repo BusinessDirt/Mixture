@@ -1,4 +1,6 @@
 #include "mxpch.hpp"
+#include "Mixture/Render/SceneRenderer.hpp"
+#include <algorithm>
 #include "Mixture/Core/Threading/FlecsTasks.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Entity.hpp"
@@ -104,10 +106,39 @@ namespace Mixture
 
 	void Scene::OnUpdate(float dt)
 	{
-		FlecsTasks::Progress(m_World, dt);
+		m_Previous.clear();
+        Each([this](flecs::entity entity, const TransformComponent& transform)
+        {
+            m_Previous.emplace(entity.id(), transform);
+        });
+        FlecsTasks::Progress(m_World, dt);
 	}
 
-	void Scene::OnRender()
+	SceneView Scene::Freeze(float alpha, float aspect)
+    {
+        return SceneView::Interpolate(*this, aspect, std::clamp(alpha, 0.0f, 1.0f));
+    }
+
+    void Scene::Teleport(Entity entity, const TransformComponent& transform)
+    {
+        if (entity.GetScene() != this || !entity.IsValid() || !entity.HasComponent<TransformComponent>())
+            return;
+        entity.GetComponent<TransformComponent>() = transform;
+        m_Previous.erase(entity.GetID());
+    }
+
+    TransformComponent Scene::Sample(uint64_t id, const TransformComponent& current, float alpha) const
+    {
+        const auto it = m_Previous.find(id);
+        if (it == m_Previous.end() || alpha >= 1)
+            return current;
+        const auto& previous = it->second;
+        return {glm::mix(previous.Position, current.Position, alpha),
+                glm::slerp(previous.Rotation, current.Rotation, alpha),
+                glm::mix(previous.Scale, current.Scale, alpha)};
+    }
+
+    void Scene::OnRender()
 	{
 		// Render processing pass
 	}

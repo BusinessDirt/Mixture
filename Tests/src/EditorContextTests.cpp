@@ -24,7 +24,23 @@ namespace Mixture::Tests
 		EXPECT_FALSE(snapshot.back().Matches(true, true, true, "missing"));
 	}
 
-	TEST(EditorContextTests, SelectionIsScopedToTheLiveScene)
+	TEST(EditorContextTests, DeferredEditsRespectSceneReplacement)
+    {
+        auto first = Scene::Create();
+        EditorContext context(first);
+        auto spawn = [](EditorContext& editor) { editor.GetScene()->CreateEntity("Deferred"); };
+        context.Defer(spawn);
+        EXPECT_TRUE(first->GetAllEntities().empty());
+        context.ApplyEdits();
+        EXPECT_EQ(first->GetAllEntities().size(), 1u);
+        context.Defer(spawn);
+        context.SetScene(Scene::Create());
+        context.ApplyEdits();
+        EXPECT_TRUE(context.GetScene()->GetAllEntities().empty());
+        EXPECT_EQ(first->GetAllEntities().size(), 1u);
+    }
+
+    TEST(EditorContextTests, SelectionIsScopedToTheLiveScene)
 	{
 		auto first = Scene::Create("First");
 		auto second = Scene::Create("Second");

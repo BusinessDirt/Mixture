@@ -42,7 +42,8 @@ namespace Mixture
 
 		void OnEvent(Event& event) override;
 
-		void OnUpdate(float dt) override;
+		void OnFixedUpdate(float dt, const TickInput&) override;
+        void OnUpdate(float dt) override;
 		void OnRender(RenderGraph& graph) override;
 
 		/** Gets reference to active scene instance. */
@@ -58,6 +59,7 @@ namespace Mixture
 		float m_SmokeSeconds = 0.0f;
 		bool m_DrewScene = false;
 		Ref<Scene> m_Scene;
+        SceneView m_View;
 		Ref<RHI::IBuffer> m_VertexBuffer;
 		uint32_t m_VertexCount = 0;
 		Scope<SceneRenderer> m_Renderer;
