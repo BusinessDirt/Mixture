@@ -48,8 +48,12 @@ namespace Mixture::Metal
     void CommandList::ContinueWith(MTL::CommandBuffer& next)
     {
         RequireRecording();
-        if (m_Encoder || m_Device)
-            throw std::logic_error("Parallel recording requires a frame between encoders");
+        // Context::CreateList borrows a frame buffer. Only standalone lists
+        // carry a device and submit their own buffer in End().
+        if (m_Device)
+            throw std::logic_error("Cannot replace a standalone Metal command buffer before submission");
+        if (m_Encoder)
+            throw std::logic_error("EndRendering is required before resuming a parallel Metal frame");
         m_CommandBuffer = &next;
         m_BoundPipeline = nullptr;
         m_IndexBuffer = nullptr;

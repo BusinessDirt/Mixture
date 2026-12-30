@@ -102,6 +102,7 @@ namespace Mixture::Tests
 
 #if defined(OPAL_PLATFORM_DARWIN)
 #include "Mixture/Core/Application.hpp"
+#include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "MaskedDraw.hpp"
 #include "MaterialDraw.hpp"
 #include "FrameRecovery.hpp"
@@ -214,6 +215,30 @@ namespace Mixture::Tests
             kernel void increment(device uint& value [[buffer(0)]]) { value++; }
         )";
         ComputeCopyChain(context, source.data(), source.size(), "increment", context.Queues());
+    }
+
+    TEST(MetalFrameTests, PrimaryRecordingResumesAfterParallelGroups)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        TaskSystem::Init(2);
+        struct Stop { ~Stop() { TaskSystem::Shutdown(); } } stop;
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        auto commands = context.GetCommandBuffer();
+        commands->Begin();
+        auto& primary = static_cast<Metal::CommandList&>(*commands);
+        for (int group = 0; group < 2; ++group)
+        {
+            auto before = NS::RetainPtr(primary.GetCommandBuffer());
+            ASSERT_TRUE(context.RecordParallel(primary, 2, [](RHI::ICommandList&, size_t, size_t) {}));
+            ASSERT_NE(primary.GetCommandBuffer(), nullptr);
+            EXPECT_NE(primary.GetCommandBuffer(), before.get());
+        }
+        commands->End();
+        context.Submit(*commands);
+        context.GetDevice().WaitForIdle();
     }
 
     TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
