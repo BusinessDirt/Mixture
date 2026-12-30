@@ -145,7 +145,11 @@ namespace Mixture
                     {
                         if (!version->Write && version->Version.Producer == SIZE_MAX)
                             throw std::invalid_argument("Missing producer in " + pass.Name + " for " + node.Name);
+                        // DescribeUses merges repeated legacy accesses. Never let a
+                        // narrower version silently replace a whole-resource use.
                         if (use.Access == RGAccess::ReadWrite ||
+                            (!version->Write && std::ranges::count(pass.Reads, use.Resource) != 1) ||
+                            (version->Write && std::ranges::count(pass.BufferWrites, use.Resource) > 1) ||
                             std::ranges::count_if(pass.Versions, [&](const auto& item)
                             {
                                 return item.Version.Resource == use.Resource;

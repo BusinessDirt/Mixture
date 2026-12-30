@@ -34,7 +34,8 @@ namespace Mixture
 
         /** Declare a write during setup. The returned identity expires at graph Clear(). */
         ResourceVersion WriteVersion(RGResourceHandle handle, UseRange range = {});
-        /** Read a particular write. Compile rejects uncovered ranges and conflicting live overwrites. */
+        /** Read a particular write. Compile rejects uncovered ranges, conflicting live
+         * overwrites and mixing this read with another use of the same handle in this pass. */
         void ReadVersion(ResourceVersion version, UseRange range = {});
         /** Retain this pass as an externally observable result during compilation. */
         void SetRoot(RGRoot root) { m_PassNode.Root = root; }

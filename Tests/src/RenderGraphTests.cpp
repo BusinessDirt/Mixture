@@ -751,6 +751,23 @@ namespace Mixture::Tests
         ASSERT_EQ(graph.GetPlan().Passes.size(), 4u);
     }
 
+    TEST(RenderGraphTests, RejectsMixedVersionAndWholeReads)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion first;
+        graph.AddPass<int>("First", [&](RenderGraphBuilder& b, int&) { first = b.WriteVersion(data, {0, 8}); }, execute);
+        graph.AddPass<int>("Second", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {8, 8}); }, execute);
+        graph.AddPass<int>("Consume", [&](RenderGraphBuilder& b, int&)
+        {
+            b.Read(data);
+            b.ReadVersion(first, {0, 8});
+        }, execute);
+        EXPECT_THROW(graph.Compile(), std::invalid_argument);
+    }
+
     TEST(RenderGraphTests, PartialOverwrite)
     {
         MockGraphicsDevice device;
