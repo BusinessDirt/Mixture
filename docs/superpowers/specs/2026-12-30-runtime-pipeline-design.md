@@ -1,6 +1,6 @@
 # Mixture runtime pipeline
 
-Design for review · 30 December 2026 · source baseline `c73c3b7`
+Approved design · 30 December 2026 · source baseline `c73c3b7` · [Implementation plan](../plans/2026-12-30-runtime-pipeline.md)
 
 Mixture should keep input responsive while sustaining CPU and GPU throughput as assets stream in. A frame may depend on a specific resident revision. It must never wait on an ordinary background file request. The editor and runtime share these rules on Vulkan and Metal.
 
