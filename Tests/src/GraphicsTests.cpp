@@ -3,6 +3,8 @@
 #include "RecordingList.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <atomic>
+#include <chrono>
+#include <vector>
 #include <gtest/gtest.h>
 #include "Mixture/Core/FrameCoordinator.hpp"
 #include "Mixture/Render/RHI/UploadArena.hpp"
@@ -39,6 +41,40 @@ namespace Mixture::Tests
             return {0, 1};
         }
     };
+
+    TEST(GraphicsTests, SlotCompletingDuringPumpSkipsSleep)
+    {
+        AdmissionContext context;
+        context.Pending.Include({0, 1});
+        FrameCoordinator coordinator(context);
+        auto slot = Detail::WaitForFrameSlot(coordinator, [&]
+        {
+            context.Completion.Signal({0, 1});
+            return true;
+        }, [](auto) { ADD_FAILURE() << "Slept after slot completion"; });
+        EXPECT_TRUE(slot);
+        EXPECT_EQ(context.Resets, 1u);
+    }
+
+    TEST(GraphicsTests, DelayedSlotBacksOffUntilReady)
+    {
+        using namespace std::chrono_literals;
+        AdmissionContext context;
+        context.Pending.Include({0, 1});
+        FrameCoordinator coordinator(context);
+        std::vector<std::chrono::microseconds> delays;
+        unsigned pumps = 0;
+        auto slot = Detail::WaitForFrameSlot(coordinator, [&] { return ++pumps <= 7; }, [&](auto delay)
+        {
+            delays.push_back(delay);
+            if (delays.size() == 7)
+                context.Completion.Signal({0, 1});
+        });
+        EXPECT_TRUE(slot);
+        EXPECT_EQ(pumps, 7u);
+        EXPECT_EQ(delays, (std::vector{32us, 64us, 128us, 256us, 512us, 1000us, 1000us}));
+        EXPECT_EQ(context.Resets, 1u);
+    }
 
     TEST(GraphicsTests, RecordingThrows)
     {

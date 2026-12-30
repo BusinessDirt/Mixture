@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
+#include <algorithm>
+#include <chrono>
 #include <functional>
 #include <optional>
 
@@ -21,4 +23,26 @@ namespace Mixture
     private:
         RHI::IGraphicsContext& m_Context;
     };
+
+    namespace Detail
+    {
+        inline std::optional<RHI::SlotLease> WaitForFrameSlot(FrameCoordinator& coordinator,
+            const std::function<bool()>& pump, auto sleep)
+        {
+            using namespace std::chrono_literals;
+            // Keep short retirements responsive and limit polling during GPU stalls.
+            auto delay = 32us;
+            for (;;)
+            {
+                if (auto slot = coordinator.TryAdmit())
+                    return slot;
+                if (!pump())
+                    return std::nullopt;
+                if (auto slot = coordinator.TryAdmit())
+                    return slot;
+                sleep(delay);
+                delay = std::min(delay * 2, 1000us);
+            }
+        }
+    }
 }
