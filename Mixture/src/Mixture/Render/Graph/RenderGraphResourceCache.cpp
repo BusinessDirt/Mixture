@@ -48,9 +48,35 @@ namespace Mixture
 			}
 		};
 
+        prepareCache(m_Regions);
 		prepareCache(m_TextureCache);
 		prepareCache(m_BufferCache);
 	}
+
+    auto RenderGraphResourceCache::GetColorRegion(const RHI::TextureDesc& desc, size_t count)
+        -> Ref<RHI::IGraphicsDevice::ColorRegion>
+    {
+        if (!m_FrameActive || !SupportsColorImageReuse())
+            return {};
+        TextureKey key{desc.Width, desc.Height, desc.PixelFormat, desc.InitialState, desc.Usage, desc.Samples};
+        auto& entries = m_Regions[key];
+        for (auto& entry : entries)
+        {
+            if (entry.FrameIndex == m_CurrentFrameIndex && !entry.UsedInLastFrame &&
+                entry.ResourceRef.use_count() == 1 && entry.ResourceRef->Images.size() == count)
+            {
+                entry.UsedInLastFrame = true;
+                return entry.ResourceRef;
+            }
+        }
+        auto region = m_Device.CreateColorRegion(desc, count);
+        if (region)
+        {
+            ++m_FrameAllocations;
+            entries.push_back({region, m_CurrentFrameIndex, true});
+        }
+        return region;
+    }
 
 	auto RenderGraphResourceCache::GetOrCreateTexture(const RHI::TextureDesc& desc) -> Ref<RHI::ITexture>
 	{
@@ -107,6 +133,7 @@ namespace Mixture
 	void RenderGraphResourceCache::Clear()
 	{
 		m_Retained.clear();
+        m_Regions.clear();
 		m_TextureCache.clear();
 		m_BufferCache.clear();
 		m_FrameActive = false;

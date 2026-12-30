@@ -10,8 +10,8 @@ namespace Mixture
         if (!limits.ReuseColorImages || graph.Attachments.size() != graph.Lifetimes.size())
             return plan;
 
-        // Rebind the very same native image. Exact descriptor identity preserves
-        // its memory class, alignment, binding offset and allocation size.
+        // The backend must additionally validate native placement requirements
+        // for every image before binding one shared allocation.
         auto compatible = [&](RGResourceHandle a, RGResourceHandle b)
         {
             const auto& x = graph.Attachments[a.ID];

@@ -63,6 +63,47 @@ namespace Mixture::Tests
         ApplicationDescription app;
     };
 
+    TEST_F(VulkanGraphicsTests, PlacedImagesRetireAsOneRegion)
+    {
+        Vulkan::Context context(app, window.get());
+        RenderGraphResourceCache cache(context.GetDevice());
+        RHI::TextureDesc desc;
+        desc.Width = desc.Height = 4;
+        desc.Usage = RHI::TextureUsage::ColorAttachment;
+        cache.BeginRecording(0);
+        auto first = cache.GetColorRegion(desc, 2);
+        if (!first)
+            GTEST_SKIP() << "Driver cannot place color images in shared memory";
+        ASSERT_EQ(first->Images.size(), 2u);
+        std::weak_ptr<void> backing = first->Storage;
+        auto* original = first.get();
+        Ref<RHI::ITexture> pin(first, first->Images.back().get());
+        first.reset();
+        cache.BeginRecording(1);
+        auto otherSlot = cache.GetColorRegion(desc, 2);
+        ASSERT_TRUE(otherSlot);
+        EXPECT_NE(otherSlot.get(), original);
+        cache.BeginRecording(0);
+        auto anotherRecording = cache.GetColorRegion(desc, 2);
+        ASSERT_TRUE(anotherRecording);
+        EXPECT_NE(anotherRecording.get(), original);
+        cache.Clear();
+        EXPECT_FALSE(backing.expired());
+        pin.reset();
+        EXPECT_TRUE(backing.expired());
+
+        cache.BeginRecording(1);
+        auto recycled = cache.GetColorRegion(desc, 2);
+        ASSERT_TRUE(recycled);
+        recycled.reset();
+        cache.BeginRecording(1);
+        ASSERT_TRUE(cache.GetColorRegion(desc, 2));
+        EXPECT_EQ(cache.FrameAllocations(), 0u);
+        desc.Usage |= RHI::TextureUsage::Sampled;
+        EXPECT_FALSE(cache.GetColorRegion(desc, 2));
+        EXPECT_TRUE(cache.GetOrCreateTexture(desc));
+    }
+
     TEST_F(VulkanGraphicsTests, WaitReleasesSubmissionWithoutPolling)
     {
         Vulkan::Context context(app, window.get());
@@ -458,32 +499,46 @@ namespace Mixture::Tests
         {
             VmaTotalStatistics totals{};
             vmaCalculateStatistics(device.GetAllocator(), &totals);
-            return totals.total.statistics.allocationBytes;
+            return totals.total.statistics;
         };
+        RHI::TextureDesc probe;
+        probe.Width = probe.Height = 4;
+        probe.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::TransferSource;
+        const bool placementSupported = static_cast<bool>(device.CreateColorRegion(probe, 2));
+        RecordProperty("PlacementSupported", placementSupported);
         VkDeviceSize pooledBytes = 0;
         for (bool reuse : {false, true})
         {
             RenderGraph graph(device);
+            RenderStats graphStats;
             auto commands = context.GetCommandBuffer();
+            commands->SetStats(graphStats);
             commands->Begin();
             const auto before = allocatedBytes();
             auto targets = RecordClears(graph, context, *commands, reuse);
             ASSERT_NE(targets[1], nullptr);
-            EXPECT_EQ(targets[0] == targets[1], reuse);
+            ASSERT_NE(targets[0], nullptr);
+            EXPECT_NE(static_cast<Vulkan::Texture&>(*targets[0]).GetImage(),
+                      static_cast<Vulkan::Texture&>(*targets[1]).GetImage());
             auto& target = static_cast<Vulkan::Texture&>(*targets[1]);
-            const auto bytes = allocatedBytes() - before;
+            const auto after = allocatedBytes();
+            const auto bytes = after.allocationBytes - before.allocationBytes;
+            RecordProperty(reuse ? "ReuseBlocksBefore" : "PooledBlocksBefore", before.blockBytes);
+            RecordProperty(reuse ? "ReuseBlocksAfter" : "PooledBlocksAfter", after.blockBytes);
             EXPECT_GT(bytes, 0u);
-            EXPECT_EQ(graph.FrameAllocations(), reuse ? 1u : 2u);
+            const bool placed = reuse && placementSupported;
+            EXPECT_EQ(graph.FrameAllocations(), placed ? 1u : 2u);
+            EXPECT_EQ(after.allocationCount - before.allocationCount, placed ? 1u : 2u);
             if (reuse)
-                EXPECT_EQ(bytes * 2, pooledBytes);
+                EXPECT_EQ(bytes * (placed ? 2 : 1), pooledBytes);
             else
                 pooledBytes = bytes;
-            size_t barriers = 0;
-            for (const auto& pass : graph.GetPlan().Passes)
-                barriers += pass.Barriers.size();
-            EXPECT_EQ(barriers, 2u);
             RecordProperty(reuse ? "ReuseBytes" : "PooledBytes", bytes);
+#if !defined(OPAL_DIST)
+            const auto barriers = graphStats.GetStats().BarrierCalls;
+            EXPECT_EQ(barriers, placed ? 3u : 2u);
             RecordProperty(reuse ? "ReuseBarriers" : "PooledBarriers", barriers);
+#endif
             readPixels(commands, target, 64);
             for (size_t i = 0; i < 16; ++i)
                 EXPECT_EQ(static_cast<const uint32_t*>(mapped.pMappedData)[i], 0xff00ff00u);

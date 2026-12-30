@@ -247,14 +247,31 @@ namespace Mixture
             const auto plan = PlanRegions(*m_Plan.Plan, {true});
             m_Activations.resize(m_Plan.Resources.size());
             regions.resize(m_Plan.Resources.size());
+            Vector<size_t> group(regions.size(), SIZE_MAX);
+            Vector<Vector<RGResourceHandle>> occupants;
             for (const auto& [previous, next] : plan.Aliases)
             {
-                if (!regions[previous.ID])
-                    regions[previous.ID] = m_Cache.GetOrCreateTexture(m_Plan.Resources[previous.ID].TextureDesc);
-                if (!regions[previous.ID])
-                    throw std::runtime_error("Cannot allocate transient color region");
-                m_Activations[next.ID] = true;
-                regions[next.ID] = regions[previous.ID];
+                if (group[previous.ID] == SIZE_MAX)
+                {
+                    group[previous.ID] = occupants.size();
+                    occupants.push_back({previous});
+                }
+                group[next.ID] = group[previous.ID];
+                occupants[group[next.ID]].push_back(next);
+            }
+            for (const auto& handles : occupants)
+            {
+                const auto& desc = m_Plan.Resources[handles.front().ID].TextureDesc;
+                auto region = m_Cache.GetColorRegion(desc, handles.size());
+                if (!region)
+                    continue;
+                for (size_t index = 0; index < handles.size(); ++index)
+                {
+                    const auto id = handles[index].ID;
+                    // Every recording pin owns the entire region, including sibling images.
+                    regions[id] = Ref<RHI::ITexture>(region, region->Images.at(index).get());
+                    m_Activations[id] = index != 0;
+                }
             }
         }
         // Realize Resources (Allocation Phase)
@@ -424,15 +441,14 @@ namespace Mixture
         {
             const auto type = m_Plan.Resources.at(barrier.Resource.ID).Type;
             const bool texture = type == RGResourceType::Texture || type == RGResourceType::ImportedTexture;
-            // Replace the first Undefined transition with a same-layout WAW
-            // dependency. Keep cached and frame-local logical barriers intact.
+            // Each placed image starts undefined after the alias memory dependency.
             const bool activate = !m_Activations.empty() && m_Activations[barrier.Resource.ID] &&
                                   barrier.SourceStages == RGStage::None;
             resolved.push_back({texture ? nullptr : m_Registry.GetBuffer(barrier.Resource),
                                 texture ? m_Registry.GetTexture(barrier.Resource) : nullptr,
-                                activate ? RHI::ResourceState::RenderTarget : barrier.Before, barrier.After,
-                                activate ? RGStage::ColorOutput : barrier.SourceStages, barrier.DestinationStages,
-                                barrier.SourceQueue, barrier.DestinationQueue, release, barrier.Range.Offset, barrier.Range.Count});
+                                barrier.Before, barrier.After,
+                                barrier.SourceStages, barrier.DestinationStages,
+                                barrier.SourceQueue, barrier.DestinationQueue, release, barrier.Range.Offset, barrier.Range.Count, activate});
         }
         list->Barriers(resolved);
     }

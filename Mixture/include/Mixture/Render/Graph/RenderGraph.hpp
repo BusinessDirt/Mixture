@@ -147,7 +147,7 @@ namespace Mixture
 			return m_Cache.FrameAllocations();
 		}
 
-        /** Enable whole-image reuse on capable devices for subsequent pooled recordings. */
+        /** Enable distinct color images to share a memory region on capable devices for subsequent pooled recordings. */
         void SetTransientReuse(bool enabled) { m_ReuseColorImages = enabled; }
 
 		/** Valid until the next graph mutation or Clear. */

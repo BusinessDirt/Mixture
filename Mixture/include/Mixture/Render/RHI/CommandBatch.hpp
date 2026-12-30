@@ -70,6 +70,8 @@ namespace Mixture
             bool Release;
             uint64_t Offset = 0;
             uint64_t Count = UINT64_MAX;
+            /** Order previous color writes before a distinct image takes over their memory. */
+            bool ActivateColorAlias = false;
         };
 
         /** Ordered, offscreen commands. Waits reference earlier batch indices. */

@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include "Platform/Vulkan/Command/List.hpp"
 #include "Mixture/Render/RenderStats.hpp"
@@ -395,6 +396,17 @@ namespace Mixture::Vulkan
         if (buffers.empty() && images.empty())
             return;
         Stats().RecordBarrier();
+        if (std::ranges::any_of(barriers, [](const auto& barrier) { return barrier.ActivateColorAlias; }))
+        {
+            // An image barrier cannot make another image's writes available.
+            // Finish those writes before the new image's layout transition.
+            vk::MemoryBarrier alias(vk::AccessFlagBits::eColorAttachmentWrite,
+                                    vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
+            m_CommandContext.graphicsCommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                vk::PipelineStageFlagBits::eAllCommands, {}, alias, {}, {});
+            Stats().RecordBarrier();
+            sources |= vk::PipelineStageFlagBits::eAllCommands;
+        }
         m_CommandContext.graphicsCommandBuffer.pipelineBarrier(sources, destinations, {}, {}, buffers, images);
     }
 

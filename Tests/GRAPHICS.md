@@ -254,28 +254,35 @@ Key generation includes hashing. Lookup, compilation and instantiation are
 separate, with zero compilation time on hits. Compare cold and warm samples
 separately and use `MIXTURE_DISABLE_PLAN_REUSE=1` for a cold reference.
 
-### Opt-in transient color image reuse
+### Opt-in transient color image placement
 
-`RenderGraph::SetTransientReuse(true)` lets the Vulkan graphics recording
-path assign successive logical attachments to one whole pooled image in a
-completed frame slot. The VkImage and VMA allocation stay bound together, so
-memory type, size and alignment are identical for both occupants. This path
-does not create separate placed images or expose general heap aliasing.
-A same-layout color-output barrier replaces the initial undefined transition
-on activation, then the pass clears the entire attachment. The first use must
-be a full clear with no companion attachments. Every use must be a color
-attachment on the same physical queue. Format, dimensions and usage must
-match, and only single-sample images qualify. Exports, readbacks, presentation,
-imports, pinned cache entries and multi-queue submissions retain their existing
-storage rules. Metal stays pooled pending explicit heap synchronization.
-Reuse defaults to off.
+`RenderGraph::SetTransientReuse(true)` lets the Vulkan graphics recording path
+place distinct images in one VMA allocation per compatible region in a
+completed frame slot. Each image has `VK_IMAGE_CREATE_ALIAS_BIT`. The backend
+checks format support, intersects memory types and satisfies the largest size
+and alignment before binding all images at the same offset. Dedicated-only
+requirements and unsupported placements fall back to ordinary pooled images.
+Recording pins keep the entire region alive.
+
+An activation memory barrier makes prior color writes available before
+transitioning the next image from undefined and clearing it in full. The first
+use must be a full clear with no companion attachments. Every use must be a
+color attachment on the same physical queue. Only single-sample images with
+identical dimensions, format and usage qualify. Native placement accepts
+color attachment usage with optional transfer source. Exports, readbacks,
+presentation, imports, pinned entries and multi-queue submissions retain their
+existing storage rules. Metal stays pooled pending explicit heap synchronization.
+Placement defaults to off.
 
 Run the Vulkan shader fixture above with `VK_LAYER_VALIDATE_SYNC=1` in place
 of the deprecated `VK_LAYER_ENABLES` setting. In
 `VulkanGraphicsTests.SeparateStreamsStencilAndResolve` compare the two
-4×4 clear passes with reuse disabled and enabled. XML properties report
-peak live VMA allocation bytes added during graph realization (excluding
-allocator block slack) and the number of planned image barriers. Verify
-the second clear yields all green pixels in both runs. The Metal
-`MetalFrameTests.Unsupported` case requires distinct images and identical
-green pixels with either setting.
+4×4 clear passes with placement disabled and enabled. Verify distinct image
+handles and all green pixels in both modes. XML properties report the live
+allocation byte increase at peak occupancy, allocator-wide backing block bytes
+before and after realization, and Vulkan pipeline barrier calls emitted during
+graph recording. Block growth depends on existing free space and ordering.
+The extra activation call precedes the second layout transition.
+`VulkanGraphicsTests.PlacedImagesRetireAsOneRegion` checks pinning and slot
+isolation. The Metal `MetalFrameTests.Unsupported` case requires distinct
+images and identical green pixels with either setting.
