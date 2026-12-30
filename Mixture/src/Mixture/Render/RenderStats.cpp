@@ -12,6 +12,12 @@ namespace Mixture
 #if !defined(OPAL_DIST)
     static thread_local size_t s_StagingBytes = 0;
 
+    void RenderStats::RecordAcquisition(double slotMs, double imageMs)
+    {
+        m_FrameStats.FrameWaitMs = slotMs;
+        m_FrameStats.ImageAcquireMs = imageMs;
+    }
+
     void RenderStats::RecordStaging(size_t bytes)
     {
         s_StagingBytes += bytes;

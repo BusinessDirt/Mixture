@@ -60,26 +60,28 @@ namespace Mixture::Metal
 		}
 	}
 
-	void Context::PrepareSlot()
+    bool Context::SlotReady()
+    {
+        // Even a fresh slot must reject a cancelled device epoch.
+        m_Device->IsComplete({});
+        const auto& pending = m_InFlight[m_CurrentFrame];
+        if (!pending)
+            return true;
+        const auto status = pending->status();
+        if (status == MTL::CommandBufferStatusError)
+            throw std::runtime_error("Metal command buffer failed. Recreate the context before recording");
+        return status == MTL::CommandBufferStatusCompleted;
+    }
+
+    void Context::PrepareSlot()
 	{
 		if (m_Recording)
 			throw std::logic_error("Metal frame already open");
 
-		// A frame index may be reused only after its GPU work completes.
-		m_FrameWaitMs = 0;
         m_LastGpuMs = 0;
         auto& pending = m_InFlight[m_CurrentFrame];
-		if (pending)
-		{
-			Timer waitTimer;
-            pending->waitUntilCompleted();
-            m_FrameWaitMs = waitTimer.ElapsedMillis();
-			if (pending->status() == MTL::CommandBufferStatusError)
-			{
-				auto* error = pending->error();
-				OPAL_ERROR("Core/Metal", "Frame failed: {}",
-						   error ? error->localizedDescription()->utf8String() : "unknown error");
-			}
+        if (pending)
+        {
 			auto& first = m_FirstInFlight[m_CurrentFrame];
             const auto start = first ? first->GPUStartTime() : pending->GPUStartTime();
             if (pending->status() == MTL::CommandBufferStatusCompleted && start > 0 && pending->GPUEndTime() > start)
@@ -176,23 +178,22 @@ namespace Mixture::Metal
     RHI::QueueToken Context::SubmitList(bool)
     {
         Timer submitTimer;
-        MTL::CommandBuffer* accepted = nullptr;
+        NativeBuffer accepted;
         RHI::QueueToken token;
         try
         {
             for (const auto& buffer : m_Prefix)
             {
                 m_Device->Submit(*buffer.get());
-                accepted = buffer.get();
+                accepted = buffer;
             }
             token = m_Device->Submit(*m_Recording.get());
         }
         catch (...)
         {
-            // The frame will be abandoned and its slot reused. Drain any
-            // accepted prefix independently of failed token publication.
+            // The last accepted prefix guards all earlier buffers on this queue.
             if (accepted)
-                accepted->waitUntilCompleted();
+                m_InFlight[m_CurrentFrame] = std::move(accepted);
             throw;
         }
         if (!m_Prefix.empty())

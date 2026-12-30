@@ -30,6 +30,22 @@ background limit is full, so the limit cannot stall its own wait chain. Backgrou
 jobs waiting 16 ms take precedence on eligible lanes. These are starting
 values pending workload measurements.
 
+## Frame admission
+
+On the application thread, call `FrameCoordinator::TryAdmit()` before sampling
+input. A busy slot returns empty without resetting storage. `WaitForSlot`
+pumps events between probes and cancels when the pump returns false. A lost
+device throws and requires context teardown. Keep the context alive until
+all slot and frame leases are gone.
+
+An offscreen list or batch consumes the current reservation. After publication
+and simulation, check the contained `SlotLease` itself, since its optional can
+remain engaged after consumption. Reserve again if needed, then call
+`Acquire(std::move(*slot))`. A skipped drawable releases this reservation.
+Every accepted queue use still protects its storage, including submissions
+without presentation. The legacy no-argument `Acquire()` waits for a slot
+without pumping events.
+
 ## Migrating frame callers
 
 The graphics context frame API has a source-breaking change. Replace

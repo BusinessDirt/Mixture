@@ -216,6 +216,7 @@ namespace Mixture::Vulkan
         struct WorkerStorage;
         RecordingGroup PrepareParallel(size_t count) override;
         RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
+        bool SlotReady() override;
         void PrepareSlot() override;
         RHI::ITexture* AcquireImage() override;
         Scope<RHI::ICommandList> CreateList() override;

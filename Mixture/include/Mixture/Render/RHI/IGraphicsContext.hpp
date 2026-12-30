@@ -16,6 +16,7 @@
 namespace Mixture
 {
 	struct ApplicationDescription;
+    class FrameCoordinator;
 }
 
 namespace Mixture::RHI
@@ -32,6 +33,25 @@ namespace Mixture::RHI
 	};
 
     class IGraphicsContext;
+
+    /** Exclusive application-thread reservation, borrowed from a longer-lived context.
+     * Offscreen recording consumes it. Dropping an unused reservation abandons it.
+     */
+    class SlotLease
+    {
+    public:
+        SlotLease(const SlotLease&) = delete;
+        SlotLease& operator=(const SlotLease&) = delete;
+        SlotLease(SlotLease&& other) noexcept;
+        SlotLease& operator=(SlotLease&& other) noexcept;
+        ~SlotLease();
+        explicit operator bool() const noexcept { return m_Owner != nullptr; }
+
+    private:
+        friend class IGraphicsContext;
+        explicit SlotLease(IGraphicsContext& owner) noexcept;
+        IGraphicsContext* m_Owner = nullptr;
+    };
 
     /**
      * Exclusive application-thread lease on a drawable. Dropping the lease without
@@ -103,6 +123,9 @@ namespace Mixture::RHI
 		 * @param height The new height.
 		 */
 		virtual void OnResize(uint32_t width, uint32_t height) = 0;
+
+        /** Consume this context's live reservation. Empty on a skipped drawable. */
+        std::optional<FrameLease> Acquire(SlotLease&& slot);
 
         /** Acquire a drawable on the application thread. Empty when unavailable. */
         std::optional<FrameLease> Acquire();
@@ -211,6 +234,8 @@ namespace Mixture::RHI
             throw std::logic_error("Backend does not support batch submission");
         }
 
+        /** Probe every queue before allowing storage reset. Throws on device loss. */
+        virtual bool SlotReady() { return true; }
         virtual void PrepareSlot() = 0;
         virtual ITexture* AcquireImage() = 0;
         virtual Scope<ICommandList> CreateList() = 0;
@@ -227,6 +252,13 @@ namespace Mixture::RHI
 
     private:
         friend class FrameLease;
+        friend class SlotLease;
+        friend class Mixture::FrameCoordinator;
+        std::optional<SlotLease> TryAdmit();
+        SlotLease WaitForSlot();
+        void BeginOffscreen();
+        void ConsumeSlot() noexcept;
+        SlotLease* m_Slot = nullptr;
         friend class ICommandList;
         enum class ReleaseReason { Normal, Presented, SubmissionFailed };
         void Release(ReleaseReason reason = ReleaseReason::Normal) noexcept;

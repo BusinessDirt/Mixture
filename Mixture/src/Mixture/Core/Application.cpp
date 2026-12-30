@@ -1,4 +1,6 @@
 #include "mxpch.hpp"
+#include "Mixture/Core/FrameCoordinator.hpp"
+#include <thread>
 #include "Mixture/Core/Threading/FlecsTasks.hpp"
 #include "Mixture/Core/Application.hpp"
 
@@ -121,8 +123,19 @@ namespace Mixture
 	{
 		auto last = std::chrono::steady_clock::now();
 
+        FrameCoordinator coordinator(*m_Context);
+        const auto pump = [this]
+        {
+            m_Window->OnUpdate();
+            return m_Running;
+        };
 		while (m_Running)
 		{
+            Timer admission;
+            auto slot = coordinator.WaitForSlot(pump);
+            if (!slot)
+                break;
+            double slotMs = admission.ElapsedMillis();
 			const auto now = std::chrono::steady_clock::now();
             const double elapsed = std::chrono::duration<double>(now - last).count();
             last = now;
@@ -149,7 +162,8 @@ namespace Mixture
 			m_Stats.SetMemoryUsage(vramMB, ramMB);
 #endif // !defined(OPAL_DIST)
 
-			m_Window->OnUpdate();
+            if (!pump())
+                break;
 			AssetManager::Get().PublishPending();
 			AssetManager::Get().DispatchReloadCallbacks();
 
@@ -171,7 +185,23 @@ namespace Mixture
 
 			m_RenderGraph->Clear();
 
-			if (auto frame = m_Context->Acquire())
+            // Publication or simulation may have consumed our reservation offscreen.
+            if (!*slot)
+            {
+                admission.Reset();
+                slot = coordinator.WaitForSlot(pump);
+                if (!slot)
+                    break;
+                slotMs += admission.ElapsedMillis();
+            }
+            Timer imageTimer;
+            auto frame = m_Context->Acquire(std::move(*slot));
+            m_Stats.RecordAcquisition(slotMs, imageTimer.ElapsedMillis());
+            if (!frame)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
 			{
 				Timer renderTimer{};
 				m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
@@ -203,7 +233,7 @@ namespace Mixture
                 commandList->Begin();
                 m_RenderGraph->Execute(commandList.get(), m_Context.get());
                 commandList->End();
-                m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), m_Context->FrameWaitMilliseconds());
+                m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), slotMs);
                 m_Context->Submit(*commandList);
                 m_Context->Present(std::move(*frame));
                 const double gpu = m_Context->LastGpuMilliseconds();

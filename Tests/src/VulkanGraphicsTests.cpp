@@ -1,3 +1,4 @@
+#include "Mixture/Core/FrameCoordinator.hpp"
 #include "MaskedDraw.hpp"
 #include "MaterialDraw.hpp"
 #include "FrameRecovery.hpp"
@@ -249,6 +250,17 @@ namespace Mixture::Tests
         device.WaitForIdle();
         EXPECT_TRUE(device.IsComplete(uses));
 
+        FrameCoordinator coordinator(context);
+        {
+            auto slot = coordinator.TryAdmit();
+            ASSERT_TRUE(slot);
+            std::array<std::byte, 4> bytes{};
+            auto buffer = device.CreateTexture({}, bytes);
+            ASSERT_TRUE(buffer);
+            context.FlushUploads();
+            EXPECT_FALSE(*slot);
+            EXPECT_FALSE(context.CompletedFrameSlot());
+        }
         // Unsubmitted recordings can be discarded with queued transfer copies.
         // A subsequent retry must not refer to a destroyed native destination.
         {

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "Mixture/Core/FrameCoordinator.hpp"
 #include "Mixture/Render/RHI/UploadArena.hpp"
 #include <limits>
 #include <stdexcept>
@@ -8,6 +9,97 @@
 
 namespace Mixture::Tests
 {
+    class AdmissionContext final : public RHI::IGraphicsContext
+    {
+    public:
+        RHI::CompletionFrontier Completion;
+        RHI::CompletionSet Pending;
+        unsigned Resets = 0, Releases = 0;
+        RHI::GraphicsAPI GetAPI() const override { return RHI::GraphicsAPI::None; }
+        RHI::IGraphicsDevice& GetDevice() const override { throw std::logic_error("No device"); }
+        void OnResize(uint32_t, uint32_t) override {}
+        uint32_t GetSwapchainWidth() const override { return 0; }
+        uint32_t GetSwapchainHeight() const override { return 0; }
+        uint32_t GetCurrentFrameIndex() const override { return 0; }
+        bool SlotReady() override { return Completion.IsComplete(Pending); }
+        void PrepareSlot() override { ++Resets; }
+        RHI::ITexture* AcquireImage() override { return nullptr; }
+        Scope<RHI::ICommandList> CreateList() override { return {}; }
+        RHI::QueueToken SubmitList(bool) override { return {}; }
+        void PresentImage() override {}
+        void ReleaseFrame(bool) noexcept override { ++Releases; }
+        RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch>, std::span<const RHI::QueueToken>) override
+        {
+            Pending.Include({0, 1});
+            return {0, 1};
+        }
+    };
+
+    TEST(GraphicsTests, FlushThenSkip)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        auto slot = coordinator.TryAdmit();
+        ASSERT_TRUE(slot);
+        RHI::CommandBatch upload;
+        upload.Record = [](RHI::ICommandList&) {};
+        context.Submit(std::span(&upload, 1), {});
+        EXPECT_FALSE(*slot);
+        EXPECT_THROW(context.Acquire(std::move(*slot)), std::logic_error);
+        EXPECT_FALSE(coordinator.TryAdmit());
+        EXPECT_EQ(context.Resets, 1u);
+        context.Completion.Signal({0, 1});
+        slot = coordinator.TryAdmit();
+        ASSERT_TRUE(slot);
+        EXPECT_FALSE(context.Acquire(std::move(*slot)));
+        EXPECT_EQ(context.Resets, 2u);
+        EXPECT_EQ(context.Releases, 2u);
+    }
+
+    TEST(GraphicsTests, DelayedQueues)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        context.Pending.Include({0, 7});
+        context.Pending.Include({1, 2});
+        context.Completion.Signal({0, 8});
+        EXPECT_FALSE(coordinator.TryAdmit());
+        EXPECT_EQ(context.Resets, 0u);
+        EXPECT_FALSE(coordinator.WaitForSlot([] { return false; }));
+        EXPECT_EQ(context.Resets, 0u);
+        context.Completion.Signal({1, 2});
+        EXPECT_TRUE(coordinator.TryAdmit());
+    }
+
+    TEST(GraphicsTests, DeviceLost)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        context.Pending.Include({0, 7});
+        EXPECT_FALSE(coordinator.TryAdmit());
+        context.Completion.Cancel();
+        EXPECT_THROW(coordinator.TryAdmit(), std::runtime_error);
+        EXPECT_THROW(context.Acquire(), std::runtime_error);
+        EXPECT_EQ(context.Resets, 0u);
+    }
+
+    TEST(GraphicsTests, LeaseAbort)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        {
+            auto slot = coordinator.TryAdmit();
+            ASSERT_TRUE(slot);
+            auto moved = std::move(*slot);
+            slot.reset();
+            EXPECT_THROW(coordinator.TryAdmit(), std::logic_error);
+            EXPECT_EQ(context.Releases, 0u);
+        }
+        EXPECT_EQ(context.Releases, 1u);
+        EXPECT_TRUE(coordinator.TryAdmit());
+        EXPECT_EQ(context.Releases, 2u);
+    }
+
     TEST(GraphicsTests, StagingWrap)
     {
         RHI::UploadArena arena(256);
@@ -77,6 +169,9 @@ namespace Mixture::Tests
         stats.MergeRecording(worker);
         EXPECT_EQ(stats.GetStats().NativeStateCalls, 1u);
         stats.RecordStaging(512);
+        stats.RecordAcquisition(0.125, 0.25);
+        EXPECT_EQ(stats.GetStats().ImageAcquireMs, 0.25);
+        EXPECT_EQ(stats.GetStats().FrameWaitMs, 0.125);
         stats.RecordRecording(0.75, 0.125);
         stats.RecordSubmission(1.5, 3.0);
         EXPECT_EQ(stats.GetStats().StagingBytes, 512u);

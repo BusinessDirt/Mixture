@@ -285,24 +285,23 @@ namespace Mixture::Vulkan
         drain.setWaitDstStageMask(stage);
         const auto token = m_Device->Submit(m_GraphicsQueue->GetHandle(), drain);
         m_AcquirePending = false;
-        m_Device->Wait(token);
+        m_InFlight[m_CurrentFrame] = token;
     }
 
-    void Context::PrepareSlot()
+    bool Context::SlotReady()
     {
         if (m_SubmissionFailed)
             throw std::runtime_error("Vulkan submission failed. Recreate the context before recording");
         ConsumeAcquisition();
-		// Wait for the PREVIOUS frame (using this index) to finish
-		Timer waitTimer;
-        m_Device->Wait(m_InFlight[m_CurrentFrame]);
-        auto& batch = m_Batches[m_CurrentFrame];
-        for (uint32_t i = 0; i < RHI::CompletionSet::Capacity; ++i)
-            if (auto value = batch.Pending.Value(i))
-                m_Device->Wait({i, value});
-        batch = {};
+        auto pending = m_Batches[m_CurrentFrame].Pending;
+        pending.Include(m_InFlight[m_CurrentFrame]);
+        return m_Device->IsComplete(pending);
+    }
+
+    void Context::PrepareSlot()
+    {
+        m_Batches[m_CurrentFrame] = {};
         m_NextWorker = 0;
-		m_FrameWaitMs = waitTimer.ElapsedMillis();
         m_TransferLifetimes[m_CurrentFrame].clear();
         m_UploadArena.Collect(*m_Device);
 
@@ -321,10 +320,7 @@ namespace Mixture::Vulkan
         if (m_NeedsRecreate && !RecreateSwapchainFromWindow())
             return nullptr;
         if (!m_Swapchain->AcquireNextImage(&m_ImageIndex, m_ImageAvailableSemaphores->Get(m_CurrentFrame), m_NeedsRecreate))
-        {
-            m_NeedsRecreate = true;
             return nullptr;
-        }
         m_AcquirePending = true;
         return m_Swapchain->GetTexture(m_ImageIndex);
     }
@@ -417,6 +413,7 @@ namespace Mixture::Vulkan
             auto& lifetimes = m_TransferLifetimes[m_CurrentFrame];
             lifetimes.reserve(m_RecordedUploadCount);
             const auto token = m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
+            m_Batches[m_CurrentFrame].Pending.Include(token);
             for (size_t i = 0; i < m_RecordedUploadCount; ++i)
             {
                 auto& upload = m_PendingTransferUploads[i];
@@ -428,7 +425,8 @@ namespace Mixture::Vulkan
             m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
         }
         if (plan.SubmitCompute)
-            m_ComputeQueue->Submit(m_CurrentFrame, {m_ComputeFinishedSemaphores->Get(m_CurrentFrame)});
+            m_Batches[m_CurrentFrame].Pending.Include(
+                m_ComputeQueue->Submit(m_CurrentFrame, {m_ComputeFinishedSemaphores->Get(m_CurrentFrame)}));
 
         Vector<vk::Semaphore> signals;
         Vector<vk::Semaphore> waitSemaphores;

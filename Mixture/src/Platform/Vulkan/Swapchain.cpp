@@ -61,14 +61,15 @@ namespace Mixture::Vulkan
 
 	auto Swapchain::AcquireNextImage(uint32_t* outImageIndex, vk::Semaphore semaphore, bool& suboptimal) -> bool
 	{
-		// Time out: UINT64_MAX (Wait forever)
+        // Return control to the event loop even if presentation stops progressing.
+        constexpr uint64_t timeoutNs = 16'000'000;
 		vk::Result result = m_Device->GetHandle().acquireNextImageKHR(
-			m_Swapchain, UINT64_MAX, semaphore,
+			m_Swapchain, timeoutNs, semaphore,
 			nullptr, outImageIndex);
 
         // SUBOPTIMAL still acquires an image and schedules the semaphore signal.
-        suboptimal = result == vk::Result::eSuboptimalKHR;
-        if (result == vk::Result::eErrorOutOfDateKHR)
+        suboptimal = result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR;
+        if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eTimeout || result == vk::Result::eNotReady)
             return false;
         if (result != vk::Result::eSuccess && !suboptimal)
 			throw std::runtime_error("Failed to acquire a Vulkan swapchain image: " + vk::to_string(result));
