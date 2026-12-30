@@ -77,6 +77,15 @@ namespace Mixture
 			if (!panel)
 				return;
 			auto target = graph.GetResource("Backbuffer");
+            if (panel->IsOpen() && target.IsValid() && target == graph.GetResource("ViewportTarget"))
+            {
+                const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
+                auto image = graph.GetPlan().Resources.at(target.ID).ExternalTexture->History();
+                if (m_LastViewport && slot != m_LastSlot && m_LastViewport == image)
+                    OPAL_ERROR("Client", "Smoke viewport reused an image across in-flight slots");
+                m_LastViewport = std::move(image);
+                m_LastSlot = slot;
+            }
 			if (!panel->IsOpen() && target == graph.GetResource("SwapchainBackbuffer"))
 				m_SawFallback = true;
 			if (m_SawFallback && !m_SawReopen && panel->IsOpen() && target.IsValid() && target == graph.GetResource("ViewportTarget"))
@@ -116,7 +125,9 @@ namespace Mixture
 			m_Preview = nullptr;
 		}
 
-		std::weak_ptr<IEditorPanel> m_Viewport;
+		RHI::ResourceId m_LastViewport;
+        uint32_t m_LastSlot = 0;
+        std::weak_ptr<IEditorPanel> m_Viewport;
 		bool m_SawFallback = false, m_SawReopen = false;
 		float m_Seconds = 0.0f;
 		int m_Resize = 0, m_ResizeEvents = 0;

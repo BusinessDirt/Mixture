@@ -115,63 +115,61 @@ namespace Mixture
 		}
 	}
 
-	void* UILayer::PrepareViewport(uint32_t width, uint32_t height)
-	{
-		auto& device = Application::Get().GetContext().GetDevice();
-		if (width == 0)
-			width = 1;
-		if (height == 0)
-			height = 1;
+    void* UILayer::PrepareViewport(uint32_t width, uint32_t height)
+    {
+        auto& app = Application::Get();
+        auto& context = app.GetContext();
+        const auto slot = context.CompletedFrameSlot();
+        if (!slot)
+            return nullptr;
 
-		if (m_TextureWidth != width || m_TextureHeight != height || !m_ViewportTexture)
-		{
-			device.WaitForIdle();
+        width = std::max(width, 1u);
+        height = std::max(height, 1u);
+        auto& target = m_ViewportTargets[*slot];
+        if (!target.Texture || target.Texture->GetWidth() != width || target.Texture->GetHeight() != height)
+        {
+            RHI::TextureDesc desc;
+            desc.Width = width;
+            desc.Height = height;
+            desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+            desc.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::Sampled;
+            desc.DebugName = "ViewportTexture";
 
-			if (m_ViewportTextureID && Application::IsCreated())
-			{
-				Application::Get().GetImGuiContext()->RemoveTextureID(m_ViewportTextureID);
-				m_ViewportTextureID = nullptr;
-			}
+            // Acquire already waited for this slot, including its previous ImGui read.
+            auto texture = context.GetDevice().CreateTexture(desc);
+            if (target.TextureID)
+                app.GetImGuiContext()->RemoveTextureID(target.TextureID);
+            target = {std::move(texture), nullptr};
+        }
+        if (target.Texture && !target.TextureID)
+            target.TextureID = app.GetImGuiContext()->GetTextureID(target.Texture.get());
+        return target.TextureID;
+    }
 
-			m_TextureWidth = width;
-			m_TextureHeight = height;
-
-			RHI::TextureDesc desc;
-			desc.Width = width;
-			desc.Height = height;
-			desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
-			desc.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::Sampled;
-			desc.DebugName = "ViewportTexture";
-
-			m_ViewportTexture = device.CreateTexture(desc);
-			if (m_ViewportTexture && Application::IsCreated())
-			{
-				m_ViewportTextureID = Application::Get().GetImGuiContext()->GetTextureID(m_ViewportTexture.get());
-			}
-		}
-		return m_ViewportTextureID;
-	}
-
-	void UILayer::ReleaseViewport()
-	{
-		if (m_ViewportTextureID)
-		{
-			Application::Get().GetContext().GetDevice().WaitForIdle();
-			Application::Get().GetImGuiContext()->RemoveTextureID(m_ViewportTextureID);
-			m_ViewportTextureID = nullptr;
-		}
-		m_ViewportTexture.reset();
-		m_CurrentViewportTarget = {};
-	}
+    void UILayer::ReleaseViewport()
+    {
+        if (!m_ViewportTargets.empty())
+        {
+            auto& app = Application::Get();
+            app.GetContext().GetDevice().WaitForIdle();
+            for (const auto& [slot, target] : m_ViewportTargets)
+                if (target.TextureID)
+                    app.GetImGuiContext()->RemoveTextureID(target.TextureID);
+            m_ViewportTargets.clear();
+        }
+        m_CurrentViewportTarget = {};
+    }
 
 	void UILayer::OnPreRender(RenderGraph& graph)
 	{
 		auto viewportPanel = GetPanel<ViewportPanel>();
 		if (viewportPanel && viewportPanel->IsOpen())
 		{
-			if (auto* targetTex = m_ViewportTexture.get())
-			{
-				m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", targetTex);
+            const auto slot = Application::Get().GetContext().CompletedFrameSlot();
+            const auto target = slot ? m_ViewportTargets.find(*slot) : m_ViewportTargets.end();
+            if (target != m_ViewportTargets.end() && target->second.TextureID)
+            {
+                m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", target->second.Texture.get());
 				graph.AddAlias("Backbuffer", "ViewportTarget");
 				return;
 			}
