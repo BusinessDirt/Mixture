@@ -70,8 +70,8 @@ namespace Mixture::Vulkan
 	}
 
 	Shader::Shader(Ref<Device> device, const void* data, size_t size, RHI::ShaderStage stage,
-				   RHI::ShaderIdentity identity, ShaderReflectionData reflection)
-		: m_Device(std::move(device)), m_Stage(stage), m_Identity(identity), m_ReflectionData(std::move(reflection))
+				   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection)
+		: m_Device(std::move(device)), m_Stage(stage), m_Identity(identity), m_ReflectionData(reflection)
 	{
 		if (!m_Device)
 		{

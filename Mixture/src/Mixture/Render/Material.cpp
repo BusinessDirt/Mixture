@@ -5,8 +5,8 @@
 
 namespace Mixture
 {
-	Material::Material(std::string name, UUID id)
-		: m_Name(std::move(name)), m_ID(id)
+	Material::Material(const std::string& name, UUID id)
+		: m_Name(name), m_ID(id)
 	{
 	}
 

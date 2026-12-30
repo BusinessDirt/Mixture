@@ -30,7 +30,7 @@ namespace Mixture::Vulkan
 		 * @param identity Stable logical identity and code version.
 		 */
 		Shader(Ref<Device> device, const void* data, size_t size, RHI::ShaderStage stage,
-			   RHI::ShaderIdentity identity, ShaderReflectionData reflection);
+			   RHI::ShaderIdentity identity, const ShaderReflectionData& reflection);
 		~Shader();
 
 		/** Check alignment and the SPIR-V header before passing data to Vulkan. */
