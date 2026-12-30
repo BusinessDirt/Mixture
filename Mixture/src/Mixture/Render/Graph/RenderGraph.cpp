@@ -863,7 +863,14 @@ namespace Mixture
         return tokens;
     }
 
-	RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource)
+    RGResourceHandle RenderGraph::ImportResource(const std::string& name, const RHI::FrameLease& frame)
+    {
+        const auto handle = ImportResource(name, frame.Image());
+        m_Plan.Resources.at(handle.ID).TextureDesc.InitialState = RHI::ResourceState::RenderTarget;
+        return handle;
+    }
+
+    RGResourceHandle RenderGraph::ImportResource(const std::string& name, RHI::ITexture* resource)
 	{
 		if (m_ResourceLookup.contains(name))
 			throw std::invalid_argument("Render graph resource name already exists: " + name);

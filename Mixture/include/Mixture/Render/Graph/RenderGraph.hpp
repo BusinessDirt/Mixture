@@ -172,8 +172,15 @@ namespace Mixture
             return handle;
         }
 
-		/**
-		 * @brief Imports an external texture resource (e.g., Swapchain Backbuffer) into the graph.
+        /** Import the current drawable for color output. The context's primary
+         * list owns both presentation transitions. Record within the lease.
+         */
+        RGResourceHandle ImportResource(const std::string& name, const RHI::FrameLease& frame);
+
+        /**
+         * @brief Imports an external texture resource into the graph.
+         * The caller owns its lifetime and the initial layout is undefined.
+         * Use the lease overload for acquired drawables.
 		 * Returns a handle that passes can use to Write() to it.
 		 *
 		 * @param name The name of the resource.

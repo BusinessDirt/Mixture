@@ -174,9 +174,13 @@ namespace Mixture
                     auto& prev = history[use.Resource.ID];
                     const auto source = prev.Batch ? batches[*prev.Batch].PhysicalQueue : batch.PhysicalQueue;
                     const bool handoff = source != batch.PhysicalQueue;
-                    if (!prev.Batch && prev.Layout == use.State && use.Access == RGAccess::Read && RHI::IsReadOnly(use.State))
+                    const bool preparedDrawable = plan.Resources[use.Resource.ID].Type == RGResourceType::ImportedTexture &&
+                                                  prev.Layout == State::RenderTarget;
+                    if (!prev.Batch && prev.Layout == use.State &&
+                        (preparedDrawable || (use.Access == RGAccess::Read && RHI::IsReadOnly(use.State))))
                     {
-                        // Preserve the legacy no-op for a texture already imported in a readable layout.
+                        // The primary list transitions an acquired image before graph recording.
+                        // Only skip the first use. Subsequent writes still need ordering.
                         prev = {i, use.State, use.Access, use.Stages, std::nullopt, 0};
                         continue;
                     }

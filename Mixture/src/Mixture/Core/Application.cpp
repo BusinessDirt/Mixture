@@ -158,7 +158,7 @@ namespace Mixture
 			if (auto frame = m_Context->Acquire())
 			{
 				Timer renderTimer{};
-				m_RenderGraph->ImportResource("SwapchainBackbuffer", frame->Image());
+				m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
 				m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
 				if (m_ImGuiContext)

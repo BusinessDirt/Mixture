@@ -50,6 +50,33 @@ namespace Mixture::Tests
         ApplicationDescription app;
     };
 
+    TEST_F(VulkanGraphicsTests, GraphPresentationUsesOneInitialTransition)
+    {
+        Vulkan::Context context(app, window.get());
+        RenderGraph graph(context.GetDevice());
+        for (int i = 0; i < 4; ++i)
+        {
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            graph.Clear();
+            const auto output = graph.ImportResource("SwapchainBackbuffer", *frame);
+            graph.AddPass<int>("Clear", [output](RenderGraphBuilder& builder, int&)
+            {
+                builder.Write(output);
+                builder.SetSideEffect();
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile();
+            ASSERT_EQ(graph.GetPlan().Passes.size(), 1u);
+            EXPECT_TRUE(graph.GetPlan().Passes.front().Barriers.empty());
+            auto commands = context.GetCommandBuffer();
+            commands->Begin();
+            graph.Execute(commands.get(), &context);
+            commands->End();
+            context.Submit(*commands);
+            context.Present(std::move(*frame));
+        }
+    }
+
     TEST_F(VulkanGraphicsTests, RejectsNonPortableWorkgroups)
     {
         Vulkan::Context context(app, window.get());
