@@ -1123,6 +1123,25 @@ namespace Mixture::Tests
         return *cache.Resolve(frame, {}, 0, timings, hit).Plan;
     }
 
+    TEST(TransientPlanTests, AliasChainFollowsFirstUseRegardlessOfHandleOrder)
+    {
+        auto graph = ClearPair();
+        graph.Attachments.push_back(graph.Attachments.front());
+        graph.Lifetimes = {{1, 1}, {2, 2}, {0, 0}};
+        auto third = graph.Submissions.Batches.front();
+        graph.Submissions.Batches.push_back(third);
+        auto& batches = graph.Submissions.Batches;
+        batches[0].Uses.front().Resource = {2};
+        batches[1].Uses.front().Resource = {0};
+        batches[2].Uses.front().Resource = {1};
+        const auto plan = PlanRegions(graph, {true});
+        ASSERT_EQ(plan.Aliases.size(), 2u);
+        EXPECT_EQ(plan.Aliases[0].Previous.ID, 2u);
+        EXPECT_EQ(plan.Aliases[0].Next.ID, 0u);
+        EXPECT_EQ(plan.Aliases[1].Previous.ID, 0u);
+        EXPECT_EQ(plan.Aliases[1].Next.ID, 1u);
+    }
+
     TEST(TransientPlanTests, Overlap)
     {
         auto graph = ClearPair();
