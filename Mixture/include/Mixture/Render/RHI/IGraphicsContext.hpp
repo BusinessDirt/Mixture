@@ -159,6 +159,14 @@ namespace Mixture::RHI
          */
         virtual void FlushUploads() {}
 
+        /** Application-thread probe. Never waits for a frame slot or acquires a drawable. */
+        bool CanSubmitUploads();
+
+        /** Submit prepared copies before acquisition. Returns zero for synchronous host writes.
+         * Call only after a successful probe. Throws on submission failure.
+         */
+        QueueToken SubmitPendingUploads();
+
         /** Flush pending uploads for graph batches without consuming the live drawable. */
         virtual QueueToken FlushFrameUploads() { return {}; }
 
@@ -242,6 +250,8 @@ namespace Mixture::RHI
         }
 
         /** Probe every queue before allowing storage reset. Throws on device loss. */
+        virtual bool HasPendingCopies() const { return false; }
+        virtual QueueToken SubmitCopies() { return {}; }
         virtual bool SlotReady() { return true; }
         virtual void PrepareSlot() = 0;
         virtual ITexture* AcquireImage() = 0;

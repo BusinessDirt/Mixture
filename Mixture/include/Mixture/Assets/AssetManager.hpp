@@ -8,6 +8,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Assets/UploadScheduler.hpp"
 #include "Mixture/Assets/AssetDependencies.hpp"
 #include "Mixture/Assets/ResidencyManager.hpp"
 #include "Mixture/Assets/AssetExecutor.hpp"
@@ -87,13 +88,22 @@ namespace Mixture
          */
         void SetUploadSubmission(std::function<void()> submit)
         {
-            m_SubmitUploads = std::move(submit);
+            m_Uploads.SetBackend([] { return true; }, [submit = std::move(submit)]
+            {
+                if (submit)
+                    submit();
+                return RHI::QueueToken{};
+            }, [](const auto&) { return true; });
         }
 
         /** Thread-safe. Last collected demand plus live cache state. Pin holds the selected revision. */
         ResidencySnapshot QueryResidency(UUID id);
 
+        /** Application-thread setup. The context must outlive Shutdown and all GPU asset pins. */
+        void ConfigureUploads(RHI::IGraphicsContext& context);
         void PublishPending(size_t limit = 8);
+        /** Application-thread snapshot from the last publication boundary. */
+        UploadReport LastUploads() const { return m_LastUploads; }
 
 		struct MemoryUsage
 		{
@@ -280,6 +290,7 @@ namespace Mixture
             uint64_t Sequence;
             ActivationSet Activation;
             bool Expanded = false;
+            Ref<UploadScheduler::Result> Upload{};
 		};
 
 		std::deque<Candidate> m_Pending;
@@ -288,7 +299,8 @@ namespace Mixture
         size_t m_CompressedLimit = 128 * 1024 * 1024;
         size_t m_ScratchLimit = 512 * 1024 * 1024;
 		size_t m_PendingLimit = 512 * 1024 * 1024;
-        std::function<void()> m_SubmitUploads;
+        UploadScheduler m_Uploads;
+        UploadReport m_LastUploads;
         std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
 		void DropPending(UUID id);
 		void Notify(AssetType type, UUID id);

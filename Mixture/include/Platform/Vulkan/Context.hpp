@@ -297,13 +297,16 @@ namespace Mixture::Vulkan
             RHI::ResourceState Layout;
         };
 
+        bool HasPendingCopies() const override { return !m_PendingTransferUploads.empty(); }
+        RHI::QueueToken SubmitCopies() override;
         RHI::QueueToken SubmitUploads(Vector<vk::Semaphore> signals);
         void RecordTransfer(const PendingTransferUpload& upload);
-        static constexpr size_t UploadCapacity = 4 * 1024 * 1024;
+        static constexpr size_t UploadCapacity = RHI::UploadArena::DefaultCapacity;
         RHI::UploadArena m_UploadArena{UploadCapacity};
         Scope<StagingBuffer> m_StagingBuffer;
         Vector<PendingTransferUpload> m_PendingTransferUploads;
         std::array<Vector<UploadLifetime>, MAX_FRAMES_IN_FLIGHT> m_TransferLifetimes;
+        std::array<RHI::CompletionSet, MAX_FRAMES_IN_FLIGHT> m_TransferUses;
 		vk::CommandBuffer m_ActiveTransferCommandBuffer;
 	};
 } // namespace Mixture::Vulkan

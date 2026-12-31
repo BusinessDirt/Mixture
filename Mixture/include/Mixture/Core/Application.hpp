@@ -60,6 +60,8 @@ namespace Mixture
 		bool EnableImGui = false;
 
 		ApplicationCommandLineArgs Args = ApplicationCommandLineArgs();
+        /** Per-boundary candidate limit. Zero pauses publication while polling completions. */
+        size_t PublicationLimit = 8;
 	};
 
 	/**

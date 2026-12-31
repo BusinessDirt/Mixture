@@ -1,3 +1,4 @@
+#include "Mixture/Assets/UploadScheduler.hpp"
 #include "Mixture/Assets/AssetDependencies.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <future>
@@ -1517,4 +1518,80 @@ TEST_F(AssetManagerTests, RootChangeRequiresRestart)
     verify(second, 2);
     assets.Shutdown();
     std::filesystem::remove_all(base);
+}
+
+TEST(UploadTests, BusyFrame)
+{
+    bool busy = true;
+    RHI::CompletionFrontier frontier;
+    UploadScheduler scheduler;
+    scheduler.SetBackend([&] { return !busy; }, [] { return RHI::QueueToken{1, 7}; },
+                         [&](const auto& uses) { return frontier.IsComplete(uses); });
+    int prepared = 0;
+    auto prepare = [&] { ++prepared; return [] {}; };
+    auto first = scheduler.Enqueue(16, prepare);
+    auto second = scheduler.Enqueue(16, prepare);
+    EXPECT_EQ(scheduler.Pump({}).Deferred, 2u);
+    EXPECT_EQ(prepared, 0);
+    busy = false;
+    UploadBudget budget;
+    budget.Outstanding = 32;
+    EXPECT_EQ(scheduler.Pump(budget).Submissions, 1u);
+    EXPECT_EQ(prepared, 2);
+    EXPECT_FALSE(first->Ready);
+    auto third = scheduler.Enqueue(16, prepare);
+    frontier.Signal({0, 99});
+    EXPECT_EQ(scheduler.Pump(budget).Deferred, 1u);
+    EXPECT_FALSE(second->Ready);
+    frontier.Signal({1, 7});
+    EXPECT_EQ(scheduler.Pump(budget).Deferred, 0u);
+    EXPECT_TRUE(first->Ready && second->Ready);
+    EXPECT_EQ(prepared, 3);
+}
+
+TEST(UploadTests, Oversized)
+{
+    UploadScheduler scheduler;
+    UploadBudget budget;
+    budget.Dedicated = 64;
+    auto result = scheduler.Enqueue(UploadBudget::Ring + 1, [] { ADD_FAILURE(); return [] {}; });
+    EXPECT_EQ(scheduler.Pump(budget).Rejected, 1u);
+    EXPECT_TRUE(result->Ready);
+    EXPECT_FALSE(result->CommitReady);
+}
+
+TEST(UploadTests, PressureAndCancellation)
+{
+    UploadScheduler scheduler;
+    RHI::CompletionFrontier frontier;
+    uint64_t submitted = 0;
+    scheduler.SetBackend([] { return true; }, [&] { return RHI::QueueToken{0, ++submitted}; },
+                         [&](const auto& uses) { return frontier.IsComplete(uses); });
+    auto cancelled = scheduler.Enqueue(1, [] { ADD_FAILURE(); return [] {}; });
+    cancelled.reset();
+    int attempts = 0;
+    auto pin = std::make_shared<int>(0);
+    std::weak_ptr<int> lifetime = pin;
+    auto result = scheduler.Enqueue(1, [&, pin]
+    {
+        if (!attempts++)
+            throw RHI::UploadBusy();
+        return [pin] { ++*pin; };
+    });
+    pin.reset();
+    UploadBudget budget;
+    budget.Submissions = 0;
+    EXPECT_EQ(scheduler.Pump(budget).Deferred, 1u);
+    budget.Submissions = 1;
+    budget.Preparation = std::chrono::microseconds::zero();
+    EXPECT_EQ(scheduler.Pump(budget).Deferred, 1u);
+    EXPECT_EQ(attempts, 0);
+    EXPECT_EQ(scheduler.Pump({}).Deferred, 1u);
+    EXPECT_EQ(scheduler.Pump({}).Deferred, 0u);
+    EXPECT_EQ(attempts, 2);
+    result.reset();
+    EXPECT_FALSE(lifetime.expired());
+    frontier.Signal({0, submitted});
+    EXPECT_EQ(scheduler.Pump({}).Outstanding, 0u);
+    EXPECT_TRUE(lifetime.expired());
 }

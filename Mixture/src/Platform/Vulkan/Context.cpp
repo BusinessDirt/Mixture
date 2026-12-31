@@ -39,7 +39,8 @@ namespace Mixture::Vulkan
         VmaAllocation Allocation{};
         std::byte* Mapped = nullptr;
 
-        StagingBuffer(VmaAllocator allocator, size_t bytes) : Allocator(allocator)
+        const size_t Bytes;
+        StagingBuffer(VmaAllocator allocator, size_t bytes) : Allocator(allocator), Bytes(bytes)
         {
             VkBufferCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -179,7 +180,27 @@ namespace Mixture::Vulkan
 
         UploadLifetime lifetime{std::move(destination), {}};
         if (slice.Dedicated())
+        {
+            // A small copy can spill too, due to alignment or a busy ring. Account
+            // actual allocations including unsubmitted work and unfinished slots.
+            size_t available = RHI::UploadArena::DedicatedCapacity;
+            if (bytes.size() > available)
+                throw std::length_error("Upload exceeds dedicated staging capacity");
+            for (const auto& pending : m_PendingTransferUploads)
+                if (pending.Lifetime.Dedicated)
+                    available -= pending.Lifetime.Dedicated->Bytes;
+            for (size_t i = 0; i < m_TransferLifetimes.size(); ++i)
+            {
+                if (m_Device->IsComplete(m_TransferUses[i]))
+                    m_TransferLifetimes[i].clear();
+                for (const auto& pin : m_TransferLifetimes[i])
+                    if (pin.Dedicated)
+                        available -= pin.Dedicated->Bytes;
+            }
+            if (bytes.size() > available)
+                throw RHI::UploadBusy();
             lifetime.Dedicated = CreateRef<StagingBuffer>(m_Device->GetAllocator(), bytes.size());
+        }
         else if (!m_StagingBuffer)
             m_StagingBuffer = CreateScope<StagingBuffer>(m_Device->GetAllocator(), UploadCapacity);
         auto& staging = slice.Dedicated() ? *lifetime.Dedicated : *m_StagingBuffer;
@@ -218,6 +239,11 @@ namespace Mixture::Vulkan
             throw std::logic_error("Frame uploads require an unrecorded drawable");
         if (m_PendingTransferUploads.empty())
             return {};
+        return SubmitCopies();
+    }
+
+    RHI::QueueToken Context::SubmitCopies()
+    {
         // Uploads use the graphics queue. The first graph batch on that
         // queue follows this submission, including any ownership releases.
         auto buffer = m_UploadQueue->GetBuffer(m_CurrentFrame);
@@ -234,6 +260,7 @@ namespace Mixture::Vulkan
         lifetimes.reserve(m_RecordedUploadCount);
         const auto token = m_UploadQueue->Submit(m_CurrentFrame, std::move(signals));
         m_Batches[m_CurrentFrame].Pending.Include(token);
+        m_TransferUses[m_CurrentFrame].Include(token);
         for (size_t i = 0; i < m_RecordedUploadCount; ++i)
         {
             auto& upload = m_PendingTransferUploads[i];
@@ -337,6 +364,7 @@ namespace Mixture::Vulkan
         m_Batches[m_CurrentFrame] = {};
         m_NextWorker = 0;
         m_TransferLifetimes[m_CurrentFrame].clear();
+        m_TransferUses[m_CurrentFrame] = {};
         m_UploadArena.Collect(*m_Device);
 
 		m_DescriptorAllocators->Get(m_CurrentFrame)->ResetPools();

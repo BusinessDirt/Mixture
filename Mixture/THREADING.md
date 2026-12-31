@@ -224,3 +224,23 @@ a shader and texture across reload. The application validates every affected
 surface before invoking shader and pipeline preparation. Failed preparation
 discards the candidate. A successful commit replaces resource bindings while
 retaining edited parameters, then queues notifications outside the cache lock.
+
+## Upload publication
+
+ConfigureUploads borrows the live context through AssetManager shutdown. At
+the application boundary before drawable acquisition, PublishPending polls
+accepted queue tokens, admits work without waiting for a slot, and submits
+at most one batch. The default limits are eight candidates, a 2 ms preparation
+window, 16 MiB per batch and 32 MiB outstanding. Preparation is
+non-preemptive. A whole asset exceeding the byte limits is rejected. A busy
+slot, ring or spill allocation postpones work. WaitForIdle is an explicit
+application-thread drain for setup and tests outside an active frame.
+
+Vulkan retains staging and native destinations through transfer completion.
+A 4 MiB aligned ring handles ordinary copies. Dedicated spills share a
+16 MiB limit across pending and submitted copies. The graph imports the allocation's
+recorded layout, physical queue owner and writer even after completion.
+Metal initializes these resources with synchronous host writes, so no GPU
+token or offscreen frame is needed. Texture and mesh GPU references belong
+to the published revision. Cancellation discards its publication action
+while submitted resources remain pinned until their queue completes.

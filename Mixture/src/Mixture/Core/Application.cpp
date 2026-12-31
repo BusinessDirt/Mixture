@@ -63,7 +63,7 @@ namespace Mixture
 				m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
 			}
 
-            AssetManager::Get().SetUploadSubmission([this] { m_Context->FlushUploads(); });
+            AssetManager::Get().ConfigureUploads(*m_Context);
             PipelineCache::Init(m_Context->GetDevice());
 			ShaderLibrary::Init(m_Context->GetDevice());
 			m_RenderGraph = CreateScope<RenderGraph>(m_Context->GetDevice());
@@ -105,11 +105,10 @@ namespace Mixture
 		// Renderer services own device resources and must stop before the device.
 		ShaderLibrary::Shutdown();
 		PipelineCache::Shutdown();
-        AssetManager::Get().SetUploadSubmission({});
+        AssetManager::Get().Shutdown();
         m_Context.reset();
 		m_Window.reset();
 
-		AssetManager::Get().Shutdown();
 		TaskSystem::Shutdown();
 		s_Instance = nullptr;
 	}
@@ -172,7 +171,7 @@ namespace Mixture
             if (!pump())
                 break;
             Timer publication;
-            AssetManager::Get().PublishPending();
+            AssetManager::Get().PublishPending(m_AppDescription.PublicationLimit);
 			AssetManager::Get().DispatchReloadCallbacks();
             const double publicationMs = publication.ElapsedMillis();
 

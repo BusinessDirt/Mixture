@@ -127,6 +127,39 @@ namespace Mixture::RHI
         }
     }
 
+    bool IGraphicsContext::CanSubmitUploads()
+    {
+        return !m_Lease && !m_List && !m_Batching && !m_Submitted && (m_Slot || SlotReady());
+    }
+
+    QueueToken IGraphicsContext::SubmitPendingUploads()
+    {
+        if (!CanSubmitUploads())
+            throw std::logic_error("No slot available for upload submission");
+        if (!HasPendingCopies())
+            return {};
+        std::optional<SlotLease> local;
+        if (!m_Slot)
+        {
+            local = TryAdmit();
+            if (!local)
+                throw std::logic_error("Upload slot unavailable");
+        }
+        ConsumeSlot();
+        try
+        {
+            auto token = SubmitCopies();
+            m_Submitted = true;
+            Release();
+            return token;
+        }
+        catch (...)
+        {
+            Release(ReleaseReason::SubmissionFailed);
+            throw;
+        }
+    }
+
     void IGraphicsContext::BeginOffscreen()
     {
         std::optional<SlotLease> local;

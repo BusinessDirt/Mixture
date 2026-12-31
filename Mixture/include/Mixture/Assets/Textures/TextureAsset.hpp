@@ -7,7 +7,7 @@
 
 #include "Mixture/Core/Base.hpp"
 #include "Mixture/Assets/IAsset.hpp"
-#include "Mixture/Render/RHI/RenderFormats.hpp"
+#include "Mixture/Render/RHI/ITexture.hpp"
 
 namespace Mixture
 {
@@ -81,7 +81,10 @@ namespace Mixture
 			return m_Data.size();
 		}
 
-	private:
+        /** Shared GPU pin, immutable after application-thread publication. Empty in CPU-only loads. */
+        Ref<RHI::ITexture> Texture;
+
+    private:
 		UUID m_ID;
 		std::string m_Name;
 		uint32_t m_Width;

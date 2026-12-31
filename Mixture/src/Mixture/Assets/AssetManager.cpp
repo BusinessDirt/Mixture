@@ -10,11 +10,13 @@
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Render/ShaderLibrary.hpp"
+#include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 
 #include <algorithm>
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <span>
 
 namespace Mixture
 {
@@ -72,7 +74,8 @@ namespace Mixture
 			m_PendingBytes = 0;
 			m_Uploaders.clear();
 		}
-        m_SubmitUploads = {};
+        m_Uploads = {};
+        m_LastUploads = {};
 		executor->Shutdown();
         executor->WaitForDecodes();
 		{
@@ -780,6 +783,45 @@ namespace Mixture
         }, [this](std::vector<Demand>& demands) { ExpandDependencies(demands); });
     }
 
+    void AssetManager::ConfigureUploads(RHI::IGraphicsContext& context)
+    {
+        auto& device = context.GetDevice();
+        m_Uploads.SetBackend([&context] { return context.CanSubmitUploads(); },
+            [&context] { return context.SubmitPendingUploads(); },
+            [&device](const auto& uses) { return device.IsComplete(uses); });
+        SetUploader(AssetType::Texture, [&device](const Ref<IAsset>& asset) -> CommitUpload
+        {
+            auto image = std::dynamic_pointer_cast<TextureAsset>(asset);
+            if (!image)
+                return {};
+            RHI::TextureDesc desc{image->GetWidth(), image->GetHeight(), image->GetFormat()};
+            desc.DebugName = image->GetName();
+            desc.Usage |= RHI::TextureUsage::TransferSource;
+            auto texture = device.CreateTexture(desc,
+                {static_cast<const std::byte*>(image->GetData()), image->GetDataSize()});
+            if (!texture)
+                return {};
+            // This candidate is private until the scheduler observes completion.
+            image->Texture = std::move(texture);
+            return [image] {};
+        });
+        SetUploader(AssetType::Mesh, [&device](const Ref<IAsset>& asset) -> CommitUpload
+        {
+            auto mesh = std::dynamic_pointer_cast<MeshAsset>(asset);
+            if (!mesh)
+                return {};
+            const auto vertices = std::as_bytes(std::span(mesh->Vertices));
+            const auto indices = std::as_bytes(std::span(mesh->Indices));
+            auto vertex = device.CreateBuffer({vertices.size(), RHI::BufferUsage::Vertex}, vertices);
+            auto index = device.CreateBuffer({indices.size(), RHI::BufferUsage::Index}, indices);
+            if (!vertex || !index)
+                return {};
+            mesh->VertexBuffer = std::move(vertex);
+            mesh->IndexBuffer = std::move(index);
+            return [mesh] {};
+        });
+    }
+
     void AssetManager::PublishPending(size_t limit)
     {
         CollectResidency();
@@ -792,7 +834,36 @@ namespace Mixture
         {
             std::scoped_lock lock(m_CacheMutex);
             remaining = m_Pending.size();
+            size_t admission = limit;
+            for (auto& candidate : m_Pending)
+            {
+                if (!admission)
+                    break;
+                auto it = m_Uploaders.find(candidate.Request->Type);
+                if (candidate.Upload || it == m_Uploaders.end())
+                    continue;
+                --admission;
+                size_t bytes = candidate.Bytes;
+                if (auto texture = std::dynamic_pointer_cast<TextureAsset>(candidate.Asset))
+                    bytes = texture->GetDataSize();
+                else if (auto mesh = std::dynamic_pointer_cast<MeshAsset>(candidate.Asset))
+                    bytes = sizeof(mesh->Vertices) + sizeof(mesh->Indices);
+                candidate.Upload = m_Uploads.Enqueue(bytes,
+                    [this, request = candidate.Request, asset = candidate.Asset, prepare = it->second]() -> CommitUpload
+                {
+                    {
+                        std::scoped_lock guard(m_CacheMutex);
+                        auto active = m_LoadingAssets.find(request->ID);
+                        std::vector<std::pair<Ref<Material>, MaterialBindings>> bindings;
+                        if (active == m_LoadingAssets.end() || active->second != request ||
+                            !PrepareBindings(asset, bindings))
+                            return {};
+                    }
+                    return prepare(asset);
+                });
+            }
         }
+        m_LastUploads = m_Uploads.Pump({.Candidates = limit});
         while (remaining-- && limit)
         {
 			Candidate candidate;
@@ -801,12 +872,14 @@ namespace Mixture
 				if (m_Pending.empty())
 					break;
 				auto& front = m_Pending.front();
-                if (front.Request->Type == AssetType::Material &&
+                const bool waitingForUpload = front.Upload ? !front.Upload->Ready : m_Uploaders.contains(front.Request->Type);
+                const bool waitingForBindings = front.Request->Type == AssetType::Material &&
                     (!front.Expanded || std::ranges::any_of(front.Activation.Edges, [&](const auto& edge)
                     {
                         return edge.Kind == DependencyKind::Required && !m_AssetCache.Contains(edge.ID) &&
                                m_LoadingAssets.contains(edge.ID) && AssetRegistry::Get().Matches(edge.ID, edge.Type);
-                    })))
+                    }));
+                if (waitingForUpload || waitingForBindings)
                 {
                     // Rotate once per boundary so children can publish first, even at limit one.
                     m_Pending.push_back(std::move(front));
@@ -819,14 +892,11 @@ namespace Mixture
 			}
 
 			const auto& request = candidate.Request;
-			PrepareUpload prepare;
             std::vector<std::pair<Ref<Material>, MaterialBindings>> changes;
             bool compatible = false;
 			{
 				std::scoped_lock lock(m_CacheMutex);
                 compatible = candidate.Activation.Cycle.empty() && PrepareBindings(candidate.Asset, changes);
-                if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
-					prepare = it->second;
 			}
 
 			CommitUpload commit = []() -> void {};
@@ -835,24 +905,8 @@ namespace Mixture
                 OPAL_WARN("AssetManager", "Missing or incompatible material binding for {}", request->Path.string());
                 commit = {};
             }
-            else if (prepare)
-            {
-				try
-				{
-                    commit = prepare(candidate.Asset);
-                    if (commit && m_SubmitUploads)
-                        m_SubmitUploads();
-                }
-                catch (const std::exception& error)
-                {
-                    OPAL_ERROR("AssetManager", "Asset upload failed: {}", error.what());
-                    commit = {};
-				}
-				catch (...)
-				{
-					commit = {};
-				}
-			}
+            else if (candidate.Upload)
+                commit = std::move(candidate.Upload->CommitReady);
 
 			{
 				std::scoped_lock lock(m_CacheMutex);

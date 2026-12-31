@@ -3,6 +3,8 @@
 #include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Render/Material.hpp"
 
+#include "Mixture/Render/RHI/IBuffer.hpp"
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -56,6 +58,8 @@ namespace Mixture
         const std::string& GetName() const override { return m_Name; }
         size_t GetMemoryUsage() const override { return sizeof(*this) + m_Name.capacity(); }
 
+        /** Shared GPU pins, immutable after application-thread publication. Empty in CPU-only loads. */
+        Ref<RHI::IBuffer> VertexBuffer, IndexBuffer;
         std::array<Vertex, 3> Vertices{};
         std::array<uint32_t, 3> Indices{};
 

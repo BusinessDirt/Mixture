@@ -1,3 +1,5 @@
+#include "UploadFixtures.hpp"
+#include "Platform/Vulkan/Resources/Buffer.hpp"
 #include "TransientClear.hpp"
 #include "Mixture/Core/FrameCoordinator.hpp"
 #include "MaskedDraw.hpp"
@@ -222,6 +224,47 @@ namespace Mixture::Tests
         uint32_t result = 0;
         output->Readback(std::as_writable_bytes(std::span(&result, 1)));
         EXPECT_EQ(result, value);
+    }
+
+    TEST_F(VulkanGraphicsTests, TransferRead)
+    {
+        Vulkan::Context context(app, window.get());
+        auto& device = context.GetLogicalDevice();
+        const auto queues = context.Queues();
+        for (auto mapping : {QueueMapping{queues.Graphics, queues.Graphics, queues.Graphics}, queues})
+        {
+            const uint32_t pixel = 0xff636261;
+            Ref<RHI::ITexture> texture;
+            ASSERT_NO_FATAL_FAILURE(UploadFixtures(context, texture));
+            auto output = device.CreateBuffer({4, RHI::BufferUsage::TransferDst});
+            ASSERT_TRUE(output);
+            RenderGraph graph(device);
+            const auto source = graph.ImportResource("pixel", texture, RHI::ExternalState::HostReady());
+            const auto target = graph.ImportResource("result", output, RHI::ExternalState::HostReady());
+            graph.AddPass<int>("read", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetQueue(QueueKind::Transfer);
+                builder.Use(source, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+                builder.Use(target, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+            }, [&](const RenderGraphRegistry& registry, const int&, RHI::ICommandList* list)
+            {
+                auto cmd = static_cast<Vulkan::CommandList&>(*list).GetGraphicsCommandBuffer();
+                vk::BufferImageCopy copy;
+                copy.imageSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
+                copy.imageExtent = vk::Extent3D(1, 1, 1);
+                cmd.copyImageToBuffer(static_cast<Vulkan::Texture&>(*registry.GetTexture(source)).GetImage(),
+                    vk::ImageLayout::eTransferSrcOptimal,
+                    static_cast<Vulkan::Buffer&>(*registry.GetBuffer(target)).GetHandle(), copy);
+                vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
+                cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
+            });
+            graph.Compile(mapping);
+            graph.ExecuteBatches(context);
+            device.WaitForIdle();
+            uint32_t result = 0;
+            output->Readback(std::as_writable_bytes(std::span(&result, 1)));
+            EXPECT_EQ(result, pixel);
+        }
     }
 
     TEST_F(VulkanGraphicsTests, SerialParity)

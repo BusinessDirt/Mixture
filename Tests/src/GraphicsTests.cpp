@@ -1,3 +1,4 @@
+#include "UploadFixtures.hpp"
 #include "TransientClear.hpp"
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "RecordingList.hpp"
@@ -205,6 +206,24 @@ namespace Mixture::Tests
         EXPECT_EQ(context.Releases, 1u);
         EXPECT_TRUE(coordinator.TryAdmit());
         EXPECT_EQ(context.Releases, 2u);
+    }
+
+    TEST(GraphicsTests, RingWrap)
+    {
+        RHI::UploadArena arena(96);
+        RHI::CompletionFrontier frontier;
+        auto first = arena.Reserve(45, 24);
+        first.Submit({1, 9});
+        auto tail = arena.Reserve(26, 24);
+        tail.Submit({0, 2});
+        frontier.Signal({0, 9});
+        arena.Collect(frontier);
+        EXPECT_TRUE(arena.Reserve(1, 24).Dedicated());
+        frontier.Signal({1, 9});
+        arena.Collect(frontier);
+        auto wrapped = arena.Reserve(95, 24);
+        ASSERT_FALSE(wrapped.Dedicated());
+        EXPECT_EQ(wrapped.Offset(), 0u);
     }
 
     TEST(GraphicsTests, StagingWrap)
@@ -467,6 +486,21 @@ namespace Mixture::Tests
         commands->End();
         context.Submit(*commands);
         context.GetDevice().WaitForIdle();
+    }
+
+    TEST(MetalFrameTests, TransferRead)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        Ref<RHI::ITexture> texture;
+        ASSERT_NO_FATAL_FAILURE(UploadFixtures(context, texture));
+        uint32_t pixel = 0;
+        static_cast<Metal::Texture&>(*texture).GetHandle()->getBytes(&pixel, 4, MTL::Region(0, 0, 1, 1), 0);
+        EXPECT_EQ(pixel, 0xff636261u);
+        EXPECT_EQ(context.GetCurrentFrameIndex(), 0u);
     }
 
     TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)
