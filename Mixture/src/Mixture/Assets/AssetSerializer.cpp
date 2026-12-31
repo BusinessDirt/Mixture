@@ -155,4 +155,65 @@ namespace Mixture
 		std::scoped_lock lock(MetadataSidecarMutex());
 		return WriteMetadataFile(metadata);
 	}
+
+	auto AssetSerializer::MovePair(const std::filesystem::path& root, const AssetMetadata& current,
+								   const std::filesystem::path& destination) -> std::expected<void, std::string>
+	{
+		namespace fs = std::filesystem;
+		std::scoped_lock lock(MetadataSidecarMutex());
+		try
+		{
+			if (root.empty() || current.Type <= AssetType::None || current.Type >= AssetType::Count ||
+				!current.ID.IsValid() || current.FilePath.empty())
+				return std::unexpected("Invalid asset identity");
+			const auto folder = root / Utils::AssetTypeToString(current.Type);
+			const auto safe = [](const fs::path& base, const fs::path& relative)
+			{
+				if (relative.empty() || relative.has_root_path() || !relative.has_filename() || fs::is_symlink(base))
+					return false;
+				auto cursor = base;
+				for (const auto& component : relative)
+				{
+					if (component == ".." || component == "." || component.has_root_path())
+						return false;
+					cursor /= component;
+					if (fs::is_symlink(cursor))
+						return false;
+				}
+				return true;
+			};
+			const auto target = destination.empty() ? root / ".Trash" : folder;
+			const auto relative = destination.empty() ? fs::path(std::to_string(static_cast<uint64_t>(current.ID))) / current.FilePath.filename() : destination;
+			if (!safe(folder, current.FilePath) || !safe(target, relative) || relative.extension() != current.FilePath.extension())
+				return std::unexpected("Choose a relative path with the original extension and no links");
+			const auto from = folder / current.FilePath;
+			const auto to = target / relative;
+			const auto oldSidecar = GetMetadataPath(from);
+			const auto newSidecar = GetMetadataPath(to);
+			if (!fs::is_regular_file(from) || !fs::is_regular_file(fs::symlink_status(oldSidecar)))
+				return std::unexpected("Missing source asset or sidecar");
+			const auto disk = DecodeMetadata(from, oldSidecar);
+			if (!disk || disk->ID != current.ID || disk->Type != current.Type)
+				return std::unexpected("Source identity changed. Refresh the catalog.");
+			if (fs::exists(to) || fs::exists(fs::symlink_status(newSidecar)))
+				return std::unexpected("Destination already exists");
+			fs::create_directories(to.parent_path());
+			fs::rename(from, to);
+			std::error_code failure;
+			fs::rename(oldSidecar, newSidecar, failure);
+			if (failure)
+			{
+				std::error_code rollback;
+				fs::rename(to, from, rollback);
+				if (rollback)
+					return std::unexpected("Restore payload from " + to.string() + " to " + from.string() + ": " + rollback.message());
+				return std::unexpected("Sidecar move failed, payload restored: " + failure.message());
+			}
+			return {};
+		}
+		catch (const fs::filesystem_error& error)
+		{
+			return std::unexpected(error.what());
+		}
+	}
 } // namespace Mixture

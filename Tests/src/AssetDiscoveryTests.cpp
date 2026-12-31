@@ -36,3 +36,32 @@ namespace Mixture
 		fs::remove_all(root);
 	}
 } // namespace Mixture
+
+namespace Mixture
+{
+	TEST(AssetDiscoveryTests, MoveKeepsIdentityRejectsCollisionAndSupportsRecovery)
+	{
+		namespace fs = std::filesystem;
+		const auto root = fs::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+		fs::create_directories(root / "Mesh");
+		auto file = root / "Mesh/item.glb";
+		std::ofstream(file) << "mesh";
+		ASSERT_TRUE(AssetSerializer::WriteMetadata({71, AssetType::Mesh, file}));
+		AssetMetadata current{71, AssetType::Mesh, "item.glb"};
+		EXPECT_FALSE(AssetSerializer::MovePair(root, current, "../escape.glb"));
+		std::ofstream(root / "Mesh/collision.glb.meta") << "reserved";
+		EXPECT_FALSE(AssetSerializer::MovePair(root, current, "collision.glb"));
+		ASSERT_TRUE(fs::exists(file));
+		ASSERT_TRUE(AssetSerializer::MovePair(root, current, "nested/moved.glb"));
+		EXPECT_FALSE(fs::exists(file));
+		EXPECT_FALSE(fs::exists(file.string() + ".meta"));
+		AssetMetadata disk;
+		ASSERT_TRUE(AssetSerializer::TryLoadMetadata(root / "Mesh/nested/moved.glb", disk));
+		EXPECT_EQ(disk.ID, UUID(71));
+		current.FilePath = "nested/moved.glb";
+		ASSERT_TRUE(AssetSerializer::MovePair(root, current, {}));
+		EXPECT_TRUE(fs::exists(root / ".Trash/71/moved.glb"));
+		EXPECT_TRUE(fs::exists(root / ".Trash/71/moved.glb.meta"));
+		fs::remove_all(root);
+	}
+} // namespace Mixture

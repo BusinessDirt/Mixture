@@ -1,6 +1,7 @@
 #include "Panels/InspectorPanel.hpp"
 
 #include <imgui.h>
+#include <cstring>
 #include <imgui_internal.h>
 #include <typeinfo>
 #include <type_traits>
@@ -15,6 +16,17 @@ namespace Mixture
 	void InspectorPanel::OnDrawImGui()
 	{
 		ImGui::Begin(m_Name.c_str(), &m_IsOpen);
+
+		if (m_Context)
+		{
+			if (ImGui::Button("Undo assignment"))
+				m_Context->Defer([](EditorContext& editor)
+								 { editor.UndoAssignment(); });
+			ImGui::SameLine();
+			if (ImGui::Button("Redo assignment"))
+				m_Context->Defer([](EditorContext& editor)
+								 { editor.RedoAssignment(); });
+		}
 
 		Entity selectedEntity = m_Context ? m_Context->GetSelectedEntity() : Entity{};
 
@@ -67,27 +79,25 @@ namespace Mixture
 		if (open)
 		{
 			if (uiFunc(component))
-            {
-                m_Context->Defer([entity, component](EditorContext& context) mutable
-                {
+			{
+				m_Context->Defer([entity, component](EditorContext& context) mutable
+								 {
                     if (!entity.IsValid() || !entity.HasComponent<T>())
                         return;
                     if constexpr (std::is_same_v<T, TransformComponent>)
                         context.GetScene()->Teleport(entity, component);
                     else
-                        entity.GetComponent<T>() = component;
-                });
-            }
+                        entity.GetComponent<T>() = component; });
+			}
 			ImGui::TreePop();
 		}
 
 		if (removeComponent)
 		{
 			m_Context->Defer([entity](EditorContext&) mutable
-            {
+							 {
                 if (entity.IsValid() && entity.HasComponent<T>())
-                    entity.RemoveComponent<T>();
-            });
+                    entity.RemoveComponent<T>(); });
 		}
 	}
 
@@ -107,14 +117,13 @@ namespace Mixture
 			if (ImGui::InputText("##Name", buffer, sizeof(buffer)))
 			{
 				tag.Name = std::string(buffer);
-                changed = true;
-            }
-            if (changed)
-                m_Context->Defer([entity, tag](EditorContext&) mutable
-                {
+				changed = true;
+			}
+			if (changed)
+				m_Context->Defer([entity, tag](EditorContext&) mutable
+								 {
                     if (entity.IsValid() && entity.HasComponent<TagComponent>())
-                        entity.GetComponent<TagComponent>() = tag;
-                });
+                        entity.GetComponent<TagComponent>() = tag; });
 		}
 
 		// Transform Component UI
@@ -128,14 +137,36 @@ namespace Mixture
                 transform.SetRotationEuler(glm::radians(rotationDeg));
             DrawVec3Control("Scale", transform.Scale, 1.0f);
             return transform.Position != previous.Position || transform.Rotation != previous.Rotation ||
-                   transform.Scale != previous.Scale;
-        });
+                   transform.Scale != previous.Scale; });
 
 		// Mesh Renderer Component UI
-		DrawComponentUI<MeshRendererComponent>("Mesh Renderer", entity, [this](MeshRendererComponent& meshRenderer)
+		DrawComponentUI<MeshRendererComponent>("Mesh Renderer", entity, [this, id = entity.GetUUID()](MeshRendererComponent& meshRenderer)
 											   {
             bool changed = ImGui::Checkbox("Enabled", &meshRenderer.Enabled);
 
+            const auto slot=[&](const char* label,AssetType type,UUID current)
+            {
+                ImGui::PushID(label);
+                const auto name=current.IsValid()?AssetRegistry::Get().GetPath(current).string():std::string{};
+                ImGui::Button(label);
+                if (ImGui::BeginDragDropTarget())
+                {
+                    if (const auto* payload=ImGui::AcceptDragDropPayload("MIXTURE_ASSET"); payload && payload->DataSize==sizeof(AssetDrag))
+                    {
+                        AssetDrag value{};
+                        std::memcpy(&value,payload->Data,sizeof(value));
+                        if (value.Type==type)
+                            m_Context->Defer([id,value](EditorContext& editor){ editor.Assign(id,value); });
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                ImGui::SameLine();
+                ImGui::TextWrapped("%s",current.IsValid()?(name.empty()?"Missing":name.c_str()):"Drop an asset");
+                ImGui::PopID();
+            };
+            slot("Mesh",AssetType::Mesh,meshRenderer.MeshID);
+            slot("Material",AssetType::Material,meshRenderer.MaterialID);
+            ImGui::BeginDisabled(meshRenderer.MeshID.IsValid());
             char pathBuf[256];
             memset(pathBuf, 0, sizeof(pathBuf));
             strncpy(pathBuf, meshRenderer.MeshPath.c_str(), sizeof(pathBuf) - 1);
@@ -145,6 +176,9 @@ namespace Mixture
                 meshRenderer.MeshPath = std::string(pathBuf);
             }
 
+            ImGui::EndDisabled();
+            if (meshRenderer.MaterialID.IsValid())
+                return changed;
             if (!meshRenderer.MaterialAsset)
             {
                 if (ImGui::Button("Create Material"))
@@ -181,8 +215,7 @@ namespace Mixture
                     ImGui::TreePop();
                 }
             }
-            return changed;
-        });
+            return changed; });
 
 		// Light Component UI
 		DrawComponentUI<LightComponent>("Light Component", entity, [](LightComponent& light)
@@ -205,8 +238,7 @@ namespace Mixture
             }
 
             changed |= ImGui::Checkbox("Enabled", &light.Enabled);
-            return changed;
-        });
+            return changed; });
 
 		// Camera Component UI
 		DrawComponentUI<CameraComponent>("Camera Component", entity, [](CameraComponent& camera)
@@ -220,8 +252,7 @@ namespace Mixture
             {
                 changed |= ImGui::DragFloat("Aspect Ratio", &camera.AspectRatio, 0.01f, 0.1f, 10.0f);
             }
-            return changed;
-        });
+            return changed; });
 
 		ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
@@ -236,28 +267,25 @@ namespace Mixture
 			if (!entity.HasComponent<MeshRendererComponent>() && ImGui::MenuItem("Mesh Renderer"))
 			{
 				m_Context->Defer([entity](EditorContext&) mutable
-                {
+								 {
                     if (entity.IsValid() && !entity.HasComponent<MeshRendererComponent>())
-                        entity.AddComponent<MeshRendererComponent>();
-                });
+                        entity.AddComponent<MeshRendererComponent>(); });
 				ImGui::CloseCurrentPopup();
 			}
 			if (!entity.HasComponent<LightComponent>() && ImGui::MenuItem("Light Component"))
 			{
 				m_Context->Defer([entity](EditorContext&) mutable
-                {
+								 {
                     if (entity.IsValid() && !entity.HasComponent<LightComponent>())
-                        entity.AddComponent<LightComponent>();
-                });
+                        entity.AddComponent<LightComponent>(); });
 				ImGui::CloseCurrentPopup();
 			}
 			if (!entity.HasComponent<CameraComponent>() && ImGui::MenuItem("Camera Component"))
 			{
 				m_Context->Defer([entity](EditorContext&) mutable
-                {
+								 {
                     if (entity.IsValid() && !entity.HasComponent<CameraComponent>())
-                        entity.AddComponent<CameraComponent>();
-                });
+                        entity.AddComponent<CameraComponent>(); });
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::EndPopup();
