@@ -58,6 +58,28 @@ namespace Mixture
         Read(handle);
     }
 
+    void RenderGraphBuilder::ReadSampled(const Ref<RHI::ITexture>& texture)
+    {
+        if (!texture)
+            throw std::invalid_argument("Cannot sample a null texture");
+        auto& resources = m_Graph.m_Plan.Resources;
+        for (auto& node : resources)
+        {
+            if (node.ExternalTexture != texture.get())
+                continue;
+            if (!m_Graph.m_Imports.contains(node.Handle.ID))
+            {
+                node.TextureDesc.InitialState = RHI::ResourceState::Undefined;
+                m_Graph.m_Imports.emplace(node.Handle.ID, RenderGraph::PersistentImport{texture->History(), RHI::ExternalState::HostReady()});
+                m_Graph.Retain(texture);
+            }
+            Read(node.Handle);
+            return;
+        }
+        Read(m_Graph.ImportResource("SceneMaterial" + std::to_string(resources.size()), texture,
+                                     RHI::ExternalState::HostReady()));
+    }
+
     void RenderGraphBuilder::Use(RGResourceHandle handle, RGStage stages, RGAccess access, RHI::ResourceState state)
     {
         const auto type = m_Graph.GetResourceNode(handle).Type;

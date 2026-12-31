@@ -44,6 +44,9 @@ namespace Mixture
          * graphics texture. Its owner must be retained by the calling pass. */
         void ReadSampled(RHI::ITexture& texture);
 
+        /** Retain the sampled allocation and resolve its last submitted state at execution. */
+        void ReadSampled(const Ref<RHI::ITexture>& texture);
+
         /** Opt in to worker execution for the graphics frame path. Capture only
          * immutable inputs, declare all resource uses and never submit or touch UI.
          */

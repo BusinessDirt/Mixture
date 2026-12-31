@@ -192,7 +192,7 @@ glslc Tests/Shaders/Streams.frag -o "$fixtures/frag.spv"
 glslc Tests/Shaders/Increment.comp -o "$fixtures/comp.spv"
 glslc -DNON_UNIT Tests/Shaders/Increment.comp -o "$fixtures/nonunit.spv"
 glslc -DSPECIALIZED Tests/Shaders/Increment.comp -o "$fixtures/specialized.spv"
-VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+VK_LAYER_VALIDATE_SYNC=1 \
 MIXTURE_VULKAN_TEST_SHADERS="$fixtures" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation MTL_DEBUG_LAYER=1 \
   python3 Scripts/python/RunTests.py --configuration Release --output test-results/results.xml
 ```
@@ -274,8 +274,7 @@ presentation, imports, pinned entries and multi-queue submissions retain their
 existing storage rules. Metal stays pooled pending explicit heap synchronization.
 Placement defaults to off.
 
-Run the Vulkan shader fixture above with `VK_LAYER_VALIDATE_SYNC=1` in place
-of the deprecated `VK_LAYER_ENABLES` setting. In
+Run the Vulkan shader fixture above with synchronization validation enabled. In
 `VulkanGraphicsTests.SeparateStreamsStencilAndResolve` compare the two
 4×4 clear passes with placement disabled and enabled. Verify distinct image
 handles and all green pixels in both modes. XML properties report the live

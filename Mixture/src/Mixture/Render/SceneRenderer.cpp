@@ -134,7 +134,7 @@ namespace Mixture
 		MaterialBuffers used;
         std::array<bool, 3> needed{};
         Ref<std::vector<MaterialBindings>> bindings;
-        Vector<RHI::ITexture*> sampled;
+        Vector<Ref<RHI::ITexture>> sampled;
         std::unordered_set<RHI::ITexture*> declared;
         std::unordered_set<void*> pages;
         const bool supportsIndexing = m_Device.SupportsMaterialIndexing();
@@ -157,7 +157,7 @@ namespace Mixture
                 graph.Retain(draw.AlbedoMaps.Retain());
                 for (const auto& image : draw.AlbedoMaps.Images())
                     if (declared.insert(image.get()).second)
-                        sampled.push_back(image.get());
+                        sampled.push_back(image);
             }
 			auto [entry, first] = used.try_emplace(key);
 			auto& uniform = entry->second;
@@ -227,8 +227,8 @@ namespace Mixture
                 builder.Write(colorInfo);
                 builder.Write(depthInfo);
 
-                for (auto* image : sampled)
-                    builder.ReadSampled(*image);
+                for (const auto& image : sampled)
+                    builder.ReadSampled(image);
                 const auto shader = builder.ResolveShader("Default.slang");
                 RHI::PipelineDesc desc;
                 desc.Rasterizer.cullMode = RHI::CullMode::Back;

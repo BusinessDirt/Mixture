@@ -640,7 +640,13 @@ namespace Mixture::Tests
             return;
         writer.ExecuteBatches(context);
         context.RejectConsumer = true;
-        EXPECT_THROW(reader.ExecuteBatches(context), std::runtime_error);
+        auto pin = CreateRef<int>(42);
+        std::weak_ptr<int> observed = pin;
+        reader.Retain(std::move(pin));
+        EXPECT_THROW(reader.ExecuteFrame(context), std::runtime_error);
+        reader.Clear();
+        EXPECT_FALSE(observed.expired());
+        compile(reader, QueueKind::Compute, false);
         ASSERT_TRUE(id->Released);
         const auto released = id->Released->Token.Value;
         EXPECT_EQ(released, context.Serial);
@@ -651,6 +657,7 @@ namespace Mixture::Tests
         const auto receipt = reader.ExecuteFrame(context);
         EXPECT_EQ(context.Waits, Vector<uint32_t>{0});
         EXPECT_FALSE(id->Released);
+        EXPECT_TRUE(observed.expired());
         EXPECT_EQ(receipt.Accepted.Value(1), context.Serial);
         EXPECT_GT(receipt.Accepted.Value(0), released);
     }
@@ -823,6 +830,57 @@ namespace Mixture::Tests
         graph.Compile();
         EXPECT_THROW(graph.ExecuteBatches(context), std::invalid_argument);
         EXPECT_FALSE(buffer->History()->Last);
+    }
+
+    TEST(RenderGraphTests, SceneSamplingAfterReadback)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            uint64_t Serial = 0;
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                return {batches[accepted.size()].PhysicalQueue, ++Serial};
+            }
+        } context;
+        RHI::TextureDesc desc;
+        desc.Width = desc.Height = 4;
+        desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+        desc.Usage = RHI::TextureUsage::Sampled | RHI::TextureUsage::TransferSource;
+        auto image = CreateRef<MockTexture>(desc);
+        auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        auto transfer = [&](RenderGraph& graph, const Ref<RHI::ITexture>& texture)
+        {
+            const auto data = graph.ImportResource("readback", texture, RHI::ExternalState::HostReady());
+            graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetQueue(QueueKind::Transfer);
+                builder.SetRoot(RGRoot::Export);
+                builder.Use(data, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+            }, execute);
+        };
+        RenderGraph prior(context.GetDevice());
+        transfer(prior, image);
+        prior.Compile(context.Queues());
+        prior.ExecuteFrame(context);
+        ASSERT_TRUE(image->History()->Last);
+        EXPECT_EQ(image->History()->Last->Layout, RHI::ResourceState::CopySource);
+
+        RenderGraph graph(context.GetDevice());
+        transfer(graph, CreateRef<MockTexture>(desc));
+        auto& device = context.GetDevice();
+        desc.Usage = RHI::TextureUsage::ColorAttachment;
+        auto output = graph.CreateResource("scene", desc);
+        SceneRenderer renderer(device);
+        RHI::MaterialTable table(0);
+        SceneView view;
+        view.Draws.push_back({glm::mat4(1.0f), MaterialData{}});
+        view.Draws.back().AlbedoMaps = table.Pin(table.Publish({image}, 0));
+        auto vertices = device.CreateBuffer({64, RHI::BufferUsage::Vertex}, {});
+        ASSERT_TRUE(renderer.AddPass(graph, output, view, vertices, 3, 0, true));
+        graph.Compile(context.Queues());
+        graph.ExecuteFrame(context);
+        EXPECT_EQ(image->History()->Last->Layout, RHI::ResourceState::ShaderResource);
     }
 
     TEST(RenderGraphTests, ResourceHistoryIsPerAllocation)
