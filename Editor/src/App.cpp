@@ -49,6 +49,11 @@ namespace Mixture
             for (const auto& sample : m_Samples)
             {
                 std::printf("MIX_WORKER_PASSES %u\n", sample.ParallelPassCount);
+                std::printf("MIX_RUNTIME %.6f %.6f %.6f %.6f %.6f %.6f %zu %zu %zu %zu\n",
+                            sample.FrameWaitMs, sample.ImageAcquireMs, sample.MaxRecordingQueueMs,
+                            sample.RecordingJoinMs, sample.PublicationMs, sample.EventToPresentMs.value_or(-1),
+                            sample.WorkerScratchPeakBytes, sample.DeclarationPeakBytes,
+                            sample.DeclarationFallbacks, sample.DeclarationExhaustions);
                 std::printf("MIX_STATE_CALLS %zu\n", sample.NativeStateCalls);
             }
             for (const auto& sample : m_Samples)

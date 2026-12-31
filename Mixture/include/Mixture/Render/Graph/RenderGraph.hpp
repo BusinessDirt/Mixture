@@ -6,7 +6,9 @@
  */
 
 #include "Mixture/Core/Base.hpp"
-#include "Mixture/Core/Memory/ArenaAllocator.hpp"
+#include "Mixture/Core/Time.hpp"
+#include "Mixture/Render/Graph/CompiledRenderGraph.hpp"
+#include "Mixture/Core/Memory/FrameArena.hpp"
 
 #include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
 #include "Mixture/Render/Graph/RenderGraphBuilder.hpp"
@@ -19,6 +21,16 @@
 
 namespace Mixture
 {
+    class RenderStats;
+
+    /** Accepted physical queue frontiers and one token per live pass in graph order. */
+    struct SubmissionReceipt
+    {
+        RHI::CompletionSet Accepted;
+        Vector<RHI::QueueToken> Tokens;
+        double RecordingMs = 0;
+    };
+
 
 	/**
 	 * @brief Manages the render graph, including pass creation, compilation, and execution.
@@ -26,8 +38,8 @@ namespace Mixture
 	class RenderGraph
 	{
 	public:
-		RenderGraph(RHI::IGraphicsDevice& device)
-			: m_PassAllocator(64 * 1024), m_Cache(device)
+		RenderGraph(RHI::IGraphicsDevice& device, GraphPlanCache::Hash hash = nullptr)
+			: m_PassAllocator(64 * 1024, 8 * 1024), m_Plans(hash), m_Cache(device)
 		{
 			m_Plan.Passes.reserve(64);
 			m_Plan.Resources.reserve(128);
@@ -37,9 +49,12 @@ namespace Mixture
 
 		/**
 		 * @brief Resets the render graph, clearing all passes and resources.
-		 * Should be called at the start of each frame.
+		 * Call after all CPU recorders join. Submitted resources remain pinned by the context.
 		 */
 		void Clear();
+
+        /** Owner-thread lifetime metrics, borrowed until graph destruction. */
+        const FrameArena& DeclarationArena() const { return m_PassAllocator; }
 
 		/** Adds a stateful, class-based pass while retaining arena ownership. */
 		template <typename PassT, typename... Args>
@@ -53,7 +68,8 @@ namespace Mixture
 			if (!data)
 				throw std::bad_alloc();
 
-			auto& pass = m_Plan.Passes.emplace_back();
+            BeginDeclaration();
+            auto& pass = m_Plan.Passes.emplace_back();
 			pass.Name = name;
 			try
 			{
@@ -92,7 +108,8 @@ namespace Mixture
 			if (!data)
 				throw std::bad_alloc();
 
-			auto& pass = m_Plan.Passes.emplace_back();
+            BeginDeclaration();
+            auto& pass = m_Plan.Passes.emplace_back();
 			pass.Name = name;
 
 			RenderGraphBuilder builder(*this, pass);
@@ -106,9 +123,13 @@ namespace Mixture
 
 		/**
 		 * @brief Compiles the render graph.
-		 * Calculates resource lifetimes, barriers, and optimizes the graph execution order.
+		 * On the owner thread, compile all declarations together. Advance capabilityEpoch
+         * when supported device operations change. Invalid declarations throw before caching.
 		 */
-		void Compile(QueueMapping queues = {});
+		void Compile(QueueMapping queues = {}, uint64_t capabilityEpoch = 0);
+
+        /** Last compile on the owner thread. Compilation is zero on cache hits. */
+        GraphTimings Timings() const { return m_Timings; }
 
         /** Opt in for this graph. Defaults to serial and persists across Clear().
          * Explicit offscreen ExecuteBatches submissions remain serial.
@@ -125,6 +146,9 @@ namespace Mixture
 		{
 			return m_Cache.FrameAllocations();
 		}
+
+        /** Enable distinct color images to share a memory region on capable devices for subsequent pooled recordings. */
+        void SetTransientReuse(bool enabled) { m_ReuseColorImages = enabled; }
 
 		/** Valid until the next graph mutation or Clear. */
 		bool ReusedPlan() const
@@ -156,6 +180,12 @@ namespace Mixture
          * Throws before dependent passes if recording or submission fails.
          */
         Vector<RHI::QueueToken> ExecuteBatches(RHI::IGraphicsContext& context);
+
+        /** Submit the current instance on the application thread, preserving an
+         * active lease for Present. Rejection throws after publishing the accepted
+         * prefix. All worker callbacks finish before their submission.
+         */
+        SubmissionReceipt ExecuteFrame(RHI::IGraphicsContext& context, RenderStats* stats = nullptr);
 
         /** Retain a persistent allocation for batch execution. The first use
          * requires explicit readiness unless an upload already published it.
@@ -268,14 +298,25 @@ namespace Mixture
 		void AddTextureUsage(RGResourceHandle handle, RHI::TextureUsage usage);
 
     private:
+        enum class Execution { Borrowed, Frame, Offscreen };
+        SubmissionReceipt ExecuteFrame(GraphPlanCache::RenderGraphInstance& instance, RHI::IGraphicsContext& context,
+                                       Execution mode, RHI::ICommandList* borrowed, RenderStats* stats);
+        Vector<Ref<void>> Realize(RHI::IGraphicsContext& context, bool pooled);
+        void RecordOne(size_t index, RHI::ICommandList* list, std::span<const RGBarrier> incoming) const;
         void ReleaseTransientHandles(size_t passIndex);
         size_t IndependentEnd(size_t first) const;
         void RecordPass(const RGPassNode& pass, RHI::ICommandList* cmdList) const;
         void RecordBarriers(RHI::ICommandList* cmdList, std::span<const RGBarrier> barriers, bool release = false) const;
-		RGResourceHandle NextResourceHandle() const;
+		RGResourceHandle NextResourceHandle();
+
+        void BeginDeclaration()
+        {
+            if (m_Plan.Resources.empty() && m_Plan.Passes.empty())
+                m_DeclarationTimer.Reset();
+        }
 
 	private:
-		ArenaAllocator m_PassAllocator;
+		FrameArena m_PassAllocator;
 
 		friend class RenderGraphBuilder;
 		Vector<Ref<void>> m_FrameResources;
@@ -286,27 +327,14 @@ namespace Mixture
         };
         std::unordered_map<uint32_t, PersistentImport> m_Imports;
 
-		// A single structural plan. No external resources, callbacks or arena pointers.
-		struct CachedPass
-		{
-			size_t RecordingIndex;
-			Vector<RGBarrier> Barriers;
-		};
-
-		struct CompiledLayout
-		{
-			Vector<uint64_t> Key;
-			Vector<CachedPass> Passes;
-            SubmissionPlan Submissions;
-			Vector<std::pair<int32_t, int32_t>> Lifetimes;
-			Vector<Vector<RGResourceHandle>> Releases;
-		};
-
-		CompiledLayout m_Layout;
-		Vector<uint64_t> m_Key;
+        Timer m_DeclarationTimer;
+        GraphTimings m_Timings;
+        Vector<bool> m_Activations;
+        bool m_ReuseColorImages = false;
+        GraphPlanCache m_Plans;
 		bool m_ReusedPlan = false;
         bool m_ParallelRecording = false;
-		RGExecutionPlan m_Plan;
+		GraphPlanCache::RenderGraphInstance m_Plan;
 		std::unordered_map<std::string, RGResourceHandle> m_ResourceLookup;
 		std::unordered_map<std::string, std::string> m_Aliases;
 

@@ -3,6 +3,7 @@
 #include "Platform/Vulkan/EnumMapper.hpp"
 
 #include "Platform/Vulkan/Resources/Texture.hpp"
+#include "Platform/Vulkan/ResourcePolicy.hpp"
 #include "Platform/Vulkan/Resources/Buffer.hpp"
 
 #include "Platform/Vulkan/Pipeline/Pipeline.hpp"
@@ -308,6 +309,85 @@ namespace Mixture::Vulkan
 																				   vk::ImageTiling::eOptimal, usage, {}, &properties);
 		return result == vk::Result::eSuccess ? static_cast<uint32_t>(properties.sampleCounts) : 0;
 	}
+
+    auto Device::CreateColorRegion(const RHI::TextureDesc& desc, size_t count) -> Ref<ColorRegion>
+    {
+        using Usage = RHI::TextureUsage;
+        if (count < 2 || RHI::IsDepthFormat(desc.PixelFormat) || desc.Samples != 1 || desc.InitialState != RHI::ResourceState::Undefined ||
+            (desc.Usage != Usage::ColorAttachment && desc.Usage != (Usage::ColorAttachment | Usage::TransferSource)) ||
+            !RHI::IsTextureUploadValid(desc, {}))
+            return {};
+
+        vk::ImageCreateInfo info;
+        info.flags = vk::ImageCreateFlagBits::eAlias;
+        info.imageType = vk::ImageType::e2D;
+        info.format = EnumMapper::MapFormat(desc.PixelFormat);
+        info.extent = vk::Extent3D(desc.Width, desc.Height, 1);
+        info.mipLevels = info.arrayLayers = 1;
+        info.samples = vk::SampleCountFlagBits::e1;
+        info.tiling = vk::ImageTiling::eOptimal;
+        info.usage = MapTextureUsage(desc.Usage);
+        vk::ImageFormatProperties supported;
+        if (m_PhysicalDevice->GetHandle().getImageFormatProperties(info.format, info.imageType,
+                info.tiling, info.usage, info.flags, &supported) != vk::Result::eSuccess ||
+            desc.Width > supported.maxExtent.width || desc.Height > supported.maxExtent.height)
+            return {};
+
+        // Reverse destruction releases views and images before the shared
+        // allocation. Keep the allocator and logical device alive until last.
+        struct Storage
+        {
+            Ref<Device> Owner;
+            Ref<VmaAllocation_T> Memory;
+            Vector<vk::UniqueImage> Images;
+            Vector<vk::UniqueImageView> Views;
+        };
+        auto storage = CreateRef<Storage>();
+        storage->Owner = shared_from_this();
+        auto device = GetHandle();
+        VkMemoryRequirements common{0, 1, UINT32_MAX};
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto& image = storage->Images.emplace_back(device.createImageUnique(info));
+            auto requirements = device.getImageMemoryRequirements2<vk::MemoryRequirements2,
+                vk::MemoryDedicatedRequirements>(vk::ImageMemoryRequirementsInfo2(*image));
+            if (requirements.get<vk::MemoryDedicatedRequirements>().requiresDedicatedAllocation)
+                return {};
+            const auto& req = requirements.get<vk::MemoryRequirements2>().memoryRequirements;
+            common.memoryTypeBits &= req.memoryTypeBits;
+            common.size = std::max(common.size, req.size);
+            // Vulkan alignments are powers of two.
+            common.alignment = std::max(common.alignment, req.alignment);
+        }
+        if (!common.memoryTypeBits)
+            return {};
+        VmaAllocationCreateInfo policy{};
+        policy.flags = VMA_ALLOCATION_CREATE_CAN_ALIAS_BIT;
+        policy.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        VmaAllocation allocation{};
+        auto allocator = GetAllocator();
+        if (vmaAllocateMemory(allocator, &common, &policy, &allocation, nullptr) != VK_SUCCESS)
+            return {};
+        storage->Memory = Ref<VmaAllocation_T>(allocation,
+            [allocator](VmaAllocation memory) { vmaFreeMemory(allocator, memory); });
+
+        auto region = CreateRef<ColorRegion>();
+        region->Storage = storage;
+        for (const auto& image : storage->Images)
+        {
+            if (vmaBindImageMemory(allocator, allocation, *image) != VK_SUCCESS)
+                return {};
+            vk::ImageViewCreateInfo view;
+            view.image = *image;
+            view.viewType = vk::ImageViewType::e2D;
+            view.format = info.format;
+            view.subresourceRange = vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
+            auto& handle = storage->Views.emplace_back(device.createImageViewUnique(view));
+            region->Images.push_back(CreateScope<Texture>(storage->Owner, info.format, *image, *handle,
+                                                          desc.Width, desc.Height));
+        }
+        return region;
+    }
 
 	auto Device::CreateTexture(const RHI::TextureDesc& desc, std::span<const std::byte> initialData) -> Ref<RHI::ITexture>
 	{

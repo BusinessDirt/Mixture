@@ -3,6 +3,8 @@
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Render/PipelineCache.hpp"
 
+#include "Mixture/Render/Material.hpp"
+#include <algorithm>
 #include <mutex>
 
 namespace Mixture
@@ -12,7 +14,30 @@ namespace Mixture
 	std::unordered_map<UUID, uint64_t> ShaderLibrary::s_Versions;
 	std::mutex ShaderLibrary::s_Mutex;
 
-	void ShaderLibrary::Init(RHI::IGraphicsDevice& device)
+	bool ShaderLibrary::SupportsSurface(const ShaderAsset& asset)
+    {
+        for (auto mode : {RHI::MaterialMode::None, RHI::MaterialMode::Conventional, RHI::MaterialMode::Indexed})
+        {
+            const auto* variant = asset.Variant(mode);
+            if (!variant)
+                continue;
+            const auto& reflection = variant->GetReflectionData();
+            if (!variant->IsValid() || !reflection.EntryPoints.contains(RHI::ShaderStage::Fragment) ||
+                reflection.Material.Mode != mode || !reflection.ValidMaterialLayout() ||
+                reflection.RoughnessFloatOffset != offsetof(MaterialData, Roughness))
+                return false;
+            if (!std::ranges::any_of(reflection.UniformBuffers, [](const auto& buffer)
+            {
+                return buffer.Name == "u_Material" && buffer.Set == 1 && buffer.Binding == 0 &&
+                       buffer.Count == 1 && buffer.Size <= sizeof(MaterialData) &&
+                       buffer.Size >= offsetof(MaterialData, Roughness) + sizeof(float);
+            }))
+                return false;
+        }
+        return true;
+    }
+
+    void ShaderLibrary::Init(RHI::IGraphicsDevice& device)
 	{
 		std::scoped_lock lock(s_Mutex);
 		if (s_Device == &device)
@@ -20,11 +45,9 @@ namespace Mixture
 
 		s_Cache.clear();
 		s_Device = &device;
-
-		AssetManager::Get().SetUploader(AssetType::Shader, Prepare);
 	}
 
-	auto ShaderLibrary::Prepare(const Ref<IAsset>& candidate) -> AssetManager::CommitUpload
+	auto ShaderLibrary::Prepare(const Ref<IAsset>& candidate) -> std::function<uint64_t()>
 	{
 		auto asset = std::dynamic_pointer_cast<ShaderAsset>(candidate);
 		if (!asset || !asset->IsValid())
@@ -61,20 +84,19 @@ namespace Mixture
 		if (!pipelines)
 			return {};
 
-		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]() -> void
+		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]() -> uint64_t
 		{
 			std::scoped_lock lock(s_Mutex);
 			pipelines();
 			for (const auto& [key, shader] : stages)
 				s_Cache.at(key) = shader;
-			s_Versions[id] = version;
-			OPAL_INFO("AssetManager", "Reloaded Shader Asset: {} generation {}", (uint64_t)id, version);
+            s_Versions.at(id) = version;
+            return version;
 		};
 	}
 
 	void ShaderLibrary::Shutdown()
 	{
-		AssetManager::Get().SetUploader(AssetType::Shader, {});
 		{
 			std::scoped_lock lock(s_Mutex);
 			s_Cache.clear();

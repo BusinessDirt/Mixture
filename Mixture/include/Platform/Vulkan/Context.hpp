@@ -209,6 +209,7 @@ namespace Mixture::Vulkan
 		static Context& Get();
 
         void FlushUploads() override;
+        RHI::QueueToken FlushFrameUploads() override;
         QueueMapping Queues() const override;
         Queue& PhysicalQueue(uint32_t index) const;
         bool SupportsCompute(uint32_t queue) const override;
@@ -216,6 +217,7 @@ namespace Mixture::Vulkan
         struct WorkerStorage;
         RecordingGroup PrepareParallel(size_t count) override;
         RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches, std::span<const RHI::QueueToken> accepted) override;
+        bool SlotReady() override;
         void PrepareSlot() override;
         RHI::ITexture* AcquireImage() override;
         Scope<RHI::ICommandList> CreateList() override;
@@ -273,6 +275,7 @@ namespace Mixture::Vulkan
         void* m_WindowHandle = nullptr; // GLFW window outlives this context.
         bool m_NeedsRecreate = false;
         bool m_AcquirePending = false;
+        uint32_t m_AcquireSlot = 0;
         bool m_SubmissionFailed = false;
         size_t m_RecordedUploadCount = 0;
 		bool m_IsFrameStarted = false;
@@ -294,12 +297,16 @@ namespace Mixture::Vulkan
             RHI::ResourceState Layout;
         };
 
+        bool HasPendingCopies() const override { return !m_PendingTransferUploads.empty(); }
+        RHI::QueueToken SubmitCopies() override;
+        RHI::QueueToken SubmitUploads(Vector<vk::Semaphore> signals);
         void RecordTransfer(const PendingTransferUpload& upload);
-        static constexpr size_t UploadCapacity = 4 * 1024 * 1024;
+        static constexpr size_t UploadCapacity = RHI::UploadArena::DefaultCapacity;
         RHI::UploadArena m_UploadArena{UploadCapacity};
         Scope<StagingBuffer> m_StagingBuffer;
         Vector<PendingTransferUpload> m_PendingTransferUploads;
         std::array<Vector<UploadLifetime>, MAX_FRAMES_IN_FLIGHT> m_TransferLifetimes;
+        std::array<RHI::CompletionSet, MAX_FRAMES_IN_FLIGHT> m_TransferUses;
 		vk::CommandBuffer m_ActiveTransferCommandBuffer;
 	};
 } // namespace Mixture::Vulkan

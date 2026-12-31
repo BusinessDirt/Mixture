@@ -1,6 +1,7 @@
 #include "mxpch.hpp"
 #include "Mixture/Assets/AssetExecutor.hpp"
 
+#include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <condition_variable>
 #include <mutex>
 #include <queue>
@@ -19,13 +20,14 @@ namespace Mixture
 			~ThreadAssetExecutor() override
 			{
 				Shutdown();
+                WaitForDecodes();
 			}
 
 			auto Submit(Job job) -> bool override
 			{
 				{
 					std::scoped_lock lock(m_Mutex);
-					if (m_Stopping || !job)
+					if (m_Stopping || !job || m_Jobs.size() >= 256)
 						return false;
 					m_Jobs.push(std::move(job));
 				}
@@ -91,7 +93,54 @@ namespace Mixture
 		};
 	} // namespace
 
-	auto IAssetExecutor::Create() -> std::unique_ptr<IAssetExecutor>
+    bool IAssetExecutor::ScheduleDecode(Job job, uint32_t priority)
+    {
+        if (!job)
+            return false;
+        if (!TaskSystem::IsInitialized())
+        {
+            job();
+            return true;
+        }
+        {
+            std::scoped_lock lock(m_DecodeMutex);
+            ++m_Decoding;
+        }
+        try
+        {
+            auto token = TaskSystem::Submit([this, job = std::move(job)]() mutable
+            {
+                try { job(); }
+                catch (...) { FinishDecode(); throw; }
+                job = {};
+                FinishDecode();
+            }, priority ? Priority::Normal : Priority::Background);
+            if (token.Accepted())
+                return true;
+        }
+        catch (...)
+        {
+            FinishDecode();
+            throw;
+        }
+        FinishDecode();
+        return false;
+    }
+
+    void IAssetExecutor::FinishDecode()
+    {
+        std::scoped_lock lock(m_DecodeMutex);
+        if (--m_Decoding == 0)
+            m_Drained.notify_all();
+    }
+
+    void IAssetExecutor::WaitForDecodes()
+    {
+        std::unique_lock lock(m_DecodeMutex);
+        m_Drained.wait(lock, [this] { return m_Decoding == 0; });
+    }
+
+    auto IAssetExecutor::Create() -> std::unique_ptr<IAssetExecutor>
 	{
 		return std::make_unique<ThreadAssetExecutor>();
 	}

@@ -1,7 +1,11 @@
 #include "mxpch.hpp"
+#include "Mixture/Core/FrameCoordinator.hpp"
+#include <thread>
+#include "Mixture/Core/Threading/FlecsTasks.hpp"
 #include "Mixture/Core/Application.hpp"
 
 #include "Mixture/Core/Time.hpp"
+#include "Mixture/Events/KeyEvent.hpp"
 #include "Mixture/Core/Version.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
@@ -18,6 +22,7 @@
 #include <Opal/Base.hpp>
 
 #include <stdexcept>
+#include <chrono>
 
 namespace Mixture
 {
@@ -34,6 +39,7 @@ namespace Mixture
 		s_Instance = this;
 		try
 		{
+			FlecsTasks::Install();
 			TaskSystem::Init();
 
 			AssetManager::Get().Init();
@@ -57,7 +63,7 @@ namespace Mixture
 				m_ImGuiContext = ImGuiContext::Create(m_Window->GetNativeWindow(), *m_Context);
 			}
 
-            AssetManager::Get().SetUploadSubmission([this] { m_Context->FlushUploads(); });
+            AssetManager::Get().ConfigureUploads(*m_Context);
             PipelineCache::Init(m_Context->GetDevice());
 			ShaderLibrary::Init(m_Context->GetDevice());
 			m_RenderGraph = CreateScope<RenderGraph>(m_Context->GetDevice());
@@ -99,11 +105,10 @@ namespace Mixture
 		// Renderer services own device resources and must stop before the device.
 		ShaderLibrary::Shutdown();
 		PipelineCache::Shutdown();
-        AssetManager::Get().SetUploadSubmission({});
+        AssetManager::Get().Shutdown();
         m_Context.reset();
 		m_Window.reset();
 
-		AssetManager::Get().Shutdown();
 		TaskSystem::Shutdown();
 		s_Instance = nullptr;
 	}
@@ -115,47 +120,103 @@ namespace Mixture
 
 	void Application::Run() const
 	{
-		Timer frameTimer{};
+		auto last = std::chrono::steady_clock::now();
 
+#if !defined(OPAL_DIST)
+        auto nextMemorySample = last;
+#endif
+        FrameCoordinator coordinator(*m_Context);
+        const auto pump = [this]
+        {
+            m_Window->OnUpdate();
+            return m_Running;
+        };
 		while (m_Running)
 		{
-			float timestep = frameTimer.Tick();
+            Timer admission;
+            auto slot = coordinator.WaitForSlot(pump);
+            if (!slot)
+                break;
+            double slotMs = admission.ElapsedMillis();
+			const auto now = std::chrono::steady_clock::now();
+            const double elapsed = std::chrono::duration<double>(now - last).count();
+            last = now;
+            const auto timestep = static_cast<float>(elapsed);
 			float frameTimeMs = timestep * 1000.0f;
 			float fps = timestep > 0.0f ? 1.0f / timestep : 0.0f;
 			m_Stats.UpdateFrameTiming(frameTimeMs, fps);
 
 #if !defined(OPAL_DIST)
-			const auto ramMB = Util::ResidentMemoryMB();
-			float vramMB = 0.0f;
-			if (m_Context)
-			{
-				if (auto* vkDevice = dynamic_cast<const Vulkan::Device*>(&m_Context->GetDevice()))
+            if (now >= nextMemorySample)
+            {
+                nextMemorySample = now + std::chrono::seconds(1);
+				const auto ramMB = Util::ResidentMemoryMB();
+				float vramMB = 0.0f;
+				if (m_Context)
 				{
-					if (VmaAllocator allocator = vkDevice->GetAllocator())
+					if (auto* vkDevice = dynamic_cast<const Vulkan::Device*>(&m_Context->GetDevice()))
 					{
-						VmaTotalStatistics vmaStats{};
-						vmaCalculateStatistics(allocator, &vmaStats);
-						vramMB = static_cast<float>(vmaStats.total.statistics.allocationBytes) / (1024.0f * 1024.0f);
+						if (VmaAllocator allocator = vkDevice->GetAllocator())
+						{
+							VmaTotalStatistics vmaStats{};
+							vmaCalculateStatistics(allocator, &vmaStats);
+							vramMB = static_cast<float>(vmaStats.total.statistics.allocationBytes) / (1024.0f * 1024.0f);
+						}
 					}
 				}
-			}
-			m_Stats.SetMemoryUsage(vramMB, ramMB);
+				m_Stats.SetMemoryUsage(vramMB, ramMB);
+            }
 #endif // !defined(OPAL_DIST)
 
-			m_Window->OnUpdate();
-			AssetManager::Get().PublishPending();
-			AssetManager::Get().DispatchReloadCallbacks();
+            if (!pump())
+                break;
+            Timer publication;
+            AssetManager::Get().PublishReady({.Candidates = m_AppDescription.PublicationLimit});
+            const double publicationMs = publication.ElapsedMillis();
 
-			// CPU Logic
+			for (const auto& layer : m_LayerStack)
+                layer->OnFrameBoundary();
+            const auto batch = m_Clock.Advance(elapsed);
+            if (batch.dropped)
+                OPAL_WARN("Application", "Dropped {} simulation ticks", batch.dropped);
+            m_Alpha = batch.alpha;
+            for (uint32_t tick = 0; tick < batch.count; ++tick)
+                m_LayerStack.DispatchFixedUpdate(m_Input);
+
 			for (const auto& layer : m_LayerStack)
 				layer->OnUpdate(timestep);
 
-			m_RenderGraph->Clear();
-
-			if (auto frame = m_Context->Acquire())
+            // Publication or simulation may have consumed our reservation offscreen.
+            if (!*slot)
+            {
+                admission.Reset();
+                slot = coordinator.WaitForSlot(pump);
+                if (!slot)
+                    break;
+                slotMs += admission.ElapsedMillis();
+            }
+            m_Stats.RecordPublication(publicationMs);
+            Timer imageTimer;
+            auto frame = m_Context->Acquire(std::move(*slot));
+            m_Stats.RecordAcquisition(slotMs, imageTimer.ElapsedMillis());
+            if (!frame)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
 			{
 				Timer renderTimer{};
-				m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
+                struct Declarations
+                {
+                    RenderGraph& Graph;
+                    RenderStats& Stats;
+                    ~Declarations()
+                    {
+                        Stats.RecordDeclarations(Graph.DeclarationArena());
+                        Graph.Clear();
+                    }
+                } declarations{*m_RenderGraph, m_Stats};
+                m_RenderGraph->ImportResource("SwapchainBackbuffer", *frame);
 				m_RenderGraph->AddAlias("Backbuffer", "SwapchainBackbuffer");
 
 				if (m_ImGuiContext)
@@ -172,21 +233,21 @@ namespace Mixture
 					layer->OnRender(*m_RenderGraph);
 
 				Timer compileTimer{};
-				m_RenderGraph->Compile();
+				m_RenderGraph->Compile(m_Context->Queues());
 				m_Stats.RecordGraphCompile(compileTimer.ElapsedMillis());
 
 				m_Stats.ResetFrameStats();
-                Timer recordingTimer{};
-                auto commandList = m_Context->GetCommandBuffer();
-                if (!commandList)
-                    throw std::runtime_error("Graphics context could not create a command list");
-                commandList->SetStats(m_Stats);
-                commandList->Begin();
-                m_RenderGraph->Execute(commandList.get(), m_Context.get());
-                commandList->End();
-                m_Stats.RecordRecording(recordingTimer.ElapsedMillis(), m_Context->FrameWaitMilliseconds());
-                m_Context->Submit(*commandList);
+                const auto receipt = m_RenderGraph->ExecuteFrame(*m_Context, &m_Stats);
+                m_Stats.RecordRecording(receipt.RecordingMs, slotMs);
                 m_Context->Present(std::move(*frame));
+                std::optional<double> latency;
+                if (m_OldestInput)
+                {
+                    latency = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - *m_OldestInput).count();
+                    m_OldestInput.reset();
+                }
+                m_Stats.RecordPresentation(latency);
                 const double gpu = m_Context->LastGpuMilliseconds();
                 m_Stats.RecordSubmission(m_Context->SubmissionMilliseconds(), gpu > 0 ? std::optional(gpu) : std::nullopt);
 				m_Stats.RecordRendering(renderTimer.ElapsedMillis(), m_RenderGraph->FrameAllocations());
@@ -196,7 +257,20 @@ namespace Mixture
 
 	void Application::OnEvent(Event& event)
 	{
+        if (!m_OldestInput && event.IsInCategory(EventCategoryInput))
+            m_OldestInput = std::chrono::steady_clock::now();
 		EventDispatcher dispatcher(event);
+        dispatcher.Dispatch<KeyPressedEvent>([this](KeyPressedEvent& key)
+        {
+            if (!key.IsRepeat())
+                m_Input.Press(key.GetKeyCode());
+            return false;
+        });
+        dispatcher.Dispatch<KeyReleasedEvent>([this](KeyReleasedEvent& key)
+        {
+            m_Input.Release(key.GetKeyCode());
+            return false;
+        });
 		dispatcher.Dispatch<WindowCloseEvent>(OPAL_BIND_EVENT_FN(OnWindowClose));
 		dispatcher.Dispatch<FramebufferResizeEvent>(OPAL_BIND_EVENT_FN(OnFramebufferResize));
 

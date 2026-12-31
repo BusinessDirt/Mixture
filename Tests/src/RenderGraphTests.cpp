@@ -1,3 +1,5 @@
+#include "RecordingList.hpp"
+#include "Mixture/Render/Graph/TransientPlan.hpp"
 #include <gtest/gtest.h>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <array>
@@ -340,35 +342,6 @@ namespace Mixture::Tests
         EXPECT_EQ(shared.Graphics, shared.Transfer);
     }
 
-    namespace
-    {
-        struct RecordingList final : RHI::ICommandList
-        {
-            Vector<uint32_t> Draws;
-            void Begin() override { BeginRecording(); }
-            void End() override { FinishRecording(); }
-            void BeginRendering(const RHI::RenderingInfo&) override {}
-            void EndRendering() override {}
-            void SetViewport(float, float, float, float, float, float) override {}
-            void SetScissor(int32_t, int32_t, uint32_t, uint32_t) override {}
-            void BindPipeline(RHI::IPipeline*) override {}
-            void BindVertexBuffer(RHI::IBuffer*, uint32_t) override {}
-            void BindIndexBuffer(RHI::IBuffer*) override {}
-            void PipelineBarrier(RHI::ITexture*, RHI::ResourceState, RHI::ResourceState) override {}
-            void PipelineBarrier(RHI::IBuffer*, RHI::ResourceState, RHI::ResourceState) override {}
-            void PushConstants(RHI::IPipeline*, RHI::ShaderStage, const void*, uint32_t) override {}
-            void SetUniformBuffer(uint32_t, RHI::IBuffer*, uint32_t) override {}
-            void SetTexture(uint32_t, RHI::ITexture*, uint32_t) override {}
-            void Draw(uint32_t vertices, uint32_t count, uint32_t, uint32_t) override
-            {
-                Stats().RecordDraw(vertices, count);
-                Draws.push_back(vertices);
-            }
-            void DrawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {}
-        };
-
-    }
-
     TEST(RenderGraphTests, KeepsAllRecordedGraphsUntilSlotCompletion)
     {
         struct Context final : HeadlessGraphicsContext
@@ -604,7 +577,7 @@ namespace Mixture::Tests
         EXPECT_TRUE(observed.expired());
     }
 
-    TEST(RenderGraphTests, ImportAfterCacheHit)
+    void ExerciseHistory(bool retry)
     {
         struct Delayed final : HeadlessGraphicsContext
         {
@@ -659,10 +632,140 @@ namespace Mixture::Tests
         EXPECT_EQ(context.Waits, (Vector<uint32_t>{1, 2}));
         EXPECT_TRUE(id->Readers.Empty());
 
+        compile(reader, QueueKind::Compute, false);
+        ASSERT_TRUE(reader.ReusedPlan());
+        ASSERT_EQ(reader.ExecuteFrame(context).Tokens.size(), 1u);
+        EXPECT_EQ(context.Waits, Vector<uint32_t>{0});
+        if (!retry)
+            return;
+        writer.ExecuteBatches(context);
         context.RejectConsumer = true;
+        auto pin = CreateRef<int>(42);
+        std::weak_ptr<int> observed = pin;
+        reader.Retain(std::move(pin));
+        EXPECT_THROW(reader.ExecuteFrame(context), std::runtime_error);
+        reader.Clear();
+        EXPECT_FALSE(observed.expired());
+        compile(reader, QueueKind::Compute, false);
+        ASSERT_TRUE(id->Released);
+        const auto released = id->Released->Token.Value;
+        EXPECT_EQ(released, context.Serial);
         EXPECT_THROW(reader.ExecuteBatches(context), std::runtime_error);
-        // A submitted ownership release without its acquire cannot be silently reused.
-        EXPECT_THROW(reader.ExecuteBatches(context), std::logic_error);
+        ASSERT_TRUE(id->Released);
+        EXPECT_EQ(id->Released->Token.Value, released);
+        context.RejectConsumer = false;
+        const auto receipt = reader.ExecuteFrame(context);
+        EXPECT_EQ(context.Waits, Vector<uint32_t>{0});
+        EXPECT_FALSE(id->Released);
+        EXPECT_TRUE(observed.expired());
+        EXPECT_EQ(receipt.Accepted.Value(1), context.Serial);
+        EXPECT_GT(receipt.Accepted.Value(0), released);
+    }
+
+    TEST(RenderGraphTests, RetryAcquire)
+    {
+        ExerciseHistory(true);
+    }
+
+    TEST(RenderGraphTests, CacheHitNewWriter)
+    {
+        ExerciseHistory(false);
+    }
+
+    TEST(RenderGraphTests, RetryAcquirePreservesReleasedExtent)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            bool SupportsCompute(uint32_t) const override { return true; }
+            uint64_t Serial = 0;
+            bool Reject = true;
+            Vector<RHI::Barrier> Transfers;
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                const auto& batch = batches[accepted.size()];
+                if (Reject && batch.PhysicalQueue == 1)
+                    throw std::runtime_error("rejected acquire");
+                Vector<RHI::Barrier> transitions;
+                RecordingList list;
+                list.Transitions = &transitions;
+                batch.Record(list);
+                for (const auto& barrier : transitions)
+                    if (barrier.SourceQueue != barrier.DestinationQueue)
+                        Transfers.push_back(barrier);
+                return {batch.PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto buffer = CreateRef<MockBuffer>(RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        auto history = buffer->History();
+        history->Split(4);
+        RenderGraph graph(context.GetDevice());
+        auto run = [&](bool produce, uint64_t count)
+        {
+            graph.Clear();
+            const auto data = graph.ImportResource("storage", buffer, RHI::ExternalState::HostReady());
+            auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+            if (produce)
+                graph.AddPass<int>("producer", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {}); }, execute);
+            graph.AddPass<int>("consumer", [&](RenderGraphBuilder& b, int&)
+            {
+                b.SetQueue(QueueKind::Compute);
+                b.WriteVersion(data, {0, count});
+            }, execute);
+            graph.Compile(context.Queues());
+            graph.ExecuteFrame(context);
+        };
+        EXPECT_THROW(run(true, 16), std::runtime_error);
+        ASSERT_EQ(context.Transfers.size(), 1u);
+        EXPECT_TRUE(context.Transfers.front().Release);
+        EXPECT_EQ(context.Transfers.front().Count, 16u);
+        context.Reject = false;
+        EXPECT_THROW(run(false, 8), std::logic_error);
+        EXPECT_EQ(context.Serial, 1u);
+        EXPECT_FALSE(history->Boundaries.contains(8));
+        run(false, 16);
+        ASSERT_EQ(context.Transfers.size(), 2u);
+        EXPECT_FALSE(context.Transfers.back().Release);
+        EXPECT_EQ(context.Transfers.back().Offset, 0u);
+        EXPECT_EQ(context.Transfers.back().Count, 16u);
+        EXPECT_FALSE(history->Released);
+        EXPECT_FALSE(history->Boundaries.at(4).Released);
+    }
+
+    TEST(RenderGraphTests, DisjointPersistentRangesKeepSeparateOwners)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            bool SupportsCompute(uint32_t) const override { return true; }
+            uint64_t Serial = 0;
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                const auto& batch = batches[accepted.size()];
+                EXPECT_TRUE(batch.Waits.empty());
+                return {batch.PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto buffer = CreateRef<MockBuffer>(RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        RenderGraph graph(context.GetDevice());
+        const auto data = graph.ImportResource("storage", buffer, RHI::ExternalState::HostReady());
+        auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        graph.AddPass<int>("first", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {0, 8}); }, execute);
+        graph.AddPass<int>("second", [&](RenderGraphBuilder& b, int&)
+        {
+            b.SetQueue(QueueKind::Compute);
+            b.WriteVersion(data, {8, 8});
+        }, execute);
+        graph.Compile(context.Queues());
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            const auto receipt = graph.ExecuteFrame(context);
+            EXPECT_EQ(buffer->History()->Writer.Value, receipt.Accepted.Value(0));
+            EXPECT_EQ(buffer->History()->Boundaries.at(8).Writer.Value, receipt.Accepted.Value(1));
+            EXPECT_EQ(context.Serial, 2 * (i + 1));
+        }
     }
 
     TEST(RenderGraphTests, InvalidExternalStateNeverReleasesOwnership)
@@ -729,6 +832,124 @@ namespace Mixture::Tests
         EXPECT_FALSE(buffer->History()->Last);
     }
 
+    TEST(RenderGraphTests, PersistentViewportReusesOnlyCompletedGraphicsSlots)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            MockTexture DrawableImage{RHI::TextureDesc{}};
+            std::optional<uint32_t> Completed{0};
+            uint64_t Serial = 0;
+            RHI::ITexture* AcquireImage() override { return &DrawableImage; }
+            std::optional<uint32_t> CompletedFrameSlot() const override { return Completed; }
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                return {batches[accepted.size()].PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto& device = static_cast<MockGraphicsDevice&>(context.GetDevice());
+        RenderGraph graph(device);
+        auto viewport = CreateRef<MockTexture>(RHI::TextureDesc{});
+        auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        auto run = [&](bool present, bool transfer)
+        {
+            graph.Clear();
+            auto lease = present ? context.Acquire() : std::nullopt;
+            auto target = graph.ImportResource("viewport", viewport, RHI::ExternalState::HostReady());
+            auto scratch = graph.CreateResource("scratch", RHI::TextureDesc{});
+            graph.AddPass<int>("clear", [&](RenderGraphBuilder& builder, int&)
+            {
+                RGAttachmentInfo color;
+                color.Handle = scratch;
+                color.LoadOp = RHI::LoadOp::Clear;
+                builder.Write(color);
+            }, execute);
+            graph.AddPass<int>("scene", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.Read(scratch);
+                RGAttachmentInfo color;
+                color.Handle = target;
+                color.LoadOp = RHI::LoadOp::Clear;
+                builder.Write(color);
+                builder.SetRoot(RGRoot::Export);
+            }, execute);
+            if (transfer)
+            {
+                graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+                {
+                    builder.SetQueue(QueueKind::Transfer);
+                    builder.Use(scratch, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+                    builder.SetSideEffect();
+                }, execute);
+            }
+            graph.Compile(context.Queues());
+            graph.ExecuteFrame(context);
+            if (lease)
+                context.Present(std::move(*lease));
+            return device.TextureCreationCount;
+        };
+        EXPECT_EQ(run(true, false), 1u);
+        EXPECT_EQ(run(true, false), 1u);
+        EXPECT_EQ(run(false, false), 2u);
+        context.Completed.reset();
+        EXPECT_EQ(run(true, false), 3u);
+        context.Completed = 0;
+        EXPECT_EQ(run(true, true), 4u);
+        EXPECT_EQ(run(true, false), 4u);
+    }
+
+    TEST(RenderGraphTests, SceneSamplingAfterReadback)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            uint64_t Serial = 0;
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                return {batches[accepted.size()].PhysicalQueue, ++Serial};
+            }
+        } context;
+        RHI::TextureDesc desc;
+        desc.Width = desc.Height = 4;
+        desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+        desc.Usage = RHI::TextureUsage::Sampled | RHI::TextureUsage::TransferSource;
+        auto image = CreateRef<MockTexture>(desc);
+        auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        auto transfer = [&](RenderGraph& graph, const Ref<RHI::ITexture>& texture)
+        {
+            const auto data = graph.ImportResource("readback", texture, RHI::ExternalState::HostReady());
+            graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.SetQueue(QueueKind::Transfer);
+                builder.SetRoot(RGRoot::Export);
+                builder.Use(data, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+            }, execute);
+        };
+        RenderGraph prior(context.GetDevice());
+        transfer(prior, image);
+        prior.Compile(context.Queues());
+        prior.ExecuteFrame(context);
+        ASSERT_TRUE(image->History()->Last);
+        EXPECT_EQ(image->History()->Last->Layout, RHI::ResourceState::CopySource);
+
+        RenderGraph graph(context.GetDevice());
+        transfer(graph, CreateRef<MockTexture>(desc));
+        auto& device = context.GetDevice();
+        desc.Usage = RHI::TextureUsage::ColorAttachment;
+        auto output = graph.CreateResource("scene", desc);
+        SceneRenderer renderer(device);
+        RHI::MaterialTable table(0);
+        SceneView view;
+        view.Draws.push_back({glm::mat4(1.0f), MaterialData{}});
+        view.Draws.back().AlbedoMaps = table.Pin(table.Publish({image}, 0));
+        auto vertices = device.CreateBuffer({64, RHI::BufferUsage::Vertex}, {});
+        ASSERT_TRUE(renderer.AddPass(graph, output, view, vertices, 3, 0, true));
+        graph.Compile(context.Queues());
+        graph.ExecuteFrame(context);
+        EXPECT_EQ(image->History()->Last->Layout, RHI::ResourceState::ShaderResource);
+    }
+
     TEST(RenderGraphTests, ResourceHistoryIsPerAllocation)
     {
         alignas(MockBuffer) std::byte bytes[sizeof(MockBuffer)];
@@ -740,6 +961,231 @@ namespace Mixture::Tests
         EXPECT_NE(old, buffer->History());
         EXPECT_FALSE(buffer->History()->Last);
         std::destroy_at(buffer);
+    }
+
+    TEST(RenderGraphTests, Overwrite)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion latest;
+        graph.AddPass<int>("Unused", [&](RenderGraphBuilder& b, int&) { b.Write(color); }, execute);
+        graph.AddPass<int>("Replace", [&](RenderGraphBuilder& b, int&) { latest = b.WriteVersion(color, {}); }, execute);
+        graph.AddPass<int>("Load", [&](RenderGraphBuilder& b, int&)
+        {
+            RGAttachmentInfo output;
+            output.Handle = latest.Resource;
+            output.LoadOp = RHI::LoadOp::Load;
+            b.Write(output);
+            b.SetSideEffect();
+        }, execute);
+        graph.Compile();
+        ExpectOrder(graph.GetPlan().Passes, {"Replace", "Load"});
+        EXPECT_GT(graph.GetPlan().Submissions.AdjacencyAllocations, 0u);
+    }
+
+    TEST(RenderGraphTests, Roots)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        for (auto root : {RGRoot::Export, RGRoot::Effect, RGRoot::Readback, RGRoot::Presentation})
+            graph.AddPass<int>("Root", [&](RenderGraphBuilder& b, int&)
+            {
+                b.WriteVersion(data, {});
+                b.SetRoot(root);
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        graph.Compile();
+        ASSERT_EQ(graph.GetPlan().Passes.size(), 4u);
+    }
+
+    TEST(RenderGraphTests, RejectsMixedVersionAndWholeReads)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion first;
+        graph.AddPass<int>("First", [&](RenderGraphBuilder& b, int&) { first = b.WriteVersion(data, {0, 8}); }, execute);
+        graph.AddPass<int>("Second", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {8, 8}); }, execute);
+        graph.AddPass<int>("Consume", [&](RenderGraphBuilder& b, int&)
+        {
+            b.Read(data);
+            b.ReadVersion(first, {0, 8});
+        }, execute);
+        EXPECT_THROW(graph.Compile(), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, PartialOverwrite)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion first;
+        graph.AddPass<int>("First", [&](RenderGraphBuilder& b, int&) { first = b.WriteVersion(data, {0, 8}); }, execute);
+        graph.AddPass<int>("Second", [&](RenderGraphBuilder& b, int&) { b.WriteVersion(data, {8, 8}); }, execute);
+        graph.AddPass<int>("Read", [&](RenderGraphBuilder& b, int&) { b.ReadVersion(first, {0, 8}); }, execute);
+        graph.AddPass<int>("Both", [&](RenderGraphBuilder& b, int&) { b.Read(data); }, execute);
+        graph.Compile();
+        ExpectOrder(graph.GetPlan().Passes, {"First", "Second", "Read", "Both"});
+        EXPECT_TRUE(graph.GetPlan().Submissions.Batches[1].Predecessors.empty());
+        EXPECT_EQ(graph.GetPlan().Submissions.Batches[3].Predecessors, (Vector<size_t>{0, 1}));
+    }
+
+    void ExpectVersionError(UseRange range, bool overwrite, const char* reason)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Pixels", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        const auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        ResourceVersion first;
+        graph.AddPass<int>("Produce", [&](RenderGraphBuilder& b, int&) { first = b.WriteVersion(data, {0, 8}); }, execute);
+        if (overwrite)
+            graph.AddPass<int>("Overwrite", [&](RenderGraphBuilder& b, int&) { b.Write(data); b.SetSideEffect(); }, execute);
+        graph.AddPass<int>("Consume", [&](RenderGraphBuilder& b, int&) { b.ReadVersion(first, range); }, execute);
+        try
+        {
+            graph.Compile();
+            FAIL() << "Expected compilation failure";
+        }
+        catch (const std::invalid_argument& error)
+        {
+            const std::string message = error.what();
+            EXPECT_NE(message.find("Consume"), std::string::npos);
+            EXPECT_NE(message.find("Pixels"), std::string::npos);
+            EXPECT_NE(message.find(reason), std::string::npos);
+        }
+    }
+
+    TEST(RenderGraphTests, InvalidRange)
+    {
+        ExpectVersionError({15, 2}, false, "range");
+        ExpectVersionError({1, 0}, false, "range");
+    }
+
+    TEST(RenderGraphTests, VersionRangeInvalidatesCache)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        auto record = [&](UseRange range)
+        {
+            graph.Clear();
+            const auto color = graph.CreateResource("Color", RHI::TextureDesc{});
+            graph.AddPass<int>("WriteMip", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.WriteVersion(color, range);
+            }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+            graph.Compile();
+        };
+        record({0, 1});
+        record({0, 1});
+        EXPECT_TRUE(graph.ReusedPlan());
+        EXPECT_THROW(record({1, 1}), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, RejectsUninitializedLegacyReads)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        const auto data = graph.CreateResource("Data", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        graph.AddPass<int>("Read", [&](RenderGraphBuilder& builder, int&) { builder.Read(data); },
+            [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        EXPECT_THROW(graph.Compile(), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, Cycle)
+    {
+        ExpectVersionError({0, 8}, true, "cycle");
+    }
+
+    static CompiledRenderGraph ClearPair(RGRoot firstRoot = RGRoot::None)
+    {
+        RGExecutionPlan frame;
+        for (uint32_t id : {0u, 1u})
+        {
+            auto& resource = frame.Resources.emplace_back();
+            resource.Handle = {id};
+            resource.Type = RGResourceType::Texture;
+            resource.TextureDesc.Usage = RHI::TextureUsage::ColorAttachment;
+            auto& pass = frame.Passes.emplace_back(MakePass(id ? "Green" : "Red"));
+            if (!id)
+                pass.Root = firstRoot;
+            pass.HasSideEffects = true;
+            RGAttachmentInfo clear;
+            clear.Handle = {id};
+            pass.Writes.push_back(clear);
+        }
+        GraphPlanCache cache;
+        GraphTimings timings;
+        bool hit = false;
+        return *cache.Resolve(frame, {}, 0, timings, hit).Plan;
+    }
+
+    TEST(TransientPlanTests, AliasChainFollowsFirstUseRegardlessOfHandleOrder)
+    {
+        auto graph = ClearPair();
+        graph.Attachments.push_back(graph.Attachments.front());
+        graph.Lifetimes = {{1, 1}, {2, 2}, {0, 0}};
+        auto third = graph.Submissions.Batches.front();
+        graph.Submissions.Batches.push_back(third);
+        auto& batches = graph.Submissions.Batches;
+        batches[0].Uses.front().Resource = {2};
+        batches[1].Uses.front().Resource = {0};
+        batches[2].Uses.front().Resource = {1};
+        const auto plan = PlanRegions(graph, {true});
+        ASSERT_EQ(plan.Aliases.size(), 2u);
+        EXPECT_EQ(plan.Aliases[0].Previous.ID, 2u);
+        EXPECT_EQ(plan.Aliases[0].Next.ID, 0u);
+        EXPECT_EQ(plan.Aliases[1].Previous.ID, 0u);
+        EXPECT_EQ(plan.Aliases[1].Next.ID, 1u);
+    }
+
+    TEST(TransientPlanTests, Overlap)
+    {
+        auto graph = ClearPair();
+        graph.Submissions.Batches.at(1).PhysicalQueue = 1;
+        EXPECT_TRUE(PlanRegions(graph, {true}).Aliases.empty());
+        graph.Submissions.Batches.at(1).PhysicalQueue = 0;
+        graph.Lifetimes.at(0).second = 1;
+        graph.Submissions.Batches.at(1).Uses.push_back(graph.Submissions.Batches.front().Uses.front());
+        EXPECT_TRUE(PlanRegions(graph, {true}).Aliases.empty());
+    }
+
+    TEST(TransientPlanTests, OrderedReuse)
+    {
+        auto graph = ClearPair();
+        EXPECT_TRUE(PlanRegions(graph, {}).Aliases.empty());
+        EXPECT_TRUE(PlanRegions(ClearPair(RGRoot::Export), {true}).Aliases.empty());
+        EXPECT_TRUE(PlanRegions(ClearPair(RGRoot::Readback), {true}).Aliases.empty());
+        auto plan = PlanRegions(graph, {true});
+        ASSERT_EQ(plan.Aliases.size(), 1u);
+        EXPECT_EQ(plan.Aliases.front().Previous.ID, 0u);
+        EXPECT_EQ(plan.Aliases.front().Next.ID, 1u);
+        graph.Attachments.at(1).Width++;
+        EXPECT_TRUE(PlanRegions(graph, {true}).Aliases.empty());
+    }
+
+    TEST(TransientPlanTests, RejectLoad)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        auto handle = graph.CreateResource("Uninitialized", RHI::TextureDesc{});
+        graph.AddPass<int>("Load", [=](RenderGraphBuilder& builder, int&)
+        {
+            RGAttachmentInfo output;
+            output.Handle = handle;
+            output.LoadOp = RHI::LoadOp::Load;
+            builder.Write(output);
+            builder.SetSideEffect();
+        }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
+        EXPECT_THROW(graph.Compile(), std::invalid_argument);
+    }
+
+    TEST(RenderGraphTests, MissingProducer)
+    {
+        ExpectVersionError({8, 8}, false, "producer");
     }
 
     TEST(RenderGraphTests, QueueHazards)
@@ -818,6 +1264,11 @@ namespace Mixture::Tests
         {
             graph.Clear();
             const auto buffer = imported ? graph.ImportResource("External", &external) : graph.CreateResource("Local", desc);
+            if (!imported && access == RGAccess::Read)
+                graph.AddPass<int>("InitializeVertex", [&](RenderGraphBuilder& builder, int&)
+                {
+                    builder.Use(buffer, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest);
+                }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
             graph.AddPass<int>("CheckUsage", [&](RenderGraphBuilder& builder, int&)
             {
                 if (stage == RGStage::Compute)
@@ -842,6 +1293,10 @@ namespace Mixture::Tests
         HeadlessGraphicsContext context;
         RenderGraph graph(device);
         const auto buffer = graph.CreateResource("Storage", RHI::BufferDesc{16, RHI::BufferUsage::Storage});
+        graph.AddPass<int>("Initialize", [&](RenderGraphBuilder& builder, int&)
+        {
+            builder.Write(buffer);
+        }, [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {});
         graph.AddPass<int>("ImplicitGraphics", [&](RenderGraphBuilder& builder, int&)
         {
             builder.Use(buffer, RGStage::Compute, RGAccess::Read, RHI::ResourceState::ShaderResource);
@@ -898,6 +1353,109 @@ namespace Mixture::Tests
 		ASSERT_TRUE(RenderGraphAlgorithms::SortPasses(passes));
 		ExpectOrder(passes, {"First", "Second", "Third"});
 	}
+
+    TEST(RenderGraphTests, AlternatingAB)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        int calls = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            graph.Clear();
+            graph.AddPass<StatefulTestPass>("Base", calls);
+            if (i % 2)
+                graph.AddPass<StatefulTestPass>("Dynamic", calls);
+            graph.Compile();
+            EXPECT_EQ(graph.ReusedPlan(), i >= 2);
+            EXPECT_EQ(graph.GetPlan().Passes.size(), 1u + i % 2);
+        }
+    }
+
+    TEST(RenderGraphTests, HashCollision)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device, [](const Vector<uint64_t>&) -> size_t { return 0; });
+        int calls = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            graph.Clear();
+            graph.AddPass<StatefulTestPass>("Base", calls);
+            graph.Compile({static_cast<uint32_t>(i % 2), 0, 0});
+            EXPECT_EQ(graph.ReusedPlan(), i == 2);
+            EXPECT_EQ(graph.GetPlan().Submissions.Batches.at(0).PhysicalQueue, i % 2);
+        }
+    }
+
+    TEST(RenderGraphTests, EvictedPlanStaysPinnedUntilInstanceRelease)
+    {
+        GraphPlanCache cache;
+        bool hit = false;
+        GraphTimings timings;
+        auto record = [&](uint64_t epoch)
+        {
+            RGExecutionPlan frame;
+            frame.Passes.push_back(MakePass("Base"));
+            return cache.Resolve(frame, {}, epoch, timings, hit);
+        };
+        auto first = record(0);
+        std::weak_ptr<const CompiledRenderGraph> pinned = first.Plan;
+        for (uint64_t epoch = 1; epoch <= 8; ++epoch)
+            record(epoch);
+        auto replacement = record(0);
+        EXPECT_FALSE(hit);
+        EXPECT_NE(first.Plan, replacement.Plan);
+        ASSERT_EQ(first.Plan->Passes.size(), 1u);
+        first = {};
+        EXPECT_TRUE(pinned.expired());
+        record(0);
+        EXPECT_TRUE(hit);
+        EXPECT_EQ(timings.Compilation, 0.f);
+    }
+
+    TEST(RenderGraphTests, Resize)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            graph.Clear();
+            RHI::TextureDesc desc;
+            desc.Width = i ? 128 : 64;
+            graph.CreateResource("Output", desc);
+            graph.Compile({}, i == 2 ? 1 : 0);
+            EXPECT_FALSE(graph.ReusedPlan());
+        }
+    }
+
+    TEST(RenderGraphTests, Rebind)
+    {
+        MockGraphicsDevice device;
+        RenderGraph graph(device);
+        MockTexture first(RHI::TextureDesc{}), second(RHI::TextureDesc{});
+        int calls = 0;
+        for (auto* texture : {&first, &second})
+        {
+            graph.Clear();
+            auto color = graph.ImportResource("Scene", texture);
+            graph.AddPass<int>("Draw", [&](RenderGraphBuilder& builder, int&)
+            {
+                RGAttachmentInfo info;
+                info.Handle = color;
+                info.ClearColor[0] = texture == &first ? 0.f : 1.f;
+                builder.Write(info);
+            }, [texture, &first, &calls](const RenderGraphRegistry&, const int&, RHI::ICommandList*)
+            {
+                calls += texture == &first ? 1 : 2;
+            });
+            graph.Compile();
+            EXPECT_EQ(graph.ReusedPlan(), texture == &second);
+            EXPECT_EQ(graph.GetPlan().Resources.at(0).ExternalTexture, texture);
+            const auto& pass = graph.GetPlan().Passes.at(0);
+            EXPECT_EQ(pass.Writes.at(0).ClearColor[0], texture == &first ? 0.f : 1.f);
+            pass.Execute(RenderGraphRegistry{}, nullptr);
+        }
+        EXPECT_EQ(calls, 3);
+    }
 
 	TEST(RenderGraphTests, ReusesOnlyLayoutAndRefreshesImportsAndCallbacks)
 	{
@@ -1295,6 +1853,7 @@ namespace Mixture::Tests
 		Vector<RGResourceNode> resources(1);
 		resources[0].Handle = transient;
 		resources[0].Type = RGResourceType::Buffer;
+        resources[0].BufferDesc.Size = 16;
 
 		Vector<RGPassNode> passes;
 		passes.push_back(MakePass("Explicit side effect"));
@@ -1719,6 +2278,73 @@ namespace Mixture::Tests
 		EXPECT_FALSE(context.Acquire());
 		EXPECT_EQ(context.GetCommandBuffer(), nullptr);
 	}
+
+    TEST(PipelineCacheTests, DelayedUploadActivatesNativeShaderBeforePublication)
+    {
+        MockGraphicsDevice device;
+        auto& assets = AssetManager::Get();
+        const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+        std::filesystem::create_directories(root / "Shader");
+        std::ofstream(root / "Shader/live.spv") << "live";
+        struct Cleanup
+        {
+            std::filesystem::path Root;
+            ~Cleanup()
+            {
+                ShaderLibrary::Shutdown();
+                PipelineCache::Shutdown();
+                AssetManager::Get().Shutdown();
+                std::filesystem::remove_all(Root);
+            }
+        } cleanup{root};
+
+        auto reader = IAssetExecutor::Create();
+        auto* queue = reader.get();
+        assets.Init(std::move(reader));
+        assets.SetAssetRoot(root);
+        PipelineCache::Init(device);
+        ShaderLibrary::Init(device);
+        assets.GetAsset(AssetType::Shader, "live.spv");
+        assets.WaitForIdle();
+        const auto handle = assets.GetAsset(AssetType::Shader, "live.spv");
+        const auto prior = assets.PinResident(handle.ID);
+        ASSERT_TRUE(prior.Asset);
+        auto shader = ShaderLibrary::AcquireShader(handle, RHI::ShaderStage::Vertex);
+        ASSERT_TRUE(shader);
+        RHI::PipelineDesc descriptor;
+        descriptor.VertexShader = shader.get();
+        auto first = PipelineCache::AcquirePipeline(descriptor);
+        ASSERT_TRUE(first);
+        RHI::CompletionFrontier frontier;
+        assets.SetUploadBackend([] { return RHI::QueueToken{0, 1}; },
+                                [&](const auto& uses) { return frontier.IsComplete(uses); });
+        int completed = 0;
+        assets.SetUploader(AssetType::Shader, [&](const auto&)
+        {
+            return [&]
+            {
+                EXPECT_EQ(assets.PinResident(handle.ID).Asset, prior.Asset);
+                ++completed;
+            };
+        });
+        ASSERT_TRUE(assets.ReloadAsset(handle.ID));
+        queue->WaitForIdle();
+        queue->WaitForDecodes();
+        assets.PublishPending();
+        EXPECT_EQ(completed, 0);
+        EXPECT_EQ(assets.PinResident(handle.ID).Asset, prior.Asset);
+        frontier.Signal({0, 1});
+        assets.PublishPending();
+        EXPECT_EQ(completed, 1);
+        EXPECT_NE(assets.PinResident(handle.ID).Asset, prior.Asset);
+        auto next = ShaderLibrary::AcquireShader(handle, RHI::ShaderStage::Vertex);
+        ASSERT_TRUE(next);
+        EXPECT_EQ(next->GetIdentity().Version, shader->GetIdentity().Version + 1);
+        EXPECT_EQ(device.PipelineCreationCount, 2u);
+        descriptor.VertexShader = next.get();
+        EXPECT_NE(PipelineCache::AcquirePipeline(descriptor), first);
+        EXPECT_EQ(device.PipelineCreationCount, 2u);
+    }
 
 	TEST(PipelineCacheTests, ShaderReloadReleasesAndRecreatesDependentPipelines)
 	{

@@ -1,4 +1,13 @@
+#include "UploadFixtures.hpp"
+#include "TransientClear.hpp"
+#include "Mixture/Render/Graph/RenderGraphDefinitions.hpp"
+#include "RecordingList.hpp"
+#include "Mixture/Core/Threading/TaskSystem.hpp"
+#include <atomic>
+#include <chrono>
+#include <vector>
 #include <gtest/gtest.h>
+#include "Mixture/Core/FrameCoordinator.hpp"
 #include "Mixture/Render/RHI/UploadArena.hpp"
 #include <limits>
 #include <stdexcept>
@@ -8,6 +17,215 @@
 
 namespace Mixture::Tests
 {
+    class AdmissionContext : public RHI::IGraphicsContext
+    {
+    public:
+        RHI::CompletionFrontier Completion;
+        RHI::CompletionSet Pending;
+        unsigned Resets = 0, Releases = 0;
+        RHI::GraphicsAPI GetAPI() const override { return RHI::GraphicsAPI::None; }
+        RHI::IGraphicsDevice& GetDevice() const override { throw std::logic_error("No device"); }
+        void OnResize(uint32_t, uint32_t) override {}
+        uint32_t GetSwapchainWidth() const override { return 0; }
+        uint32_t GetSwapchainHeight() const override { return 0; }
+        uint32_t GetCurrentFrameIndex() const override { return 0; }
+        bool SlotReady() override { return Completion.IsComplete(Pending); }
+        void PrepareSlot() override { ++Resets; }
+        RHI::ITexture* AcquireImage() override { return nullptr; }
+        Scope<RHI::ICommandList> CreateList() override { return {}; }
+        RHI::QueueToken SubmitList(bool) override { return {}; }
+        void PresentImage() override {}
+        void ReleaseFrame(bool) noexcept override { ++Releases; }
+        RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch>, std::span<const RHI::QueueToken>) override
+        {
+            Pending.Include({0, 1});
+            return {0, 1};
+        }
+    };
+
+    TEST(GraphicsTests, SlotCompletingDuringPumpSkipsSleep)
+    {
+        AdmissionContext context;
+        context.Pending.Include({0, 1});
+        FrameCoordinator coordinator(context);
+        auto slot = Detail::WaitForFrameSlot(coordinator, [&]
+        {
+            context.Completion.Signal({0, 1});
+            return true;
+        }, [](auto) { ADD_FAILURE() << "Slept after slot completion"; });
+        EXPECT_TRUE(slot);
+        EXPECT_EQ(context.Resets, 1u);
+    }
+
+    TEST(GraphicsTests, DelayedSlotBacksOffUntilReady)
+    {
+        using namespace std::chrono_literals;
+        AdmissionContext context;
+        context.Pending.Include({0, 1});
+        FrameCoordinator coordinator(context);
+        std::vector<std::chrono::microseconds> delays;
+        unsigned pumps = 0;
+        auto slot = Detail::WaitForFrameSlot(coordinator, [&] { return ++pumps <= 7; }, [&](auto delay)
+        {
+            delays.push_back(delay);
+            if (delays.size() == 7)
+                context.Completion.Signal({0, 1});
+        });
+        EXPECT_TRUE(slot);
+        EXPECT_EQ(pumps, 7u);
+        EXPECT_EQ(delays, (std::vector{32us, 64us, 128us, 256us, 512us, 1000us, 1000us}));
+        EXPECT_EQ(context.Resets, 1u);
+    }
+
+    TEST(GraphicsTests, RecordingThrows)
+    {
+        struct Context final : AdmissionContext
+        {
+            Scope<RHI::ICommandList> CreateList() override { return CreateScope<RecordingList>(); }
+            RecordingGroup PrepareParallel(size_t) override
+            {
+                return {[](size_t, const RecordCommands& record)
+                {
+                    RecordingList worker;
+                    record(worker);
+                }, [] { ADD_FAILURE() << "Appended failed recording"; }};
+            }
+        } context;
+        TaskSystem::Init(2);
+        struct Stop { ~Stop() { TaskSystem::Shutdown(); } } stop;
+        auto list = context.GetCommandBuffer();
+        RenderStats stats;
+        list->SetStats(stats);
+        list->Begin();
+        std::atomic<unsigned> completed{};
+        EXPECT_THROW(context.RecordParallel(*list, 4, [&](auto&, size_t first, size_t)
+        {
+            if (!first)
+                throw std::runtime_error("recording failed");
+            ++completed;
+        }), std::runtime_error);
+        EXPECT_EQ(completed.load(), 3u);
+#if !defined(OPAL_DIST)
+        EXPECT_GT(stats.GetStats().WorkerScratchPeakBytes, 0u);
+#endif
+        auto pin = CreateRef<int>(1);
+        std::weak_ptr<int> observer = pin;
+        RHI::CommandBatch batch;
+        batch.Record = [](auto&) {};
+        batch.Accepted = [](auto) { throw std::runtime_error("after acceptance"); };
+        EXPECT_THROW(context.Submit(std::span(&batch, 1), {std::move(pin)}), std::runtime_error);
+        FrameCoordinator coordinator(context);
+        EXPECT_FALSE(coordinator.TryAdmit());
+        EXPECT_FALSE(observer.expired());
+        context.Completion.Signal({0, 1});
+        EXPECT_TRUE(coordinator.TryAdmit());
+        EXPECT_TRUE(observer.expired());
+    }
+
+    TEST(GraphicsTests, FlushThenSkip)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        auto slot = coordinator.TryAdmit();
+        ASSERT_TRUE(slot);
+        RHI::CommandBatch upload;
+        upload.Record = [](RHI::ICommandList&) {};
+        context.Submit(std::span(&upload, 1), {});
+        EXPECT_FALSE(*slot);
+        EXPECT_THROW(context.Acquire(std::move(*slot)), std::logic_error);
+        EXPECT_FALSE(coordinator.TryAdmit());
+        EXPECT_EQ(context.Resets, 1u);
+        context.Completion.Signal({0, 1});
+        slot = coordinator.TryAdmit();
+        ASSERT_TRUE(slot);
+        EXPECT_FALSE(context.Acquire(std::move(*slot)));
+        EXPECT_EQ(context.Resets, 2u);
+        EXPECT_EQ(context.Releases, 2u);
+    }
+
+    TEST(GraphicsTests, CollapsedQueues)
+    {
+        RGExecutionPlan plan;
+        auto& resource = plan.Resources.emplace_back();
+        resource.Handle = {0};
+        resource.Type = RGResourceType::Buffer;
+        resource.BufferDesc = {4, RHI::BufferUsage::Storage};
+        auto& upload = plan.Passes.emplace_back();
+        upload.Queue = QueueKind::Transfer;
+        upload.BufferWrites.push_back(resource.Handle);
+        upload.ExplicitUses.push_back({resource.Handle, RGStage::Transfer, RGAccess::Write, RHI::ResourceState::CopyDest});
+        auto& consume = plan.Passes.emplace_back();
+        consume.Reads.push_back(resource.Handle);
+        plan.Compile({2, 2, 2});
+        ASSERT_EQ(plan.Passes.size(), 2u);
+        ASSERT_EQ(plan.Passes.back().Barriers.size(), 1u);
+        EXPECT_FALSE(plan.Passes.back().Barriers.front().CrossesQueue());
+        EXPECT_TRUE(plan.Submissions.Batches.front().Releases.empty());
+        EXPECT_TRUE(plan.Submissions.Batches.back().Waits.empty());
+    }
+
+    TEST(GraphicsTests, DelayedQueues)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        context.Pending.Include({0, 7});
+        context.Pending.Include({1, 2});
+        context.Completion.Signal({0, 8});
+        EXPECT_FALSE(coordinator.TryAdmit());
+        EXPECT_EQ(context.Resets, 0u);
+        EXPECT_FALSE(coordinator.WaitForSlot([] { return false; }));
+        EXPECT_EQ(context.Resets, 0u);
+        context.Completion.Signal({1, 2});
+        EXPECT_TRUE(coordinator.TryAdmit());
+    }
+
+    TEST(GraphicsTests, DeviceLost)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        context.Pending.Include({0, 7});
+        EXPECT_FALSE(coordinator.TryAdmit());
+        context.Completion.Cancel();
+        EXPECT_THROW(coordinator.TryAdmit(), std::runtime_error);
+        EXPECT_THROW(context.Acquire(), std::runtime_error);
+        EXPECT_EQ(context.Resets, 0u);
+    }
+
+    TEST(GraphicsTests, LeaseAbort)
+    {
+        AdmissionContext context;
+        FrameCoordinator coordinator(context);
+        {
+            auto slot = coordinator.TryAdmit();
+            ASSERT_TRUE(slot);
+            auto moved = std::move(*slot);
+            slot.reset();
+            EXPECT_THROW(coordinator.TryAdmit(), std::logic_error);
+            EXPECT_EQ(context.Releases, 0u);
+        }
+        EXPECT_EQ(context.Releases, 1u);
+        EXPECT_TRUE(coordinator.TryAdmit());
+        EXPECT_EQ(context.Releases, 2u);
+    }
+
+    TEST(GraphicsTests, RingWrap)
+    {
+        RHI::UploadArena arena(96);
+        RHI::CompletionFrontier frontier;
+        auto first = arena.Reserve(45, 24);
+        first.Submit({1, 9});
+        auto tail = arena.Reserve(26, 24);
+        tail.Submit({0, 2});
+        frontier.Signal({0, 9});
+        arena.Collect(frontier);
+        EXPECT_TRUE(arena.Reserve(1, 24).Dedicated());
+        frontier.Signal({1, 9});
+        arena.Collect(frontier);
+        auto wrapped = arena.Reserve(95, 24);
+        ASSERT_FALSE(wrapped.Dedicated());
+        EXPECT_EQ(wrapped.Offset(), 0u);
+    }
+
     TEST(GraphicsTests, StagingWrap)
     {
         RHI::UploadArena arena(256);
@@ -77,6 +295,9 @@ namespace Mixture::Tests
         stats.MergeRecording(worker);
         EXPECT_EQ(stats.GetStats().NativeStateCalls, 1u);
         stats.RecordStaging(512);
+        stats.RecordAcquisition(0.125, 0.25);
+        EXPECT_EQ(stats.GetStats().ImageAcquireMs, 0.25);
+        EXPECT_EQ(stats.GetStats().FrameWaitMs, 0.125);
         stats.RecordRecording(0.75, 0.125);
         stats.RecordSubmission(1.5, 3.0);
         EXPECT_EQ(stats.GetStats().StagingBytes, 512u);
@@ -217,6 +438,32 @@ namespace Mixture::Tests
         ComputeCopyChain(context, source.data(), source.size(), "increment", context.Queues());
     }
 
+    TEST(MetalFrameTests, Unsupported)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        for (bool reuse : {false, true})
+        {
+            RenderGraph graph(context.GetDevice());
+            auto commands = context.GetCommandBuffer();
+            commands->Begin();
+            auto targets = RecordClears(graph, context, *commands, reuse);
+            ASSERT_NE(targets[1], nullptr);
+            ASSERT_NE(targets[0], targets[1]);
+            commands->End();
+            context.Submit(*commands);
+            context.GetDevice().WaitForIdle();
+            std::array<uint32_t, 16> pixels{};
+            auto* output = static_cast<Metal::Texture*>(targets[1])->GetHandle();
+            output->getBytes(pixels.data(), 16, MTL::Region(0, 0, 4, 4), 0);
+            for (auto pixel : pixels)
+                EXPECT_EQ(pixel, 0xff00ff00u);
+        }
+    }
+
     TEST(MetalFrameTests, PrimaryRecordingResumesAfterParallelGroups)
     {
         auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
@@ -239,6 +486,21 @@ namespace Mixture::Tests
         commands->End();
         context.Submit(*commands);
         context.GetDevice().WaitForIdle();
+    }
+
+    TEST(MetalFrameTests, TransferRead)
+    {
+        auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+        if (!probe)
+            GTEST_SKIP() << "Metal device unavailable";
+        Metal::Context context(ApplicationDescription{}, nullptr);
+        Ref<RHI::ITexture> texture;
+        ASSERT_NO_FATAL_FAILURE(UploadFixtures(context, texture));
+        uint32_t pixel = 0;
+        static_cast<Metal::Texture&>(*texture).GetHandle()->getBytes(&pixel, 4, MTL::Region(0, 0, 1, 1), 0);
+        EXPECT_EQ(pixel, 0xff636261u);
+        EXPECT_EQ(context.GetCurrentFrameIndex(), 0u);
     }
 
     TEST(MetalFrameTests, MissingDrawableDoesNotAdvanceTheFrame)

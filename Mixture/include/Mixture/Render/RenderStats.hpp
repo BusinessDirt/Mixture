@@ -8,6 +8,7 @@
 
 namespace Mixture
 {
+    class FrameArena;
 	/**
 	 * @brief Data structure holding real-time rendering statistics.
 	 */
@@ -20,8 +21,17 @@ namespace Mixture
         uint32_t ParallelPassCount = 0;
 
         double RecordingMs = 0;
+        double RecordingJoinMs = 0;
+        double MaxRecordingQueueMs = 0;
+        double PublicationMs = 0;
+        std::optional<double> EventToPresentMs;
+        size_t WorkerScratchPeakBytes = 0;
+        size_t DeclarationPeakBytes = 0;
+        size_t DeclarationFallbacks = 0;
+        size_t DeclarationExhaustions = 0;
         double SubmissionMs = 0;
         double FrameWaitMs = 0;
+        double ImageAcquireMs = 0;
         std::optional<double> GpuMs;
         size_t DescriptorAllocations = 0;
         size_t StagingBytes = 0;
@@ -84,6 +94,14 @@ namespace Mixture
         void RecordBarrier() { ++m_FrameStats.BarrierCalls; }
         /** Count native graphics bindings and dynamic state setters, excluding per-draw push constants. */
         void RecordStateCall() { ++m_FrameStats.NativeStateCalls; }
+        /** Application-thread wall times, including skipped drawables. */
+        void RecordAcquisition(double slotMs, double imageMs);
+        /** Sum application-thread joins and keep the longest ready-to-start delay per frame. */
+        void RecordJoin(double joinMs, double queueMs, size_t scratchBytes);
+        void RecordPublication(double ms) { m_FrameStats.PublicationMs = ms; }
+        /** Oldest unpresented input callback to return from present, when input was observed. */
+        void RecordPresentation(std::optional<double> ms) { m_FrameStats.EventToPresentMs = ms; }
+        void RecordDeclarations(const FrameArena& arena);
         void RecordRecording(double cpuMs, double waitMs)
         {
             m_FrameStats.RecordingMs = cpuMs;
@@ -135,6 +153,11 @@ namespace Mixture
         void RecordDescriptorAllocation() {}
         void RecordBarrier() {}
         void RecordStateCall() {}
+        void RecordAcquisition(double, double) {}
+        void RecordJoin(double, double, size_t) {}
+        void RecordPublication(double) {}
+        void RecordPresentation(std::optional<double>) {}
+        void RecordDeclarations(const FrameArena&) {}
         void RecordRecording(double, double) {}
         static void RecordStaging(size_t) {}
 

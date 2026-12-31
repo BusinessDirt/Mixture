@@ -1,8 +1,40 @@
 #include "mxpch.hpp"
+#include "Mixture/Assets/AssetSerializer.hpp"
 #include "Mixture/Assets/AssetRegistry.hpp"
 
 namespace Mixture
 {
+    void AssetRegistry::IndexSidecars(const std::filesystem::path& root)
+    {
+        namespace fs = std::filesystem;
+        for (uint8_t value = 1; value < static_cast<uint8_t>(AssetType::Count); ++value)
+        {
+            const auto type = static_cast<AssetType>(value);
+            const auto folder = root / Utils::AssetTypeToString(type);
+            std::error_code error;
+            if (!fs::is_directory(fs::symlink_status(folder, error)))
+                continue;
+            fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, error);
+            for (; !error && it != fs::recursive_directory_iterator{}; it.increment(error))
+            {
+                auto path = it->path();
+                std::error_code status;
+                if (path.extension() != ".meta" || !fs::is_regular_file(it->symlink_status(status)))
+                    continue;
+                path.replace_extension();
+                AssetMetadata metadata;
+                if (!fs::is_regular_file(fs::symlink_status(path, status)) ||
+                    !AssetSerializer::TryLoadMetadata(path, metadata) || metadata.Type != type)
+                    continue;
+                metadata.FilePath = path.lexically_relative(folder);
+                if (!RegisterAsset(metadata))
+                    OPAL_WARN("AssetManager", "Conflicting catalog entry: {}", path.string());
+            }
+            if (error)
+                OPAL_WARN("AssetManager", "Catalog scan failed: {}", error.message());
+        }
+    }
+
 	auto AssetRegistry::NormalizePath(const std::filesystem::path& path) -> std::string
 	{
 		std::string normalized = path.lexically_normal().generic_string();
@@ -66,7 +98,13 @@ namespace Mixture
 		return m_Assets.find(id) != m_Assets.end();
 	}
 
-	auto AssetRegistry::GetMetadata(UUID id) const -> AssetMetadata
+	bool AssetRegistry::Matches(UUID id, AssetType expected) const
+    {
+        const auto metadata = GetMetadata(id);
+        return metadata.ID.IsValid() && metadata.Type == expected;
+    }
+
+    auto AssetRegistry::GetMetadata(UUID id) const -> AssetMetadata
 	{
 		std::shared_lock lock(m_Mutex);
 		auto it = m_Assets.find(id);

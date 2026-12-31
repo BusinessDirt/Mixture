@@ -108,7 +108,10 @@ namespace Mixture
 			replacements.emplace(MakeKey(desc), std::move(next));
 		}
 
-		return [id, replacements = std::move(replacements)]() mutable -> void
+        // At most one replacement per live key. Reserve buckets before the
+        // publication step so node transfer cannot trigger growth.
+        s_Cache.reserve(s_Cache.size());
+        return [id, replacements = std::move(replacements)]() mutable -> void
 		{
 			std::scoped_lock lock(s_Mutex);
 			std::erase_if(s_Cache, [id](const auto& entry) -> bool

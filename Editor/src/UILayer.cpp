@@ -169,7 +169,8 @@ namespace Mixture
             const auto target = slot ? m_ViewportTargets.find(*slot) : m_ViewportTargets.end();
             if (target != m_ViewportTargets.end() && target->second.TextureID)
             {
-                m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", target->second.Texture.get());
+                m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", target->second.Texture,
+                                                               RHI::ExternalState::HostReady());
 				graph.AddAlias("Backbuffer", "ViewportTarget");
 				return;
 			}

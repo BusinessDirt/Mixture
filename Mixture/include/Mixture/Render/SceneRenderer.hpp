@@ -39,6 +39,7 @@ namespace Mixture
 		glm::mat4 Model;
 		MaterialData Surface;
         RHI::MaterialSnapshot AlbedoMaps{};
+        MaterialBindings Bindings{};
 	};
 
 	/** A frame-local snapshot. Recording never traverses or retains the ECS world. */
@@ -49,6 +50,10 @@ namespace Mixture
 		Vector<SceneDraw> Draws;
 
 		static SceneView Extract(Scene& scene, float aspect);
+
+    private:
+        friend class Scene;
+        static SceneView Interpolate(Scene& scene, float aspect, float alpha);
 	};
 
 	class SceneRenderer

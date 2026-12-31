@@ -1,9 +1,11 @@
 #include "mxpch.hpp"
 #include <stdexcept>
+#include <thread>
+#include <chrono>
+#include "Mixture/Core/Time.hpp"
 #include <algorithm>
 #include <array>
 #include <exception>
-#include <future>
 #include <iterator>
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
@@ -18,6 +20,35 @@
 
 namespace Mixture::RHI
 {
+    SlotLease::SlotLease(IGraphicsContext& owner) noexcept : m_Owner(&owner)
+    {
+        owner.m_Slot = this;
+    }
+
+    SlotLease::SlotLease(SlotLease&& other) noexcept
+    {
+        *this = std::move(other);
+    }
+
+    SlotLease& SlotLease::operator=(SlotLease&& other) noexcept
+    {
+        if (this != &other)
+        {
+            if (m_Owner)
+                m_Owner->Release();
+            m_Owner = std::exchange(other.m_Owner, nullptr);
+            if (m_Owner)
+                m_Owner->m_Slot = this;
+        }
+        return *this;
+    }
+
+    SlotLease::~SlotLease()
+    {
+        if (m_Owner)
+            m_Owner->Release();
+    }
+
     FrameLease::FrameLease(IGraphicsContext& owner, ITexture& image) noexcept
         : m_Owner(&owner), m_Image(&image)
     {
@@ -71,12 +102,91 @@ namespace Mixture::RHI
             m_State = State::Ended;
     }
 
-    std::optional<FrameLease> IGraphicsContext::Acquire()
+    std::optional<SlotLease> IGraphicsContext::TryAdmit()
     {
-        if (m_Batching || m_List || m_Lease)
-            throw std::logic_error("Cannot acquire during an active frame");
+        if (m_Batching || m_List || m_Lease || m_Slot)
+            throw std::logic_error("Cannot reserve during an active frame");
+        if (!SlotReady())
+            return std::nullopt;
         PrepareSlot();
         m_SlotResources.erase(GetCurrentFrameIndex());
+        return SlotLease(*this);
+    }
+
+    SlotLease IGraphicsContext::WaitForSlot()
+    {
+        Timer timer;
+        for (;;)
+        {
+            if (auto slot = TryAdmit())
+            {
+                m_FrameWaitMs = timer.ElapsedMillis();
+                return std::move(*slot);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    bool IGraphicsContext::CanSubmitUploads()
+    {
+        return !UploadConflict() && (m_Slot || SlotReady());
+    }
+
+    QueueToken IGraphicsContext::SubmitPendingUploads()
+    {
+        if (!CanSubmitUploads())
+            throw std::logic_error("No slot available for upload submission");
+        if (!HasPendingCopies())
+            return {};
+        std::optional<SlotLease> local;
+        if (!m_Slot)
+        {
+            local = TryAdmit();
+            if (!local)
+                throw std::logic_error("Upload slot unavailable");
+        }
+        ConsumeSlot();
+        try
+        {
+            auto token = SubmitCopies();
+            m_Submitted = true;
+            Release();
+            return token;
+        }
+        catch (...)
+        {
+            Release(ReleaseReason::SubmissionFailed);
+            throw;
+        }
+    }
+
+    void IGraphicsContext::BeginOffscreen()
+    {
+        std::optional<SlotLease> local;
+        if (!m_Slot)
+            local.emplace(WaitForSlot());
+        ConsumeSlot();
+    }
+
+    void IGraphicsContext::ConsumeSlot() noexcept
+    {
+        if (m_Slot)
+        {
+            m_Slot->m_Owner = nullptr;
+            m_Slot = nullptr;
+        }
+    }
+
+    std::optional<FrameLease> IGraphicsContext::Acquire()
+    {
+        return Acquire(WaitForSlot());
+    }
+
+    std::optional<FrameLease> IGraphicsContext::Acquire(SlotLease&& slot)
+    {
+        if (m_Slot != &slot)
+            throw std::logic_error("Acquire requires this context's active slot");
+        ConsumeSlot();
         try
         {
             if (auto* image = AcquireImage())
@@ -97,8 +207,7 @@ namespace Mixture::RHI
             throw std::logic_error("Only one command list per frame is supported");
         if (!m_Lease)
         {
-            PrepareSlot();
-            m_SlotResources.erase(GetCurrentFrameIndex());
+            BeginOffscreen();
         }
         Scope<ICommandList> list;
         try
@@ -136,13 +245,14 @@ namespace Mixture::RHI
                 return false;
 
             std::array<RenderStats, MaxWorkers> counters;
-            std::array<std::future<void>, MaxWorkers> jobs;
+            std::array<JobToken, MaxWorkers> jobs;
+            size_t scheduled = 0;
             std::exception_ptr failure;
             try
             {
                 for (size_t lane = 0; lane < count; ++lane)
                 {
-                    jobs[lane] = TaskSystem::SubmitFuture([&, lane]
+                    jobs[lane] = TaskSystem::Submit([&, lane]
                     {
                         group.Record(lane, [&](ICommandList& list)
                         {
@@ -154,7 +264,8 @@ namespace Mixture::RHI
                             record(list, begin, begin + width + (lane < extra));
                             list.End();
                         });
-                    });
+                    }, Priority::Critical);
+                    ++scheduled;
                 }
             }
             catch (...)
@@ -162,23 +273,24 @@ namespace Mixture::RHI
                 // Scheduling itself may fail after earlier workers have started.
                 failure = std::current_exception();
             }
-            for (auto& job : jobs)
+            // Lane-local counters are stack scratch. Drain even after rejection or
+            // exceptions before unwinding the group or invalidating any borrowed data.
+            bool incomplete = false;
+            using Milliseconds = std::chrono::duration<double, std::milli>;
+            for (size_t lane = 0; lane < scheduled; ++lane)
             {
-                if (!job.valid())
-                    continue;
-                try
-                {
-                    job.get();
-                }
-                catch (...)
-                {
-                    if (!failure)
-                        failure = std::current_exception();
-                }
+                const auto result = TaskSystem::Join(jobs[lane]);
+                primary.Stats().RecordJoin(Milliseconds(result.JoinTime).count(),
+                    Milliseconds(result.QueueDelay).count(), sizeof(counters) + sizeof(jobs));
+                if (!failure && result.Error)
+                    failure = result.Error;
+                incomplete |= result.Status != JobStatus::Completed;
             }
             if (failure)
                 std::rethrow_exception(failure);
 
+            if (incomplete)
+                throw std::runtime_error("Recording job rejected or cancelled");
             group.Append();
             for (size_t lane = 0; lane < count; ++lane)
                 primary.Stats().MergeRecording(counters[lane]);
@@ -227,10 +339,11 @@ namespace Mixture::RHI
         }
     }
 
-    Vector<QueueToken> IGraphicsContext::Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained)
+    Vector<QueueToken> IGraphicsContext::Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained,
+                                               bool presenting)
     {
-        if (m_List || m_Lease || m_Batching)
-            throw std::logic_error("Offscreen batches require an idle recording context");
+        if (m_List || HasLease() != presenting || m_Batching || m_Submitted)
+            throw std::logic_error("Invalid batch recording or drawable lease state");
         if (batches.empty())
             return {};
         const auto queues = Queues();
@@ -248,7 +361,11 @@ namespace Mixture::RHI
 
         Vector<QueueToken> accepted;
         accepted.reserve(batches.size());
-        PrepareSlot();
+        if (!presenting)
+            BeginOffscreen();
+        else if (std::ranges::none_of(batches, [&](const auto& batch) { return batch.PhysicalQueue == queues.Graphics; }))
+            throw std::logic_error("Presentation requires a graphics batch");
+        m_SubmissionMs = 0;
         m_Batching = true;
         try
         {
@@ -271,7 +388,10 @@ namespace Mixture::RHI
             Release();
             throw;
         }
-        Release();
+        if (!presenting)
+            Release();
+        else
+            m_Batching = false;
         return accepted;
     }
 
@@ -304,6 +424,7 @@ namespace Mixture::RHI
             m_List->m_State = ICommandList::State::Retired;
             m_List = nullptr;
         }
+        ConsumeSlot();
         ReleaseFrame(reason == ReleaseReason::Presented);
         m_Batching = false;
         if (m_Lease)

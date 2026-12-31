@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mixture/Core/FrameClock.hpp"
+
 /**
  * @file Application.hpp
  * @brief Defines the Application class and entry point.
@@ -17,6 +19,7 @@
 
 #include <stdexcept>
 #include <optional>
+#include <chrono>
 
 int Entrypoint(int argc, char** argv);
 
@@ -57,6 +60,8 @@ namespace Mixture
 		bool EnableImGui = false;
 
 		ApplicationCommandLineArgs Args = ApplicationCommandLineArgs();
+        /** Per-boundary candidate limit. Zero pauses publication while polling completions. */
+        size_t PublicationLimit = 8;
 	};
 
 	/**
@@ -67,6 +72,10 @@ namespace Mixture
 	class Application
 	{
 	public:
+        /** Application-thread simulation controls. UI timing remains independent. */
+        FrameClock& SimulationClock() { return m_Clock; }
+        float PresentationAlpha() const { return m_Alpha; }
+
 		OPAL_NON_COPIABLE(Application);
 
 		/**
@@ -197,6 +206,11 @@ namespace Mixture
 
 		mutable RenderStats m_Stats;
 		bool m_Running = true;
+        mutable FrameClock m_Clock;
+        mutable TickInput m_Input;
+        mutable std::optional<std::chrono::steady_clock::time_point> m_OldestInput;
+        mutable float m_Alpha = 0;
+		// Release layer-owned worlds before shutting down TaskSystem.
 		LayerStack m_LayerStack;
 
 		Scope<Window> m_Window;

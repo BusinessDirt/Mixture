@@ -36,6 +36,11 @@ namespace Mixture
 		 */
 		void BeginFrame(std::optional<uint32_t> completedSlot, Vector<Ref<void>> retained = {});
 
+        /** Return an unpinned region for the completed slot, or null for pooled fallback. */
+        Ref<RHI::IGraphicsDevice::ColorRegion> GetColorRegion(const RHI::TextureDesc& desc, size_t count);
+
+        bool SupportsColorImageReuse() const { return m_Device.SupportsColorImageReuse(); }
+
         /** Like BeginFrame, but a second graph in the same recording must
          * not reuse allocations pinned by the first graph.
          */
@@ -121,6 +126,7 @@ namespace Mixture
 		bool m_FrameActive = false;
         bool m_RequireUnpinned = false;
 
+        std::unordered_map<TextureKey, Vector<CacheEntry<RHI::IGraphicsDevice::ColorRegion>>, TextureKeyHash> m_Regions;
 		std::unordered_map<TextureKey, Vector<CacheEntry<RHI::ITexture>>, TextureKeyHash> m_TextureCache;
 		std::unordered_map<BufferKey, Vector<CacheEntry<RHI::IBuffer>>, BufferKeyHash> m_BufferCache;
 	};

@@ -1,3 +1,8 @@
+#include "Mixture/Assets/AssetManager.hpp"
+#include "Mixture/Assets/Textures/TextureAsset.hpp"
+#include "RuntimeFixtures.hpp"
+#include <filesystem>
+#include <fstream>
 #include "Mixture/Render/RHI/MaterialTable.hpp"
 #include <gtest/gtest.h>
 #include "Mixture/Render/SceneRenderer.hpp"
@@ -7,6 +12,49 @@
 
 namespace Mixture::Tests
 {
+    TEST(SceneRendererTests, LatestCameraLookDoesNotChangeSimulation)
+    {
+        Scene scene;
+        auto camera = scene.CreateEntity();
+        camera.AddComponent<CameraComponent>();
+        scene.OnUpdate(1.0f / 60);
+        auto& pose = camera.GetComponent<TransformComponent>();
+        pose.Position.x = 8;
+        pose.Rotation = glm::angleAxis(0.5f, glm::vec3(0, 1, 0));
+        const auto sampled = scene.Freeze(0.25f);
+        const auto current = SceneView::Extract(scene, 1);
+        EXPECT_FLOAT_EQ(sampled.Camera.Position.x, 2);
+        EXPECT_EQ(sampled.Camera.ViewProjection[0], current.Camera.ViewProjection[0]);
+        EXPECT_FLOAT_EQ(pose.Position.x, 8);
+    }
+
+    TEST(SceneRendererTests, FrozenRevision)
+    {
+        Scene scene;
+        auto entity = scene.CreateEntity();
+        entity.AddComponent<MeshRendererComponent>();
+        auto view = SceneView::Extract(scene, 1);
+        scene.DestroyEntity(entity);
+        ASSERT_EQ(view.Draws.size(), 1u);
+        EXPECT_EQ(view.Draws.front().Bindings.Texture, Material::DefaultTexture());
+    }
+
+    TEST(SceneRendererTests, Teleport)
+    {
+        Scene scene;
+        auto entity = scene.CreateEntity();
+        entity.AddComponent<MeshRendererComponent>();
+        auto& world = scene.GetFlecsWorld();
+        world.system<TransformComponent>().each([](TransformComponent& t) { t.Position.x += 2; });
+        scene.OnUpdate(1.0f / 60);
+        const auto frozen = scene.Freeze(0.5f);
+        ASSERT_EQ(frozen.Draws.size(), 1u);
+        EXPECT_FLOAT_EQ(frozen.Draws.front().Model[3].x, 1);
+        scene.Teleport(entity, TransformComponent(glm::vec3(42)));
+        EXPECT_FLOAT_EQ(scene.Freeze(0).Draws.at(0).Model[3].x, 42);
+        EXPECT_FLOAT_EQ(frozen.Draws.front().Model[3].x, 1);
+    }
+
 	TEST(SceneRendererTests, SnapshotSurvivesSceneEditsAndSkipsDisabledMeshes)
 	{
 		Scene scene;
@@ -30,6 +78,66 @@ namespace Mixture::Tests
 
 namespace Mixture::Tests
 {
+    TEST(SceneRendererTests, FrozenTextureSurvivesReload)
+    {
+        struct Image final : RHI::ITexture
+        {
+            uint32_t GetWidth() const override { return 1; }
+            uint32_t GetHeight() const override { return 1; }
+            RHI::Format GetFormat() const override { return RHI::Format::R8G8B8A8_UNORM; }
+            std::string_view GetDebugName() const override { return "Albedo"; }
+        };
+        struct Fixture
+        {
+            AssetManager& Manager = AssetManager::Get();
+            std::filesystem::path Root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+            ~Fixture()
+            {
+                Manager.Shutdown();
+                std::filesystem::remove_all(Root);
+            }
+        } fixture;
+        auto& assets = fixture.Manager;
+        assets.Init();
+        assets.SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
+        const auto shader = fixture.Root / "Shader/test.slang";
+        const auto material = fixture.Root / "Material/surface";
+        const auto texture = fixture.Root / "Texture/image.ppm";
+        for (const auto& path : {shader, material, texture})
+            std::filesystem::create_directories(path.parent_path());
+        std::ofstream(shader) << R"(struct Data { float4 color; float metallic; float roughness; float2 tiling; };
+            [[vk::binding(0, 1)]] ConstantBuffer<Data> u_Material;
+            [shader("fragment")] float4 main() : SV_Target { return float4(u_Material.roughness); })";
+        std::ofstream(material) << RuntimeFixtures::Surface;
+        std::ofstream(texture, std::ios::binary) << "P6\n1 1\n255\nabc";
+        ASSERT_TRUE(AssetSerializer::WriteMetadata({101, AssetType::Shader, shader}));
+        ASSERT_TRUE(AssetSerializer::WriteMetadata({102, AssetType::Texture, texture}));
+        ASSERT_TRUE(AssetSerializer::WriteMetadata({103, AssetType::Material, material}));
+        assets.SetAssetRoot(fixture.Root);
+        assets.SetUploader(AssetType::Texture, [](const Ref<IAsset>& asset)
+        {
+            std::static_pointer_cast<TextureAsset>(asset)->Texture = CreateRef<Image>();
+            return [] {};
+        });
+        auto demand = assets.RequestAsset(103);
+        assets.WaitForIdle();
+        auto surface = assets.GetResource<Material>(assets.GetAsset(AssetType::Material, "surface"));
+        ASSERT_TRUE(surface);
+        Scene scene;
+        auto entity = scene.CreateEntity();
+        entity.AddComponent<MeshRendererComponent>();
+        entity.GetComponent<MeshRendererComponent>().MaterialAsset = surface;
+        const auto old = SceneView::Extract(scene, 1);
+        auto original = surface->Bindings().Texture->Texture;
+        ASSERT_TRUE(original);
+        ASSERT_TRUE(assets.ReloadAsset(102));
+        assets.WaitForIdle();
+        const auto current = SceneView::Extract(scene, 1);
+        EXPECT_NE(original, surface->Bindings().Texture->Texture);
+        EXPECT_EQ(old.Draws.at(0).AlbedoMaps.Selected(), original.get());
+        EXPECT_EQ(current.Draws.at(0).AlbedoMaps.Selected(), surface->Bindings().Texture->Texture.get());
+    }
+
     TEST(SceneRendererTests, PinnedMaterial)
     {
         struct Image final : RHI::ITexture

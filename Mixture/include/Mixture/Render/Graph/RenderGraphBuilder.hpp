@@ -32,9 +32,20 @@ namespace Mixture
 		 */
 		RGResourceHandle Read(RGResourceHandle handle);
 
+        /** Declare a write during setup. The returned identity expires at graph Clear(). */
+        ResourceVersion WriteVersion(RGResourceHandle handle, UseRange range = {});
+        /** Read a particular write. Compile rejects uncovered ranges, conflicting live
+         * overwrites and mixing this read with another use of the same handle in this pass. */
+        void ReadVersion(ResourceVersion version, UseRange range = {});
+        /** Retain this pass as an externally observable result during compilation. */
+        void SetRoot(RGRoot root) { m_PassNode.Root = root; }
+
         /** Declare a frame-local read of an immutable, already shader-readable
          * graphics texture. Its owner must be retained by the calling pass. */
         void ReadSampled(RHI::ITexture& texture);
+
+        /** Retain the sampled allocation and resolve its last submitted state at execution. */
+        void ReadSampled(const Ref<RHI::ITexture>& texture);
 
         /** Opt in to worker execution for the graphics frame path. Capture only
          * immutable inputs, declare all resource uses and never submit or touch UI.

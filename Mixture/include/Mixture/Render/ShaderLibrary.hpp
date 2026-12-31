@@ -10,11 +10,14 @@
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Util/Util.hpp"
 
+#include <functional>
 #include <unordered_map>
 
 namespace Mixture
 {
-	// The Key
+	class ShaderAsset;
+
+    // The Key
 	struct ShaderCacheKey
 	{
 		UUID AssetID;
@@ -44,7 +47,10 @@ namespace Mixture
 	class ShaderLibrary
 	{
 	public:
-		static void Init(RHI::IGraphicsDevice& device);
+		/** CPU-only check for the v1 surface ABI across compiled variants. */
+        static bool SupportsSurface(const ShaderAsset& asset);
+
+        static void Init(RHI::IGraphicsDevice& device);
 		static void Shutdown();
 
 		/** @brief Returns whether the library is bound to a graphics device. */
@@ -70,9 +76,11 @@ namespace Mixture
 		 */
 		static void Clear();
 
-	private:
+    private:
+        friend class AssetManager;
+        // Prepared and applied in one publication boundary. No intervening pipeline creation.
 		static RHI::IGraphicsDevice* s_Device;
-		static AssetManager::CommitUpload Prepare(const Ref<IAsset>& candidate);
+		static std::function<uint64_t()> Prepare(const Ref<IAsset>& candidate);
 		static std::unordered_map<ShaderCacheKey, Ref<RHI::IShader>, ShaderCacheKeyHash> s_Cache;
 		static std::unordered_map<UUID, uint64_t> s_Versions;
 		static std::mutex s_Mutex;

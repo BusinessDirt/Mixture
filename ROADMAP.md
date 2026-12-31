@@ -58,6 +58,20 @@ On an Apple M2 with Xcode 26 and Apple Clang 17, Release Tests and Editor built.
 - [ ] **B1 — Asset browser.** Start alongside A2 using the registry. Browse folders, filter by name/type and show import failures without loading every asset. Refresh incrementally on external changes.
 - [ ] **B2 — Editing.** After B1 and A3, add bounded thumbnail caching, typed drag-and-drop and undoable assignment. Move files with their sidecars and warn before deleting referenced assets. Verify persistence with A4.
 
+### Runtime streaming
+
+Follow the [runtime pipeline design](docs/superpowers/specs/2026-12-30-runtime-pipeline-design.md). Complete Phase 1 (frame loop and frame retirement) and Phase 2 (render graph and resource handoffs) before Phase 3 (asset streaming). Build continuous streaming first. Reserve the large-world API in Phase 3 so callers can adopt finer residency without changing asset identity or frame scheduling.
+
+- [ ] **S1 — Continuous streaming.** After A1–A3, prioritize whole assets by visibility and distance. Bound decoded bytes, staging space, uploads per frame and GPU residency. Keep a fallback or the last good version available during loading and reload. Test eviction with delayed GPU completion and verify that background requests never block frame submission.
+- [x] **S2 — Large-world API placeholders.** Ship with S1. Document request, cancellation, capability and residency queries, including thread ownership and completion semantics. Allow a UUID plus a whole asset, texture mip range or mesh LOD as the target. Distinguish desired from resident detail. Accept priorities from external spatial or predictive providers. Until partial residency is supported, report it explicitly and allow callers to opt into whole-asset fallback. Test both paths with a mock provider.
+- [ ] **S3 — Large-world streaming.** After S2 and A4, add spatial demand, predictive prefetch and independently readable mip and LOD data. Exercise rapid camera reversals under fixed CPU and GPU budgets. Verify obsolete requests cannot replace newer data, in-flight resources survive eviction and existing whole-asset callers work unchanged. Reuse the frame loop and render graph contracts.
+
+**S1 evidence, 31 December 2026.** Runtime fixtures support whole meshes and materials. CameraReversalDuringShaderReload replayed demand 71 → 72 → 73 → 72 → 71 under a 2,354-byte resident payload limit and separate 64 MiB pending budget. Initial combined shader and mesh drain took 26.768 ms in one run. PinnedEviction, StaleUpload and native TransferRead passed. Keep S1 open until A1–A3 asset authoring and import checks are complete.
+
+**S2 evidence.** [ResidencyManager](Mixture/include/Mixture/Assets/ResidencyManager.hpp) exposes range and LOD requests. SharedDemand, MockSpatialProvider and Detach covered cancellation, unsupported detail, explicit whole-asset fallback and subscription lifetime. S3 remains future work.
+
+See the [macOS runtime checks](Tests/Benchmarks/runtime-pipeline.md) for timing, limitations and hardware coverage.
+
 ## 3. Independent runtime features
 
 - [ ] **Controllers.** Assume gamepads. Add device discovery, connect/disconnect events, normalized axes, dead zones and action bindings alongside keyboard and mouse. Simulate disconnect while moving and verify no stuck action or input leakage while editing text.

@@ -1,5 +1,5 @@
 #include "mxpch.hpp"
-#include <cstdlib>
+#include "Mixture/Render/Graph/TransientPlan.hpp"
 #include "Mixture/Render/Graph/RenderGraph.hpp"
 #include "Mixture/Render/Graph/ResourceHistory.hpp"
 #include "Mixture/Render/RenderStats.hpp"
@@ -13,8 +13,6 @@
 #include <memory_resource>
 #include <filesystem>
 #include <fstream>
-#include <queue>
-#include <unordered_map>
 #include <unordered_set>
 #include <stdexcept>
 #include <string_view>
@@ -168,217 +166,6 @@ namespace Mixture
 		};
 	} // namespace
 
-	void RenderGraphAlgorithms::CullPasses(Vector<RGPassNode>& passes, const Vector<RGResourceNode>& resources)
-	{
-		std::unordered_set<RGResourceHandle::IDType> requiredResources;
-		Vector<bool> livePasses(passes.size(), false);
-
-		auto isImported = [&](RGResourceHandle handle) -> bool
-		{
-			if (!handle.IsValid() || handle.ID >= resources.size())
-				return false;
-			const RGResourceType type = resources[handle.ID].Type;
-			return type == RGResourceType::ImportedTexture || type == RGResourceType::ImportedBuffer;
-		};
-
-		auto isRequired = [&](RGResourceHandle handle) -> bool
-		{
-			return handle.IsValid() && requiredResources.contains(handle.ID);
-		};
-
-		for (size_t passIndex = passes.size(); passIndex-- > 0;)
-		{
-			const auto& pass = passes[passIndex];
-			const bool hasWrites = !pass.Writes.empty() || !pass.BufferWrites.empty();
-
-			bool writesImportedResource = false;
-			bool producesRequiredResource = false;
-
-			for (const auto& write : pass.Writes)
-			{
-				writesImportedResource |= isImported(write.Handle);
-				producesRequiredResource |= isRequired(write.Handle);
-			}
-			for (const auto handle : pass.BufferWrites)
-			{
-				writesImportedResource |= isImported(handle);
-				producesRequiredResource |= isRequired(handle);
-			}
-
-			const bool isLive = pass.HasSideEffects || !hasWrites ||
-								writesImportedResource || producesRequiredResource;
-			if (!isLive)
-				continue;
-
-			livePasses[passIndex] = true;
-
-			// The latest live writer satisfies the downstream requirement.
-			for (const auto& write : pass.Writes)
-			{
-				requiredResources.erase(write.Handle.ID);
-				if (write.LoadOp == RHI::LoadOp::Load)
-				{
-					requiredResources.insert(write.Handle.ID);
-				}
-			}
-			for (const auto handle : pass.BufferWrites)
-			{
-				requiredResources.erase(handle.ID);
-			}
-
-			for (const auto handle : pass.Reads)
-			{
-				if (handle.IsValid())
-					requiredResources.insert(handle.ID);
-			}
-		}
-
-		Vector<RGPassNode> culledPasses;
-		culledPasses.reserve(passes.size());
-		for (size_t passIndex = 0; passIndex < passes.size(); ++passIndex)
-		{
-			if (livePasses[passIndex])
-			{
-				culledPasses.push_back(std::move(passes[passIndex]));
-			}
-		}
-		passes = std::move(culledPasses);
-	}
-
-	auto RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions) -> bool
-	{
-		const size_t passCount = passes.size();
-        if (submissions)
-        {
-            submissions->Batches.clear();
-            submissions->Batches.resize(passCount);
-        }
-		if (passCount < 2)
-			return true;
-
-		Vector<Vector<size_t>> adjacencyList(passCount);
-		Vector<std::unordered_set<size_t>> adjacencySets(passCount);
-		Vector<size_t> inDegree(passCount, 0);
-
-		std::unordered_map<RGResourceHandle::IDType, size_t> lastWriters;
-		std::unordered_map<RGResourceHandle::IDType, Vector<size_t>> readersSinceLastWrite;
-
-		auto addDependency = [&](size_t before, size_t after) -> void
-		{
-			if (before == after)
-				return;
-
-			if (adjacencySets[before].insert(after).second)
-			{
-				adjacencyList[before].push_back(after);
-				++inDegree[after];
-			}
-		};
-
-		auto registerRead = [&](RGResourceHandle handle, size_t passIndex) -> void
-		{
-			const auto writer = lastWriters.find(handle.ID);
-			if (writer != lastWriters.end())
-			{
-				// Read-after-write (RAW).
-				addDependency(writer->second, passIndex);
-			}
-
-			auto& readers = readersSinceLastWrite[handle.ID];
-			if (std::ranges::find(readers, passIndex) == readers.end())
-			{
-				readers.push_back(passIndex);
-			}
-		};
-
-		auto registerWrite = [&](RGResourceHandle handle, size_t passIndex) -> void
-		{
-			const auto writer = lastWriters.find(handle.ID);
-			if (writer != lastWriters.end())
-			{
-				// Write-after-write (WAW).
-				addDependency(writer->second, passIndex);
-			}
-
-			auto& readers = readersSinceLastWrite[handle.ID];
-			for (const size_t reader : readers)
-			{
-				// Write-after-read (WAR).
-				addDependency(reader, passIndex);
-			}
-			readers.clear();
-
-			lastWriters[handle.ID] = passIndex;
-		};
-
-		for (size_t passIndex = 0; passIndex < passCount; ++passIndex)
-		{
-			const auto& pass = passes[passIndex];
-
-			for (const auto handle : pass.Reads)
-			{
-				registerRead(handle, passIndex);
-			}
-			for (const auto& write : pass.Writes)
-			{
-				registerWrite(write.Handle, passIndex);
-			}
-			for (const auto handle : pass.BufferWrites)
-			{
-				registerWrite(handle, passIndex);
-			}
-		}
-
-		// Always choose the earliest declared ready pass. This keeps independent
-		// passes stable while still honoring every resource dependency.
-		std::priority_queue<size_t, Vector<size_t>, std::greater<>> readyPasses;
-		for (size_t passIndex = 0; passIndex < passCount; ++passIndex)
-		{
-			if (inDegree[passIndex] == 0)
-				readyPasses.push(passIndex);
-		}
-
-		Vector<size_t> sortedIndices;
-		sortedIndices.reserve(passCount);
-
-		while (!readyPasses.empty())
-		{
-			const size_t passIndex = readyPasses.top();
-			readyPasses.pop();
-			sortedIndices.push_back(passIndex);
-
-			for (const size_t dependentPass : adjacencyList[passIndex])
-			{
-				if (--inDegree[dependentPass] == 0)
-				{
-					readyPasses.push(dependentPass);
-				}
-			}
-		}
-
-		if (sortedIndices.size() != passCount)
-			return false;
-
-        if (submissions)
-        {
-            Vector<size_t> batchIndex(passCount);
-            for (size_t i = 0; i < passCount; ++i)
-                batchIndex[sortedIndices[i]] = i;
-            for (const auto producer : sortedIndices)
-                for (const auto consumer : adjacencyList[producer])
-                    submissions->Batches[batchIndex[consumer]].Predecessors.push_back(batchIndex[producer]);
-        }
-
-		Vector<RGPassNode> sortedPasses;
-		sortedPasses.reserve(passCount);
-		for (const size_t passIndex : sortedIndices)
-		{
-			sortedPasses.push_back(std::move(passes[passIndex]));
-		}
-		passes = std::move(sortedPasses);
-		return true;
-	}
-
 	void RenderGraphAlgorithms::CalculateResourceLifetimes(
 		const Vector<RGPassNode>& passes,
 		Vector<RGResourceNode>& resources)
@@ -415,7 +202,7 @@ namespace Mixture
 	void RenderGraph::Clear()
 	{
 		m_ReusedPlan = false;
-		m_PassAllocator.Reset();
+        m_Plan.Plan.reset();
 		m_FrameResources.clear();
         m_Imports.clear();
 		m_Plan.Passes.clear();
@@ -425,204 +212,112 @@ namespace Mixture
 		m_Plan.Releases.clear();
         m_Plan.Submissions.Batches.clear();
 		m_Registry.Clear();
+        // No GPU-visible storage lives here. Execute joins readers and pins resources separately.
+        m_PassAllocator.TryReset(true, {});
 		// Note: m_Cache is NOT cleared here, to support persistence across frames.
 	}
 
-	void RenderGraph::Compile(QueueMapping queues)
-	{
-		static const bool disableReuse = std::getenv("MIXTURE_DISABLE_PLAN_REUSE") != nullptr;
-		if (disableReuse)
-		{
-			m_Plan.Compile(queues);
-			return;
-		}
-		// Compare exact, length-prefixed compiler inputs. Render targets,
-		// clear values and execution closures come from this frame.
-		m_Key.clear();
-		auto append = [this](auto value) -> void
-		{ m_Key.push_back(static_cast<uint64_t>(value)); };
-		append(queues.Graphics);
-        append(queues.Compute);
-        append(queues.Transfer);
-        append(m_Plan.Resources.size());
-		for (const auto& node : m_Plan.Resources)
-		{
-			append(node.Handle.ID);
-			append(node.Type);
-			append(node.TextureDesc.Width);
-			append(node.TextureDesc.Height);
-			append(node.TextureDesc.PixelFormat);
-			append(node.TextureDesc.InitialState);
-			append(node.TextureDesc.Usage);
-			append(node.TextureDesc.Samples);
-			append(node.BufferDesc.Size);
-			append(node.BufferDesc.Usage);
-		}
+    void RenderGraph::Compile(QueueMapping queues, uint64_t capabilityEpoch)
+    {
+        m_Timings = {};
+        if (!m_Plan.Passes.empty() || !m_Plan.Resources.empty())
+            m_Timings.Declaration = m_DeclarationTimer.ElapsedMillis();
+        m_Plan = m_Plans.Resolve(m_Plan, queues, capabilityEpoch, m_Timings, m_ReusedPlan);
+    }
 
-		auto& passes = m_Plan.Passes;
-		append(passes.size());
-		for (size_t i = 0; i < passes.size(); ++i)
-		{
-			auto& pass = passes[i];
-			pass.RecordingIndex = i;
-			append(pass.HasSideEffects);
-            append(pass.Queue);
-            append(pass.ExplicitUses.size());
-            for (const auto& use : pass.ExplicitUses)
-            {
-                append(use.Resource.ID);
-                append(use.Stages);
-                append(use.Access);
-                append(use.State);
-            }
-			append(pass.Reads.size());
-			for (auto handle : pass.Reads)
-				append(handle.ID);
-			append(pass.Writes.size());
-			for (const auto& write : pass.Writes)
-			{
-				append(write.Handle.ID);
-				append(write.Resolve.ID);
-				append(write.ResolveOnly);
-				append(write.LoadOp);
-				append(write.StoreOp);
-			}
-			append(pass.BufferWrites.size());
-			for (auto handle : pass.BufferWrites)
-				append(handle.ID);
-		}
-
-		m_ReusedPlan = m_Key == m_Layout.Key;
-		if (!m_ReusedPlan)
-		{
-			m_Plan.Compile(queues);
-			CompiledLayout next;
-			next.Key = m_Key;
-			for (const auto& pass : passes)
-				next.Passes.push_back({.RecordingIndex = pass.RecordingIndex, .Barriers = pass.Barriers});
-			for (const auto& node : m_Plan.Resources)
-				next.Lifetimes.emplace_back(node.FirstPassIndex, node.LastPassIndex);
-			next.Releases = m_Plan.Releases;
-            next.Submissions = m_Plan.Submissions;
-			m_Layout = std::move(next);
-			return;
-		}
-
-		Vector<RGPassNode> ordered;
-		ordered.reserve(m_Layout.Passes.size());
-		for (const auto& pass : m_Layout.Passes)
-		{
-			auto& current = ordered.emplace_back(std::move(passes[pass.RecordingIndex]));
-			current.Barriers = pass.Barriers;
-		}
-		passes.swap(ordered);
-		for (size_t i = 0; i < m_Plan.Resources.size(); ++i)
-		{
-			auto& node = m_Plan.Resources[i];
-			node.FirstPassIndex = m_Layout.Lifetimes[i].first;
-			node.LastPassIndex = m_Layout.Lifetimes[i].second;
-		}
-		m_Plan.Releases = m_Layout.Releases;
-        m_Plan.Submissions = m_Layout.Submissions;
-	}
-
-	void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
-	{
-		if (!context)
+    void RenderGraph::Execute(RHI::ICommandList* cmdList, RHI::IGraphicsContext* context)
+    {
+        if (!context)
             throw std::invalid_argument("RenderGraph::Execute requires a graphics context");
-        if (!m_Imports.empty())
-            throw std::logic_error("Persistent imports require ExecuteBatches");
-		if (m_Plan.Releases.size() != m_Plan.Passes.size() || m_Plan.Submissions.Batches.size() != m_Plan.Passes.size())
-			throw std::logic_error("Compile the render graph before execution");
-		for (const auto& pass : m_Plan.Passes)
-        {
-            const bool needsNativeBatch = std::any_of(pass.ExplicitUses.begin(), pass.ExplicitUses.end(), [](const RGUsage& use)
-            {
-                return use.Stages == RGStage::Transfer || (use.Stages | RGStage::Compute) == use.Stages;
-            });
-            if (pass.Queue != QueueKind::Graphics || needsNativeBatch)
-                throw std::logic_error("Use ExecuteBatches for explicit queue pass " + pass.Name);
-        }
-        auto& stats = cmdList ? cmdList->Stats() : RenderStats::Get();
-        stats.ResetGraphStats();
-        m_Cache.BeginRecording(context->CompletedFrameSlot());
+        ExecuteFrame(m_Plan, *context, Execution::Borrowed, cmdList, nullptr);
+    }
+
+    Vector<Ref<void>> RenderGraph::Realize(RHI::IGraphicsContext& context, bool pooled)
+    {
+        if (pooled)
+            m_Cache.BeginRecording(context.CompletedFrameSlot());
         // The graph and its allocation cache can be destroyed before submission.
         // Keep recording pins separate from the graph's reusable input list.
         auto pins = m_FrameResources;
 
-		// Realize Resources (Allocation Phase)
-		for (const auto& node : m_Plan.Resources)
-		{
-			if (node.FirstPassIndex < 0)
-				continue;
-
-			if (node.Type == RGResourceType::ImportedTexture)
-			{
-				m_Registry.ImportTexture(node.Handle, node.ExternalTexture);
-			}
-			else if (node.Type == RGResourceType::ImportedBuffer)
-			{
-				m_Registry.ImportBuffer(node.Handle, node.ExternalBuffer);
-			}
-			else if (node.Type == RGResourceType::Texture)
-			{
-				// Get from Cache
-				auto texture = m_Cache.GetOrCreateTexture(node.TextureDesc);
-				m_Registry.RegisterTexture(node.Handle, texture.get());
-                pins.push_back(std::move(texture));
-			}
-			else if (node.Type == RGResourceType::Buffer)
-			{
-				// Get from Cache
-				auto buffer = m_Cache.GetOrCreateBuffer(node.BufferDesc);
-				m_Registry.RegisterBuffer(node.Handle, buffer.get());
-                pins.push_back(std::move(buffer));
-			}
-		}
-
-        if (cmdList)
-            context->RetainRecording(*cmdList, std::move(pins));
-
-        // Resource realization and registry changes stay on the application thread.
-        // A worker range sees the same frozen mapping until all its workers join.
-        for (size_t first = 0; first < m_Plan.Passes.size();)
+        m_Activations.clear();
+        Vector<Ref<RHI::ITexture>> regions;
+        if (pooled && m_ReuseColorImages && m_Cache.SupportsColorImageReuse())
         {
-            const size_t end = m_ParallelRecording && cmdList ? IndependentEnd(first) : first + 1;
-            bool parallel = false;
-            if (end - first > 1)
+            const auto plan = PlanRegions(*m_Plan.Plan, {true});
+            m_Activations.resize(m_Plan.Resources.size());
+            regions.resize(m_Plan.Resources.size());
+            Vector<size_t> group(regions.size(), SIZE_MAX);
+            Vector<Vector<RGResourceHandle>> occupants;
+            for (const auto& [previous, next] : plan.Aliases)
             {
-                try
+                if (group[previous.ID] == SIZE_MAX)
                 {
-                    parallel = context->RecordParallel(*cmdList, end - first,
-                        [this, first](RHI::ICommandList& worker, size_t from, size_t to)
-                        {
-                            for (size_t i = first + from; i < first + to; ++i)
-                            {
-                                const auto& pass = m_Plan.Passes[i];
-                                worker.Stats().RecordRenderPass();
-                                RecordBarriers(&worker, pass.Barriers);
-                                RecordPass(pass, &worker);
-                            }
-                        });
+                    group[previous.ID] = occupants.size();
+                    occupants.push_back({previous});
                 }
-                catch (...)
-                {
-                    Clear();
-                    throw;
-                }
+                group[next.ID] = group[previous.ID];
+                occupants[group[next.ID]].push_back(next);
             }
-            for (; first < end; ++first)
+            for (const auto& handles : occupants)
             {
-                if (!parallel)
+                const auto& desc = m_Plan.Resources[handles.front().ID].TextureDesc;
+                auto region = m_Cache.GetColorRegion(desc, handles.size());
+                if (!region)
+                    continue;
+                for (size_t index = 0; index < handles.size(); ++index)
                 {
-                    const auto& pass = m_Plan.Passes[first];
-                    stats.RecordRenderPass();
-                    RecordBarriers(cmdList, pass.Barriers);
-                    RecordPass(pass, cmdList);
+                    const auto id = handles[index].ID;
+                    // Every recording pin owns the entire region, including sibling images.
+                    regions[id] = Ref<RHI::ITexture>(region, region->Images.at(index).get());
+                    m_Activations[id] = index != 0;
                 }
-                ReleaseTransientHandles(first);
             }
         }
+        // Realize Resources (Allocation Phase)
+        for (const auto& node : m_Plan.Resources)
+        {
+            if (node.FirstPassIndex < 0)
+                continue;
+
+            if (node.Type == RGResourceType::ImportedTexture)
+            {
+                m_Registry.ImportTexture(node.Handle, node.ExternalTexture);
+            }
+            else if (node.Type == RGResourceType::ImportedBuffer)
+            {
+                m_Registry.ImportBuffer(node.Handle, node.ExternalBuffer);
+            }
+            else if (node.Type == RGResourceType::Texture)
+            {
+                auto texture = !regions.empty() && regions[node.Handle.ID] ? regions[node.Handle.ID] :
+                    pooled ? m_Cache.GetOrCreateTexture(node.TextureDesc) :
+                    context.GetDevice().CreateTexture(node.TextureDesc);
+                if (!texture)
+                    throw std::runtime_error("Cannot allocate graph texture " + node.Name);
+                m_Registry.RegisterTexture(node.Handle, texture.get());
+                pins.push_back(std::move(texture));
+            }
+            else if (node.Type == RGResourceType::Buffer)
+            {
+                auto buffer = pooled ? m_Cache.GetOrCreateBuffer(node.BufferDesc) :
+                    context.GetDevice().CreateBuffer(node.BufferDesc);
+                if (!buffer)
+                    throw std::runtime_error("Cannot allocate graph buffer " + node.Name);
+                m_Registry.RegisterBuffer(node.Handle, buffer.get());
+                pins.push_back(std::move(buffer));
+            }
+        }
+
+        return pins;
+    }
+
+    void RenderGraph::RecordOne(size_t index, RHI::ICommandList* list, std::span<const RGBarrier> incoming) const
+    {
+        (list ? list->Stats() : RenderStats::Get()).RecordRenderPass();
+        RecordBarriers(list, incoming);
+        RecordPass(m_Plan.Passes[index], list);
+        RecordBarriers(list, m_Plan.Submissions.Batches[index].Releases, true);
     }
 
     size_t RenderGraph::IndependentEnd(size_t first) const
@@ -746,72 +441,220 @@ namespace Mixture
         {
             const auto type = m_Plan.Resources.at(barrier.Resource.ID).Type;
             const bool texture = type == RGResourceType::Texture || type == RGResourceType::ImportedTexture;
+            // Each placed image starts undefined after the alias memory dependency.
+            const bool activate = !m_Activations.empty() && m_Activations[barrier.Resource.ID] &&
+                                  barrier.SourceStages == RGStage::None;
             resolved.push_back({texture ? nullptr : m_Registry.GetBuffer(barrier.Resource),
                                 texture ? m_Registry.GetTexture(barrier.Resource) : nullptr,
-                                barrier.Before, barrier.After, barrier.SourceStages, barrier.DestinationStages,
-                                barrier.SourceQueue, barrier.DestinationQueue, release});
+                                barrier.Before, barrier.After,
+                                barrier.SourceStages, barrier.DestinationStages,
+                                barrier.SourceQueue, barrier.DestinationQueue, release, barrier.Range.Offset, barrier.Range.Count, activate});
         }
         list->Barriers(resolved);
     }
 
     Vector<RHI::QueueToken> RenderGraph::ExecuteBatches(RHI::IGraphicsContext& context)
     {
-        const auto& batches = m_Plan.Submissions.Batches;
-        if (batches.size() != m_Plan.Passes.size() || batches.size() != m_Plan.Releases.size())
+        return ExecuteFrame(m_Plan, context, Execution::Offscreen, nullptr, nullptr).Tokens;
+    }
+
+    SubmissionReceipt RenderGraph::ExecuteFrame(RHI::IGraphicsContext& context, RenderStats* stats)
+    {
+        return ExecuteFrame(m_Plan, context, Execution::Frame, nullptr, stats);
+    }
+
+    SubmissionReceipt RenderGraph::ExecuteFrame(GraphPlanCache::RenderGraphInstance& instance,
+        RHI::IGraphicsContext& context, Execution mode, RHI::ICommandList* borrowed, RenderStats* counters)
+    {
+        Timer timer;
+        SubmissionReceipt receipt;
+        const auto& batches = instance.Submissions.Batches;
+        if (batches.size() != instance.Passes.size() || batches.size() != instance.Releases.size())
             throw std::logic_error("Compile before submitting batches");
+        const bool presenting = mode == Execution::Frame && context.Drawable();
+        const bool explicitQueues =
+            std::ranges::any_of(instance.Passes, [](const auto& pass)
+            {
+                return pass.Queue != QueueKind::Graphics || std::ranges::any_of(pass.ExplicitUses, [](const RGUsage& use)
+                {
+                    return use.Stages == RGStage::Transfer || (use.Stages | RGStage::Compute) == use.Stages;
+                });
+            });
+        const bool native = mode == Execution::Offscreen || !m_Imports.empty() || explicitQueues;
+        if (mode == Execution::Borrowed && native)
+            throw std::logic_error("Explicit queues and persistent imports require ExecuteFrame");
+        auto& stats = counters ? *counters : (borrowed ? borrowed->Stats() : RenderStats::Get());
+        stats.ResetGraphStats();
+        if (!native)
+        {
+            Scope<RHI::ICommandList> primary;
+            auto* cmdList = borrowed;
+            if (mode == Execution::Frame)
+            {
+                primary = context.GetCommandBuffer();
+                if (!primary)
+                    throw std::runtime_error("Graphics context could not create a command list");
+                cmdList = primary.get();
+                cmdList->SetStats(stats);
+                cmdList->Begin();
+            }
+            auto pins = Realize(context, true);
+            if (cmdList)
+                context.RetainRecording(*cmdList, std::move(pins));
+
+            // Resource realization and registry changes stay on the application thread.
+            // A worker range sees the same frozen mapping until all its workers join.
+            for (size_t first = 0; first < m_Plan.Passes.size();)
+            {
+                const size_t end = m_ParallelRecording && cmdList ? IndependentEnd(first) : first + 1;
+                bool parallel = false;
+                if (end - first > 1)
+                {
+                    try
+                    {
+                        parallel = context.RecordParallel(*cmdList, end - first,
+                            [this, first](RHI::ICommandList& worker, size_t from, size_t to)
+                            {
+                                for (size_t i = first + from; i < first + to; ++i)
+                                {
+                                    RecordOne(i, &worker, m_Plan.Passes[i].Barriers);
+                                }
+                            });
+                    }
+                    catch (...)
+                    {
+                        Clear();
+                        throw;
+                    }
+                }
+                for (; first < end; ++first)
+                {
+                    if (!parallel)
+                    {
+                        RecordOne(first, cmdList, m_Plan.Passes[first].Barriers);
+                    }
+                    ReleaseTransientHandles(first);
+                }
+            }
+            if (primary)
+            {
+                primary->End();
+                receipt.RecordingMs = timer.ElapsedMillis();
+                receipt.Tokens.resize(batches.size());
+                const auto token = context.Submit(*primary);
+                receipt.Accepted.Include(token);
+                std::ranges::fill(receipt.Tokens, token);
+            }
+            return receipt;
+        }
 
         ResourceHandoffs handoffs(context.Queues());
         for (const auto& [index, import] : m_Imports)
-            if (!import.Identity->Last && import.Initial && m_Plan.Resources.at(index).FirstPassIndex >= 0)
-                handoffs.ValidateExternal(*import.Initial, m_Plan.Resources[index], context);
-        if (!m_Imports.empty())
+            if (import.Initial && instance.Resources.at(index).FirstPassIndex >= 0 &&
+                (!import.Identity->Last || std::ranges::any_of(import.Identity->Boundaries,
+                    [](const auto& boundary) { return !boundary.second.Last; })))
+                handoffs.ValidateExternal(*import.Initial, instance.Resources[index], context);
+        if (presenting)
+            receipt.Accepted.Include(context.FlushFrameUploads());
+        else if (!m_Imports.empty())
             context.FlushUploads();
 
-        Vector<Vector<RGBarrier>> incoming;
-        Vector<Vector<QueueWait>> waits(batches.size());
         std::unordered_set<const RHI::ResourceHistory*> seen;
-        for (size_t i = 0; i < batches.size(); ++i)
+        for (const auto& [index, import] : m_Imports)
+            if (instance.Resources.at(index).FirstPassIndex >= 0 && !seen.insert(import.Identity.get()).second)
+                throw std::invalid_argument("Import each allocation once per graph");
+        for (const auto& batch : batches)
         {
-            auto& barriers = incoming.emplace_back(m_Plan.Passes[i].Barriers);
-            for (const auto& use : batches[i].Uses)
+            for (const auto& use : batch.Uses)
             {
-                const auto& node = m_Plan.Resources.at(use.Resource.ID);
+                const auto& node = instance.Resources.at(use.Resource.ID);
                 if (node.Type == RGResourceType::Texture && node.TextureDesc.InitialState != RHI::ResourceState::Undefined)
                     throw std::invalid_argument("Fresh batch textures must start in Undefined state");
                 if (node.Type != RGResourceType::ImportedTexture && node.Type != RGResourceType::ImportedBuffer)
                     continue;
                 const auto import = m_Imports.find(use.Resource.ID);
                 if (import == m_Imports.end())
-                    throw std::invalid_argument("Offscreen batch imports require shared ownership");
-                if (node.FirstPassIndex != static_cast<int32_t>(i))
-                    continue;
-                const auto& [id, initial] = import->second;
-                if (!seen.insert(id.get()).second)
-                    throw std::invalid_argument("Import each allocation once per graph");
-                auto it = std::find_if(barriers.begin(), barriers.end(), [&](const RGBarrier& barrier)
                 {
-                    return barrier.Resource == use.Resource;
+                    if (!presenting || node.ExternalTexture != context.Drawable() ||
+                        use.State != RHI::ResourceState::RenderTarget || batch.PhysicalQueue != context.Queues().Graphics)
+                        throw std::invalid_argument("Batch imports require shared ownership or the active drawable");
+                    continue;
+                }
+            }
+        }
+
+        Vector<Vector<RGBarrier>> incoming(batches.size());
+        Vector<Vector<QueueWait>> waits(batches.size());
+        for (size_t i = 0; i < batches.size(); ++i)
+        {
+            for (const auto& barrier : instance.Passes[i].Barriers)
+            {
+                const auto import = m_Imports.find(barrier.Resource.ID);
+                if (import == m_Imports.end() || barrier.SourceAccess != RGAccess::None)
+                {
+                    incoming[i].push_back(barrier);
+                    continue;
+                }
+                const auto& [id, initial] = import->second;
+                id->Visit(barrier.Range.Offset, barrier.Range.Count, [&](const auto& state, auto offset, auto count)
+                {
+                    if (const auto& pending = state.Released)
+                    {
+                        // The compiler partitions at every use boundary. A partial
+                        // retry would encode an unmatched native ownership pair.
+                        if (barrier.Range.Offset > pending->Offset ||
+                            barrier.Range.Offset + barrier.Range.Count < pending->Offset + pending->Count)
+                            throw std::logic_error("Retry the entire pending ownership range");
+                        if (offset != pending->Offset)
+                            return; // Already emitted at the start of this release.
+                        count = pending->Count;
+                    }
+                    auto& patch = incoming[i].emplace_back(barrier);
+                    patch.Range = {offset, count};
+                    handoffs.Resolve(&state, initial, patch, waits[i]);
                 });
-                if (it == barriers.end())
-                    throw std::logic_error("Missing first transition for persistent import");
-                handoffs.Resolve(id, initial, *it, waits[i]);
+            }
+        }
+
+        // Partition only after all pending acquisitions validate. This leaves
+        // history unchanged on rejection and keeps accepted callbacks allocation-free.
+        for (const auto& batch : batches)
+        {
+            for (const auto& use : batch.Uses)
+            {
+                const auto import = m_Imports.find(use.Resource.ID);
+                if (import == m_Imports.end())
+                    continue;
+                const auto& node = instance.Resources.at(use.Resource.ID);
+                auto& history = *import->second.Identity;
+                history.Split(use.Range.Offset);
+                const auto end = use.Range.Offset + use.Range.Count;
+                if (end < node.BufferDesc.Size && node.Type == RGResourceType::ImportedBuffer)
+                    history.Split(end);
             }
         }
 
         Vector<RHI::CommandBatch> commands;
         const auto prefix = handoffs.Sources.size();
         commands.reserve(prefix + batches.size());
-        auto release = [this](const Vector<RGBarrier>& barriers)
+        auto release = [this, &receipt](const Vector<RGBarrier>& barriers, RHI::QueueToken token)
         {
+            receipt.Accepted.Include(token);
             for (const auto& barrier : barriers)
                 if (auto it = m_Imports.find(barrier.Resource.ID); it != m_Imports.end())
-                    it->second.Identity->Released = true;
+                    it->second.Identity->Visit(barrier.Range.Offset, barrier.Range.Count, [&](auto& state, auto, auto)
+                    {
+                        state.Released = RHI::PendingAcquire{
+                            {barrier.Before, barrier.SourceStages, barrier.SourceAccess, barrier.SourceQueue},
+                            {barrier.After, barrier.DestinationStages, barrier.DestinationAccess, barrier.DestinationQueue},
+                            token, barrier.Range.Offset, barrier.Range.Count};
+                    });
         };
         for (const auto& source : handoffs.Sources)
         {
             commands.push_back({source.Queue, source.Physical, false, {},
                 [this, &source](RHI::ICommandList& list) { RecordBarriers(&list, source.Releases, true); },
-                [release, &source](RHI::QueueToken) { release(source.Releases); }});
+                [release, &source](RHI::QueueToken token) { release(source.Releases, token); }});
         }
         for (size_t i = 0; i < batches.size(); ++i)
         {
@@ -823,53 +666,47 @@ namespace Mixture
                 return (use.Stages | RGStage::Compute) == use.Stages;
             });
             commands.push_back({m_Plan.Passes[i].Queue, batch.PhysicalQueue, compute, std::move(waits[i]),
-                [this, i, &incoming](RHI::ICommandList& list)
+                [this, i, &incoming, &stats, &receipt](RHI::ICommandList& list)
                 {
-                    const auto& pass = m_Plan.Passes[i];
-                    list.Stats().RecordRenderPass();
-                    RecordBarriers(&list, incoming[i]);
-                    RecordPass(pass, &list);
-                    RecordBarriers(&list, m_Plan.Submissions.Batches[i].Releases, true);
+                    Timer recording;
+                    list.SetStats(stats);
+                    RecordOne(i, &list, incoming[i]);
                     ReleaseTransientHandles(i);
+                    receipt.RecordingMs += recording.ElapsedMillis();
                 },
                 [this, &batch, release](RHI::QueueToken token)
                 {
                     for (const auto& use : batch.Uses)
                         if (auto it = m_Imports.find(use.Resource.ID); it != m_Imports.end())
-                            RHI::ResourceHistory::Export(it->second.Identity,
-                                {use.State, use.Stages, use.Access, batch.PhysicalQueue}, token);
-                    release(batch.Releases);
+                            it->second.Identity->Visit(use.Range.Offset, use.Range.Count, [&](auto& state, auto, auto)
+                            {
+                                state.Publish({use.State, use.Stages, use.Access, batch.PhysicalQueue}, token);
+                            });
+                    release(batch.Releases, token);
                 }});
         }
 
-        // Allocate independent transient storage for the batch set. Reusing
-        // a different graph's cached slot can inherit the wrong queue owner.
-        auto retained = m_FrameResources;
-        for (const auto& node : m_Plan.Resources)
+        // Ensure even a compute-only frame can transition the drawable and signal presentation.
+        if (presenting && std::ranges::none_of(commands, [&](const auto& command)
+            { return command.PhysicalQueue == context.Queues().Graphics; }))
         {
-            if (node.FirstPassIndex < 0)
-                continue;
-            if (node.Type == RGResourceType::Buffer)
-            {
-                auto buffer = context.GetDevice().CreateBuffer(node.BufferDesc);
-                if (!buffer)
-                    throw std::runtime_error("Cannot allocate batch buffer " + node.Name);
-                m_Registry.RegisterBuffer(node.Handle, buffer.get());
-                retained.push_back(std::move(buffer));
-            }
-            else if (node.Type == RGResourceType::Texture)
-            {
-                auto texture = context.GetDevice().CreateTexture(node.TextureDesc);
-                if (!texture)
-                    throw std::runtime_error("Cannot allocate batch texture " + node.Name);
-                m_Registry.RegisterTexture(node.Handle, texture.get());
-                retained.push_back(std::move(texture));
-            }
+            commands.push_back({QueueKind::Graphics, context.Queues().Graphics, false, {},
+                [](RHI::ICommandList&) {}, [&receipt](auto token) { receipt.Accepted.Include(token); }});
         }
-        RenderStats::Get().ResetGraphStats();
-        auto tokens = context.Submit(commands, std::move(retained));
-        tokens.erase(tokens.begin(), tokens.begin() + prefix);
-        return tokens;
+        // Only an acquired frame has already drained its slot before realization.
+        // A handoff or non-graphics pass could leave pooled storage on another queue.
+        const bool pooled = presenting && !explicitQueues && prefix == 0 &&
+            context.CompletedFrameSlot() == context.GetCurrentFrameIndex() &&
+            std::ranges::all_of(commands, [graphics = context.Queues().Graphics](const auto& command)
+            {
+                return command.PhysicalQueue == graphics;
+            });
+        auto retained = Realize(context, pooled);
+        receipt.RecordingMs = timer.ElapsedMillis();
+        receipt.Tokens = context.Submit(commands, std::move(retained), presenting);
+        receipt.Tokens.erase(receipt.Tokens.begin(), receipt.Tokens.begin() + prefix);
+        receipt.Tokens.resize(batches.size());
+        return receipt;
     }
 
     auto RenderGraph::ImportResource(const std::string& name, const RHI::FrameLease& frame) -> RGResourceHandle
@@ -1040,8 +877,9 @@ namespace Mixture
 		node.TextureDesc.Usage |= usage;
 	}
 
-	auto RenderGraph::NextResourceHandle() const -> RGResourceHandle
+	auto RenderGraph::NextResourceHandle() -> RGResourceHandle
 	{
+        BeginDeclaration();
 		const RGResourceHandle handle = RGResourceHandle::FromIndex(m_Plan.Resources.size());
 		if (!handle.IsValid())
 			throw std::overflow_error("Render graph exhausted its resource handle space");

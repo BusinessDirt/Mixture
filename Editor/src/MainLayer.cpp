@@ -1,9 +1,13 @@
 #include "MainLayer.hpp"
+#include "Mixture/Assets/AssetManager.hpp"
+#include "Mixture/Assets/AssetRegistry.hpp"
+#include <vector>
 
 #include "Mixture/Core/Application.hpp"
 #include "Mixture/Scene/Components.hpp"
 #include "Mixture/Scene/Entity.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string>
@@ -123,12 +127,39 @@ namespace Mixture
 		m_VertexBuffer = device.CreateBuffer(desc, std::as_bytes(std::span(cubeVertices)));
 
 		m_Renderer = CreateScope<SceneRenderer>(device);
+        m_MeshDemand = AssetManager::Get().RegisterDemandProvider([this]
+        {
+            std::vector<Demand> demands;
+            glm::vec3 eye(0, 0, 5);
+            bool found = false;
+            m_Scene->Each([&](const CameraComponent& camera, const TransformComponent& pose)
+            {
+                if (camera.Primary && !found)
+                {
+                    eye = pose.Position;
+                    found = true;
+                }
+            });
+            // Match SceneView visibility. Procedural geometry has no catalog entry.
+            m_Scene->Each([&](const MeshRendererComponent& mesh, const TransformComponent& pose)
+            {
+                if (!mesh.Enabled || !mesh.MaterialAsset || mesh.MeshPath.empty())
+                    return;
+                const auto id = AssetRegistry::Get().FindByPath(AssetType::Mesh, mesh.MeshPath).ID;
+                const auto distance = glm::distance(eye, pose.Position);
+                if (id.IsValid() && std::isfinite(distance))
+                    demands.push_back({id, {}, static_cast<uint32_t>(65535.f / (1.f + distance))});
+            });
+            return demands;
+        });
 	}
 
 	void MainLayer::OnDetach()
 	{
 		OPAL_INFO("Client", "MainLayer::OnDetach()");
-		m_Renderer.reset();
+        m_MeshDemand.reset();
+		m_View = {};
+        m_Renderer.reset();
 		m_VertexBuffer.reset();
 		m_Scene.reset();
 	}
@@ -153,9 +184,21 @@ namespace Mixture
 			Application::Get().Close();
 		}
 		if (m_Scene)
-		{
-			m_Scene->OnUpdate(dt);
-		}
+        {
+            auto& app = Application::Get();
+            int width = 0, height = 0;
+            app.GetWindow().GetFramebufferSize(&width, &height);
+            if (width > 0 && height > 0)
+                m_View = m_Scene->Freeze(app.PresentationAlpha(), static_cast<float>(width) / height);
+            else
+                m_View = {};
+        }
+    }
+
+    void MainLayer::OnFixedUpdate(float dt, const TickInput&)
+    {
+        if (m_Scene)
+            m_Scene->OnUpdate(dt);
 	}
 
 	void MainLayer::OnRender(RenderGraph& graph)
@@ -166,13 +209,19 @@ namespace Mixture
 		const auto& target = graph.GetTextureDesc(output);
 		if (!target.Width || !target.Height)
 			return;
-		auto view = SceneView::Extract(*m_Scene, static_cast<float>(target.Width) / target.Height);
+		auto view = std::move(m_View);
         if (m_Workload.Parallel)
             graph.SetParallelRecording(true);
         const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
+        // Expand the same scene template for the primary view and any dynamic tiles.
+        // The graph consumes the combined declarations after all layers contribute.
+        const auto declareView = [&](RGResourceHandle destination, bool keepAlive = false)
+        {
+            m_Renderer->AddPass(graph, destination, view, m_VertexBuffer, m_VertexCount, slot, keepAlive);
+        };
         if (m_Workload.Draws == 1 || view.Draws.empty())
         {
-            m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount, slot);
+            declareView(output);
             return;
         }
 
@@ -185,11 +234,11 @@ namespace Mixture
         tile.Height = target.Height / 8 + (target.Height % 8 != 0);
         tile.PixelFormat = target.PixelFormat;
         tile.Usage = RHI::TextureUsage::ColorAttachment;
-        m_Renderer->AddPass(graph, output, view, m_VertexBuffer, m_VertexCount, slot);
+        declareView(output);
         for (uint32_t i = 1; i < m_Workload.Passes; ++i)
         {
             const auto color = graph.CreateResource("BenchmarkColor" + std::to_string(i), tile);
-            m_Renderer->AddPass(graph, color, view, m_VertexBuffer, m_VertexCount, slot, true);
+            declareView(color, true);
         }
 	}
 } // namespace Mixture

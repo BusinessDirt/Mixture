@@ -39,7 +39,8 @@ namespace Mixture::Vulkan
         VmaAllocation Allocation{};
         std::byte* Mapped = nullptr;
 
-        StagingBuffer(VmaAllocator allocator, size_t bytes) : Allocator(allocator)
+        const size_t Bytes;
+        StagingBuffer(VmaAllocator allocator, size_t bytes) : Allocator(allocator), Bytes(bytes)
         {
             VkBufferCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -177,9 +178,30 @@ namespace Mixture::Vulkan
             slice = m_UploadArena.Reserve(bytes.size(), alignment);
         }
 
+        id->UploadDestination = destination;
         UploadLifetime lifetime{std::move(destination), {}};
         if (slice.Dedicated())
+        {
+            // A small copy can spill too, due to alignment or a busy ring. Account
+            // actual allocations including unsubmitted work and unfinished slots.
+            size_t available = RHI::UploadArena::DedicatedCapacity;
+            if (bytes.size() > available)
+                throw std::length_error("Upload exceeds dedicated staging capacity");
+            for (const auto& pending : m_PendingTransferUploads)
+                if (pending.Lifetime.Dedicated)
+                    available -= pending.Lifetime.Dedicated->Bytes;
+            for (size_t i = 0; i < m_TransferLifetimes.size(); ++i)
+            {
+                if (m_Device->IsComplete(m_TransferUses[i]))
+                    m_TransferLifetimes[i].clear();
+                for (const auto& pin : m_TransferLifetimes[i])
+                    if (pin.Dedicated)
+                        available -= pin.Dedicated->Bytes;
+            }
+            if (bytes.size() > available)
+                throw RHI::UploadBusy();
             lifetime.Dedicated = CreateRef<StagingBuffer>(m_Device->GetAllocator(), bytes.size());
+        }
         else if (!m_StagingBuffer)
             m_StagingBuffer = CreateScope<StagingBuffer>(m_Device->GetAllocator(), UploadCapacity);
         auto& staging = slice.Dedicated() ? *lifetime.Dedicated : *m_StagingBuffer;
@@ -210,6 +232,56 @@ namespace Mixture::Vulkan
         list->Begin();
         list->End();
         Submit(*list);
+    }
+
+    RHI::QueueToken Context::FlushFrameUploads()
+    {
+        if (!HasLease() || m_RecordedUploadCount)
+            throw std::logic_error("Frame uploads require an unrecorded drawable");
+        if (m_PendingTransferUploads.empty())
+            return {};
+        return SubmitCopies();
+    }
+
+    RHI::QueueToken Context::SubmitCopies()
+    try
+    {
+        if (m_SubmissionFailed)
+            throw std::runtime_error("Vulkan submission failed. Recreate the context before recording");
+        // Uploads use the graphics queue. The first graph batch on that
+        // queue follows this submission, including any ownership releases.
+        auto buffer = m_UploadQueue->GetBuffer(m_CurrentFrame);
+        buffer.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        BeginTransferUploads(buffer);
+        EndTransferUploads();
+        buffer.end();
+        return SubmitUploads({});
+    }
+    catch (...)
+    {
+        // The publisher rejects this batch. Preserve its native pins for teardown
+        // but never let a subsequent graph or frame replay the rejected copies.
+        m_SubmissionFailed = true;
+        throw;
+    }
+
+    RHI::QueueToken Context::SubmitUploads(Vector<vk::Semaphore> signals)
+    {
+        auto& lifetimes = m_TransferLifetimes[m_CurrentFrame];
+        lifetimes.reserve(m_RecordedUploadCount);
+        const auto token = m_UploadQueue->Submit(m_CurrentFrame, std::move(signals));
+        m_Batches[m_CurrentFrame].Pending.Include(token);
+        m_TransferUses[m_CurrentFrame].Include(token);
+        for (size_t i = 0; i < m_RecordedUploadCount; ++i)
+        {
+            auto& upload = m_PendingTransferUploads[i];
+            const auto stages = upload.Layout == RHI::ResourceState::CopyDest ? RGStage::Transfer : RGStage::AllCommands;
+            RHI::ResourceHistory::Export(upload.Identity, {upload.Layout, stages, RGAccess::Write, token.Queue}, token);
+            upload.Slice.Submit(token);
+            lifetimes.push_back(std::move(upload.Lifetime));
+        }
+        m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
+        return token;
     }
 
     void Context::BeginTransferUploads(vk::CommandBuffer commandBuffer)
@@ -279,31 +351,31 @@ namespace Mixture::Vulkan
         // The WSI signal may still be pending even when all queues are idle.
         // Drain it explicitly before destroying or reusing the binary semaphore.
         vk::SubmitInfo drain;
-        const auto available = m_ImageAvailableSemaphores->Get(m_CurrentFrame);
+        const auto available = m_ImageAvailableSemaphores->Get(m_AcquireSlot);
         const vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eAllCommands;
         drain.setWaitSemaphores(available);
         drain.setWaitDstStageMask(stage);
         const auto token = m_Device->Submit(m_GraphicsQueue->GetHandle(), drain);
         m_AcquirePending = false;
-        m_Device->Wait(token);
+        m_InFlight[m_AcquireSlot] = token;
     }
 
-    void Context::PrepareSlot()
+    bool Context::SlotReady()
     {
         if (m_SubmissionFailed)
             throw std::runtime_error("Vulkan submission failed. Recreate the context before recording");
         ConsumeAcquisition();
-		// Wait for the PREVIOUS frame (using this index) to finish
-		Timer waitTimer;
-        m_Device->Wait(m_InFlight[m_CurrentFrame]);
-        auto& batch = m_Batches[m_CurrentFrame];
-        for (uint32_t i = 0; i < RHI::CompletionSet::Capacity; ++i)
-            if (auto value = batch.Pending.Value(i))
-                m_Device->Wait({i, value});
-        batch = {};
+        auto pending = m_Batches[m_CurrentFrame].Pending;
+        pending.Include(m_InFlight[m_CurrentFrame]);
+        return m_Device->IsComplete(pending);
+    }
+
+    void Context::PrepareSlot()
+    {
+        m_Batches[m_CurrentFrame] = {};
         m_NextWorker = 0;
-		m_FrameWaitMs = waitTimer.ElapsedMillis();
         m_TransferLifetimes[m_CurrentFrame].clear();
+        m_TransferUses[m_CurrentFrame] = {};
         m_UploadArena.Collect(*m_Device);
 
 		m_DescriptorAllocators->Get(m_CurrentFrame)->ResetPools();
@@ -321,10 +393,8 @@ namespace Mixture::Vulkan
         if (m_NeedsRecreate && !RecreateSwapchainFromWindow())
             return nullptr;
         if (!m_Swapchain->AcquireNextImage(&m_ImageIndex, m_ImageAvailableSemaphores->Get(m_CurrentFrame), m_NeedsRecreate))
-        {
-            m_NeedsRecreate = true;
             return nullptr;
-        }
+        m_AcquireSlot = m_CurrentFrame;
         m_AcquirePending = true;
         return m_Swapchain->GetTexture(m_ImageIndex);
     }
@@ -380,13 +450,25 @@ namespace Mixture::Vulkan
         FrameCommandContext frame{};
         frame.graphicsCommandBuffer = buffer;
         frame.PhysicalQueue = batch.PhysicalQueue;
-        CommandList list(frame, {});
+        const auto graphics = Queues().Graphics;
+        const bool drawable = HasLease() && batch.PhysicalQueue == graphics;
+        frame.BeginDrawable = drawable && m_AcquirePending;
+        frame.EndDrawable = drawable && std::ranges::none_of(batches.subspan(index + 1),
+            [graphics](const auto& next) { return next.PhysicalQueue == graphics; });
+        CommandList list(frame, drawable ? m_Swapchain->GetImages()[m_ImageIndex] : vk::Image{});
         list.Begin();
         batch.Record(list);
         list.End();
 
         Vector<vk::Semaphore> signals, waits;
         Vector<vk::PipelineStageFlags> stages;
+        if (frame.BeginDrawable)
+        {
+            waits.push_back(m_ImageAvailableSemaphores->Get(m_CurrentFrame));
+            stages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+        }
+        if (frame.EndDrawable)
+            signals.push_back(m_RenderFinishedSemaphores->Get(m_ImageIndex));
         for (const auto& edge : slot.Edges)
         {
             if (edge.Producer == index)
@@ -402,7 +484,11 @@ namespace Mixture::Vulkan
         }
         vk::SubmitInfo submit;
         submit.setCommandBuffers(buffer).setSignalSemaphores(signals).setWaitSemaphores(waits).setWaitDstStageMask(stages);
+        Timer submitTimer;
         const auto token = m_Device->Submit(queue.GetHandle(), submit);
+        m_SubmissionMs += submitTimer.ElapsedMillis();
+        if (frame.BeginDrawable)
+            m_AcquirePending = false;
         slot.Pending.Include(token);
         return token;
     }
@@ -414,21 +500,11 @@ namespace Mixture::Vulkan
         const auto plan = BuildFrameSubmissionPlan(m_QueueActivity[m_CurrentFrame]);
         if (plan.SubmitTransfer)
         {
-            auto& lifetimes = m_TransferLifetimes[m_CurrentFrame];
-            lifetimes.reserve(m_RecordedUploadCount);
-            const auto token = m_UploadQueue->Submit(m_CurrentFrame, {m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
-            for (size_t i = 0; i < m_RecordedUploadCount; ++i)
-            {
-                auto& upload = m_PendingTransferUploads[i];
-                const auto stages = upload.Layout == RHI::ResourceState::CopyDest ? RGStage::Transfer : RGStage::AllCommands;
-                RHI::ResourceHistory::Export(upload.Identity, {upload.Layout, stages, RGAccess::Write, token.Queue}, token);
-                upload.Slice.Submit(token);
-                lifetimes.push_back(std::move(upload.Lifetime));
-            }
-            m_PendingTransferUploads.erase(m_PendingTransferUploads.begin(), m_PendingTransferUploads.begin() + m_RecordedUploadCount);
+            SubmitUploads({m_TransferFinishedSemaphores->Get(m_CurrentFrame)});
         }
         if (plan.SubmitCompute)
-            m_ComputeQueue->Submit(m_CurrentFrame, {m_ComputeFinishedSemaphores->Get(m_CurrentFrame)});
+            m_Batches[m_CurrentFrame].Pending.Include(
+                m_ComputeQueue->Submit(m_CurrentFrame, {m_ComputeFinishedSemaphores->Get(m_CurrentFrame)}));
 
         Vector<vk::Semaphore> signals;
         Vector<vk::Semaphore> waitSemaphores;

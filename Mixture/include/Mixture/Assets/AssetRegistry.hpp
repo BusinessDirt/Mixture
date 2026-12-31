@@ -35,6 +35,10 @@ namespace Mixture
 
 		AssetRegistry() = default;
 
+        /** Startup I/O worker scans typed roots for persisted metadata. Missing,
+         * malformed or conflicting entries cannot replace registered identities. */
+        void IndexSidecars(const std::filesystem::path& root);
+
 		/**
 		 * @brief Registers an asset into the registry.
 		 *
@@ -56,6 +60,9 @@ namespace Mixture
 		 * @return true If the asset is registered.
 		 */
 		bool Contains(UUID id) const;
+
+        /** Thread-safe typed catalog lookup. Never probes disk. */
+        bool Matches(UUID id, AssetType expected) const;
 
 		/**
 		 * @brief Retrieves metadata for a given asset ID.

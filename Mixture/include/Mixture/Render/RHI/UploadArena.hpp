@@ -73,12 +73,27 @@ namespace Mixture::RHI
         std::optional<QueueToken>* m_Status;
     };
 
+    /** Temporary pressure. Retry whole-asset preparation at a later boundary. */
+    struct UploadBusy : std::runtime_error
+    {
+        /** Bytes already recorded by this preparation, excluding earlier jobs. */
+        size_t StagedBytes;
+
+        explicit UploadBusy(size_t stagedBytes = 0)
+            : std::runtime_error("Dedicated staging capacity in use"), StagedBytes(stagedBytes)
+        {
+        }
+    };
+
     /** FIFO staging ring for one upload stream. Only the application thread
      * reserves, submits and collects. The backend owns the mapped buffer.
      */
     class UploadArena
     {
     public:
+        static constexpr size_t DefaultCapacity = 4 * 1024 * 1024;
+        static constexpr size_t DedicatedCapacity = 16 * 1024 * 1024;
+
         explicit UploadArena(size_t capacity) : m_Capacity(capacity)
         {
             if (!capacity)

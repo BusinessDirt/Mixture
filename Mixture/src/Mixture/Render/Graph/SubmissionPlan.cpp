@@ -5,12 +5,19 @@
 #include "Mixture/Render/RHI/Completion.hpp"
 
 #include <algorithm>
+#include <compare>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 
 namespace Mixture
 {
+    void RGUsage::AppendKey(Vector<uint64_t>& key) const
+    {
+        key.insert(key.end(), {Resource.ID, static_cast<uint64_t>(Stages), static_cast<uint64_t>(Access),
+                               static_cast<uint64_t>(State), Range.Offset, Range.Count, Producer});
+    }
+
     uint32_t QueueMapping::Resolve(QueueKind queue) const
     {
         switch (queue)
@@ -123,6 +130,230 @@ namespace Mixture
             return uses;
         }
 
+        using Declarations = Vector<Vector<RGUsage>>;
+
+        Declarations Lower(Vector<RGPassNode>& passes, const Vector<RGResourceNode>& resources)
+        {
+            Declarations declared;
+            declared.reserve(passes.size());
+            for (auto& pass : passes)
+            {
+                pass.RecordingIndex = declared.size();
+                auto& uses = declared.emplace_back(DescribeUses(pass, resources));
+                for (auto& use : uses)
+                {
+                    const auto& node = resources[use.Resource.ID];
+                    const auto version = std::ranges::find_if(pass.Versions, [&](const auto& item)
+                    {
+                        return item.Version.Resource == use.Resource;
+                    });
+                    if (version != pass.Versions.end())
+                    {
+                        if (!version->Write && version->Version.Producer == SIZE_MAX)
+                            throw std::invalid_argument("Missing producer in " + pass.Name + " for " + node.Name);
+                        // DescribeUses merges repeated legacy accesses. Never let a
+                        // narrower version silently replace a whole-resource use.
+                        if (use.Access == RGAccess::ReadWrite ||
+                            (!version->Write && std::ranges::count(pass.Reads, use.Resource) != 1) ||
+                            (version->Write && std::ranges::count(pass.BufferWrites, use.Resource) > 1) ||
+                            std::ranges::count_if(pass.Versions, [&](const auto& item)
+                            {
+                                return item.Version.Resource == use.Resource;
+                            }) != 1)
+                            throw std::invalid_argument("Conflicting versions in " + pass.Name + " for " + node.Name);
+                        use.Range = version->Range;
+                        use.Producer = version->Version.Producer;
+                    }
+                    // Native texture views currently expose only mip zero.
+                    const uint64_t extent = IsTexture(node) ? 1 : node.BufferDesc.Size;
+                    auto& range = use.Range;
+                    if (range.Offset >= extent || !range.Count ||
+                        (range.Count != UINT64_MAX && range.Count > extent - range.Offset))
+                        throw std::invalid_argument("Invalid range in " + pass.Name + " for " + node.Name);
+                    if (range.Count == UINT64_MAX)
+                        range.Count = extent - range.Offset;
+                    if (use.Access != RGAccess::Read)
+                        use.Producer = pass.RecordingIndex;
+                }
+            }
+            return declared;
+        }
+
+        // Split only at declared boundaries. A 4 GiB buffer with two adjacent
+        // writes therefore needs two entries, independent of its byte size.
+        struct Boundary
+        {
+            uint32_t Resource;
+            uint64_t Offset;
+            auto operator<=>(const Boundary&) const = default;
+        };
+
+        class Dependencies
+        {
+        public:
+            explicit Dependencies(const Declarations& declared)
+            {
+                for (const auto& uses : declared)
+                    for (const auto& use : uses)
+                    {
+                        m_Bounds.push_back({use.Resource.ID, use.Range.Offset});
+                        m_Bounds.push_back({use.Resource.ID, use.Range.Offset + use.Range.Count});
+                    }
+                std::ranges::sort(m_Bounds);
+                m_Bounds.erase(std::unique(m_Bounds.begin(), m_Bounds.end()), m_Bounds.end());
+                m_State.resize(m_Bounds.size());
+                m_Offsets.reserve(declared.size() + 1);
+                m_Offsets.push_back(0);
+            }
+
+            void Cull(Vector<RGPassNode>& passes, const Vector<RGResourceNode>& resources,
+                      const Declarations& declared)
+            {
+                Vector<bool> live(passes.size());
+                for (size_t i = 0; i < passes.size(); ++i)
+                {
+                    const auto& pass = passes[i];
+                    live[i] = pass.Root != RGRoot::None || pass.HasSideEffects ||
+                              (pass.Writes.empty() && pass.BufferWrites.empty());
+                    for (const auto& use : declared[i])
+                    {
+                        const auto& node = resources[use.Resource.ID];
+                        const bool imported = node.Type == RGResourceType::ImportedBuffer ||
+                                              node.Type == RGResourceType::ImportedTexture;
+                        if (imported && use.Access != RGAccess::Read)
+                            live[i] = true;
+                        const bool exact = use.Access == RGAccess::Read && use.Producer != SIZE_MAX;
+                        if (exact && use.Producer >= i)
+                            throw std::invalid_argument("Dependency cycle in " + pass.Name + " for " + node.Name);
+                        if (exact && !Produces(declared[use.Producer], use))
+                            throw std::invalid_argument("Missing producer in " + pass.Name + " for " + node.Name);
+                        Visit(use, [&](Segment& segment)
+                        {
+                            if (use.Access != RGAccess::Write)
+                            {
+                                const auto producer = exact ? use.Producer : segment.Writer;
+                                if (producer == SIZE_MAX && !imported)
+                                    throw std::invalid_argument("Missing producer in " + pass.Name + " for " + node.Name);
+                                Link(producer);
+                            }
+                            if (use.Access != RGAccess::Read)
+                                segment.Writer = i;
+                        });
+                    }
+                    FinishPass();
+                }
+                // Every input targets an earlier declaration, so reverse order
+                // visits all consumers before their producers, without recursion.
+                for (size_t i = passes.size(); i-- > 0;)
+                    if (live[i])
+                        for (size_t edge = m_Offsets[i]; edge < m_Offsets[i + 1]; ++edge)
+                            live[m_Edges[edge]] = true;
+
+                size_t out = 0;
+                for (size_t i = 0; i < passes.size(); ++i)
+                    if (live[i])
+                    {
+                        if (out != i)
+                            passes[out] = std::move(passes[i]);
+                        ++out;
+                    }
+                passes.resize(out);
+            }
+
+            void Order(const Vector<RGPassNode>& passes, const Declarations& declared,
+                       const Vector<RGResourceNode>& resources, SubmissionPlan& plan)
+            {
+                std::fill(m_State.begin(), m_State.end(), Segment{});
+                m_Edges.clear();
+                m_Offsets.resize(1);
+                plan.Batches.clear();
+                plan.Batches.resize(passes.size());
+                // RAW, WAR and WAW edges all point forward in declaration
+                // order. It is already the earliest-ready topological order.
+                for (size_t i = 0; i < passes.size(); ++i)
+                {
+                    const auto& pass = passes[i];
+                    for (const auto& use : declared[pass.RecordingIndex])
+                        Visit(use, [&](Segment& segment)
+                        {
+                            if (use.Access == RGAccess::Read && use.Producer != SIZE_MAX &&
+                                (segment.Writer == SIZE_MAX || passes[segment.Writer].RecordingIndex != use.Producer))
+                                throw std::invalid_argument("Dependency cycle in " + pass.Name + " for " +
+                                                            resources.at(use.Resource.ID).Name);
+                            if (segment.Writer != i)
+                                Link(segment.Writer);
+                            if (use.Access == RGAccess::Read)
+                            {
+                                m_Readers.push_back({i, segment.Reader});
+                                segment.Reader = m_Readers.size() - 1;
+                                return;
+                            }
+                            for (auto r = segment.Reader; r != SIZE_MAX; r = m_Readers[r].Previous)
+                                if (m_Readers[r].Pass != i)
+                                    Link(m_Readers[r].Pass);
+                            segment = {i, SIZE_MAX};
+                        });
+                    FinishPass();
+                    plan.Batches[i].Predecessors.assign(m_Edges.begin() + m_Offsets[i], m_Edges.end());
+                }
+                plan.AdjacencyAllocations = m_Allocations;
+            }
+
+        private:
+            struct Segment
+            {
+                size_t Writer = SIZE_MAX;
+                size_t Reader = SIZE_MAX;
+            };
+            struct Reader
+            {
+                size_t Pass;
+                size_t Previous;
+            };
+
+            static bool Produces(const Vector<RGUsage>& writes, const RGUsage& read)
+            {
+                return std::ranges::any_of(writes, [&](const auto& write)
+                {
+                    return write.Resource == read.Resource && write.Access != RGAccess::Read &&
+                           write.Range.Offset <= read.Range.Offset &&
+                           write.Range.Offset + write.Range.Count >= read.Range.Offset + read.Range.Count;
+                });
+            }
+
+            void Visit(const RGUsage& use, auto visit)
+            {
+                const Boundary start{use.Resource.ID, use.Range.Offset};
+                auto it = std::lower_bound(m_Bounds.begin(), m_Bounds.end(), start);
+                for (; it->Offset < start.Offset + use.Range.Count; ++it)
+                    visit(m_State[it - m_Bounds.begin()]);
+            }
+
+            void Link(size_t producer)
+            {
+                if (producer == SIZE_MAX)
+                    return;
+                if (m_Edges.size() == m_Edges.capacity())
+                    ++m_Allocations;
+                m_Edges.push_back(producer);
+            }
+
+            void FinishPass()
+            {
+                auto start = m_Edges.begin() + m_Offsets.back();
+                std::sort(start, m_Edges.end());
+                m_Edges.erase(std::unique(start, m_Edges.end()), m_Edges.end());
+                m_Offsets.push_back(m_Edges.size());
+            }
+
+            Vector<Boundary> m_Bounds;
+            Vector<Segment> m_State;
+            Vector<Reader> m_Readers;
+            Vector<size_t> m_Edges;
+            Vector<size_t> m_Offsets;
+            size_t m_Allocations = 0;
+        };
+
         void AddHandoff(SubmissionBatch& consumer, SubmissionBatch& producer, size_t index, const RGBarrier& barrier)
         {
             // Ownership also changes on read-to-read transitions between exclusive queues.
@@ -159,10 +390,22 @@ namespace Mixture
             };
             Vector<Handoff> handoffs;
             auto& batches = plan.Submissions.Batches;
-            Vector<PreviousUse> history(plan.Resources.size());
-            for (size_t i = 0; i < plan.Resources.size(); ++i)
-                if (IsTexture(plan.Resources[i]))
-                    history[i].Layout = plan.Resources[i].TextureDesc.InitialState;
+            Vector<Boundary> bounds;
+            for (const auto& batch : batches)
+                for (const auto& use : batch.Uses)
+                {
+                    bounds.push_back({use.Resource.ID, use.Range.Offset});
+                    bounds.push_back({use.Resource.ID, use.Range.Offset + use.Range.Count});
+                }
+            std::ranges::sort(bounds);
+            bounds.erase(std::unique(bounds.begin(), bounds.end()), bounds.end());
+            Vector<PreviousUse> history(bounds.size());
+            for (size_t i = 0; i < bounds.size(); ++i)
+            {
+                const auto& node = plan.Resources[bounds[i].Resource];
+                if (IsTexture(node))
+                    history[i].Layout = node.TextureDesc.InitialState;
+            }
 
             for (size_t i = 0; i < batches.size(); ++i)
             {
@@ -171,35 +414,40 @@ namespace Mixture
                 barriers.clear();
                 for (const auto& use : batch.Uses)
                 {
-                    auto& prev = history[use.Resource.ID];
-                    const auto source = prev.Batch ? batches[*prev.Batch].PhysicalQueue : batch.PhysicalQueue;
-                    const bool handoff = source != batch.PhysicalQueue;
-                    const bool preparedDrawable = plan.Resources[use.Resource.ID].Type == RGResourceType::ImportedTexture &&
-                                                  prev.Layout == State::RenderTarget;
-                    if (!prev.Batch && prev.Layout == use.State &&
-                        (preparedDrawable || (use.Access == RGAccess::Read && RHI::IsReadOnly(use.State))))
+                    auto start = std::lower_bound(bounds.begin(), bounds.end(), Boundary{use.Resource.ID, use.Range.Offset});
+                    for (auto it = start; it->Offset < use.Range.Offset + use.Range.Count; ++it)
                     {
-                        // The primary list transitions an acquired image before graph recording.
-                        // Only skip the first use. Subsequent writes still need ordering.
-                        prev = {i, use.State, use.Access, use.Stages, std::nullopt, 0};
-                        continue;
-                    }
-                    // One dependency must cover every same-state reader on this queue.
-                    // The next producer must also wait for all their stages.
-                    if (!handoff && prev.Layout == use.State && prev.Access == RGAccess::Read && use.Access == RGAccess::Read)
-                    {
-                        prev.Stages = prev.Stages | use.Stages;
-                        if (prev.IncomingPass)
-                            plan.Passes[*prev.IncomingPass].Barriers[prev.IncomingBarrier].DestinationStages = prev.Stages;
-                        prev.Batch = i;
-                        continue;
-                    }
+                        auto& prev = history[it - bounds.begin()];
+                        const auto source = prev.Batch ? batches[*prev.Batch].PhysicalQueue : batch.PhysicalQueue;
+                        const bool handoff = source != batch.PhysicalQueue;
+                        const bool preparedDrawable = plan.Resources[use.Resource.ID].Type == RGResourceType::ImportedTexture &&
+                                                      prev.Layout == State::RenderTarget;
+                        if (!prev.Batch && prev.Layout == use.State &&
+                            (preparedDrawable || (use.Access == RGAccess::Read && RHI::IsReadOnly(use.State))))
+                        {
+                            // The primary list transitions an acquired image before graph recording.
+                            // Only skip the first use. Subsequent writes still need ordering.
+                            prev = {i, use.State, use.Access, use.Stages, std::nullopt, 0};
+                            continue;
+                        }
+                        // One dependency must cover every same-state reader on this queue.
+                        // The next producer must also wait for all their stages.
+                        if (!handoff && prev.Layout == use.State && prev.Access == RGAccess::Read && use.Access == RGAccess::Read)
+                        {
+                            prev.Stages = prev.Stages | use.Stages;
+                            if (prev.IncomingPass)
+                                plan.Passes[*prev.IncomingPass].Barriers[prev.IncomingBarrier].DestinationStages = prev.Stages;
+                            prev.Batch = i;
+                            continue;
+                        }
 
-                    if (handoff)
-                        handoffs.push_back({*prev.Batch, i, barriers.size()});
-                    barriers.push_back({use.Resource, prev.Layout, use.State, prev.Stages, use.Stages,
-                                        prev.Access, use.Access, source, batch.PhysicalQueue});
-                    prev = {i, use.State, use.Access, use.Stages, i, barriers.size() - 1};
+                        if (handoff)
+                            handoffs.push_back({*prev.Batch, i, barriers.size()});
+                        barriers.push_back({use.Resource, prev.Layout, use.State, prev.Stages, use.Stages,
+                                            prev.Access, use.Access, source, batch.PhysicalQueue,
+                                            {it->Offset, (it + 1)->Offset - it->Offset}});
+                        prev = {i, use.State, use.Access, use.Stages, i, barriers.size() - 1};
+                    }
                 }
             }
             // Materialize release pairs only after all reader masks are known.
@@ -251,6 +499,37 @@ namespace Mixture
             throw std::invalid_argument("Invalid external resource access for " + node.Name);
     }
 
+    void RenderGraphAlgorithms::CullPasses(Vector<RGPassNode>& passes, const Vector<RGResourceNode>& resources)
+    {
+        const auto declared = Lower(passes, resources);
+        Dependencies(declared).Cull(passes, resources, declared);
+    }
+
+    bool RenderGraphAlgorithms::SortPasses(Vector<RGPassNode>& passes, SubmissionPlan* submissions)
+    {
+        // The standalone ordering API has no descriptors. Legacy handles
+        // therefore denote whole resources and need no descriptor validation.
+        Declarations declared;
+        for (auto& pass : passes)
+        {
+            pass.RecordingIndex = declared.size();
+            auto& uses = declared.emplace_back();
+            auto add = [&](RGResourceHandle handle, RGAccess access)
+            {
+                uses.push_back({handle, RGStage::None, access, State::Undefined});
+            };
+            for (auto handle : pass.Reads)
+                add(handle, RGAccess::Read);
+            for (const auto& write : pass.Writes)
+                add(write.Handle, RGAccess::Write);
+            for (auto handle : pass.BufferWrites)
+                add(handle, RGAccess::Write);
+        }
+        SubmissionPlan scratch;
+        Dependencies(declared).Order(passes, declared, {}, submissions ? *submissions : scratch);
+        return true;
+    }
+
     void RGExecutionPlan::Compile(QueueMapping queues)
     {
         Releases.clear();
@@ -258,17 +537,12 @@ namespace Mixture
         if (std::max({queues.Graphics, queues.Compute, queues.Transfer}) >= RHI::CompletionSet::Capacity)
             throw std::invalid_argument("Physical queue index exceeds completion capacity");
 
-        Vector<Vector<RGUsage>> declared;
-        declared.reserve(Passes.size());
-        for (auto& pass : Passes)
-        {
+        for (const auto& pass : Passes)
             queues.Resolve(pass.Queue);
-            pass.RecordingIndex = declared.size();
-            declared.push_back(DescribeUses(pass, Resources));
-        }
-        RenderGraphAlgorithms::CullPasses(Passes, Resources);
-        if (!RenderGraphAlgorithms::SortPasses(Passes, &Submissions))
-            throw std::logic_error("Cannot order render passes");
+        auto declared = Lower(Passes, Resources);
+        Dependencies dependencies(declared);
+        dependencies.Cull(Passes, Resources, declared);
+        dependencies.Order(Passes, declared, Resources, Submissions);
         RenderGraphAlgorithms::CalculateResourceLifetimes(Passes, Resources);
         for (size_t i = 0; i < Passes.size(); ++i)
         {

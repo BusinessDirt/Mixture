@@ -1,3 +1,4 @@
+#include "Mixture/Core/FrameClock.hpp"
 #include <gtest/gtest.h>
 #include "Mixture/Core/Base.hpp"
 #include "Mixture/Core/Time.hpp"
@@ -14,6 +15,62 @@
 
 namespace Mixture::Tests
 {
+    TEST(CoreTests, TickSequence)
+    {
+        FrameClock clock;
+        EXPECT_EQ(clock.Advance(0.5 / 60).count, 0u);
+        EXPECT_EQ(clock.Advance(0.5 / 60).count, 1u);
+        const auto batch = clock.Advance(6.25 / 60);
+        EXPECT_EQ(batch.count, 4u);
+        EXPECT_EQ(batch.dropped, 2u);
+        EXPECT_FLOAT_EQ(batch.alpha, 0.25f);
+        clock.Pause();
+        EXPECT_EQ(clock.Advance(10).count, 0u);
+        clock.Step();
+        EXPECT_EQ(clock.Advance(10).count, 1u);
+        EXPECT_EQ(clock.Advance(10).count, 0u);
+        clock.Resume();
+        EXPECT_EQ(clock.Advance(10).count, 0u);
+        EXPECT_FLOAT_EQ(clock.Advance(0.5 / 60).alpha, 1);
+        EXPECT_EQ(clock.Advance(0.5 / 60).count, 1u);
+        const auto six = clock.Advance(6.0 / 60);
+        EXPECT_EQ(six.count, 4u);
+        EXPECT_EQ(six.dropped, 2u);
+    }
+
+    TEST(CoreTests, InputEdges)
+    {
+        FrameClock clock;
+        TickInput input;
+        input.Press(Key::Space);
+        struct Listener final : Layer
+        {
+            unsigned Held = 0, Presses = 0;
+            void OnFixedUpdate(float, const TickInput& state) override
+            {
+                Held += state.Held(Key::Space);
+                Presses += state.Presses(Key::Space);
+            }
+        };
+        LayerStack stack;
+        auto& first = stack.PushLayer<Listener>();
+        auto& second = stack.PushLayer<Listener>();
+        for (double elapsed : {0.25 / 60, 4.0 / 60})
+        {
+            const auto batch = clock.Advance(elapsed);
+            for (unsigned i = 0; i < batch.count; ++i)
+                stack.DispatchFixedUpdate(input);
+        }
+        for (auto* listener : {&first, &second})
+        {
+            EXPECT_EQ(listener->Held, 4u);
+            EXPECT_EQ(listener->Presses, 1u);
+        }
+        input.Release(Key::Space);
+        EXPECT_FALSE(input.Held(Key::Space));
+        EXPECT_EQ(input.Releases(Key::Space), 1u);
+    }
+
 
 #if !defined(OPAL_DIST)
 	TEST(CoreTests, DistinguishesUnavailableResidentMemoryFromZero)

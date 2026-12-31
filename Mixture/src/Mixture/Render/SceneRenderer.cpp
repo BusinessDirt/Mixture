@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
+#include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Components.hpp"
 
@@ -7,12 +8,20 @@
 #include <cstring>
 #include <cstdlib>
 #include <unordered_set>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Mixture
 {
 	auto SceneView::Extract(Scene& scene, float aspect) -> SceneView
 	{
-		SceneView view;
+		return scene.Freeze(1, aspect);
+    }
+
+    SceneView SceneView::Interpolate(Scene& scene, float aspect, float alpha)
+    {
+        SceneView view;
 		// Compute ViewProjection matrix from active camera in scene
 		glm::mat4 viewMatrix(1.0f);
 		glm::mat4 projectionMatrix(1.0f);
@@ -23,8 +32,11 @@ namespace Mixture
 				   {
             if (camera.Primary && !foundCamera)
             {
-                viewMatrix = glm::inverse(transform.GetTransform());
-                cameraPosition = transform.Position;
+                auto pose = scene.Sample(e.id(), transform, alpha);
+                // Local look uses the latest camera orientation without modifying simulation.
+                pose.Rotation = transform.Rotation;
+                viewMatrix = glm::inverse(pose.GetTransform());
+                cameraPosition = pose.Position;
                 float camAspect = camera.FixedAspectRatio ? camera.AspectRatio : aspect;
                 projectionMatrix = glm::perspective(glm::radians(camera.Fov), camAspect, camera.NearClip, camera.FarClip);
                 foundCamera = true;
@@ -41,10 +53,11 @@ namespace Mixture
 		camData.Position = glm::vec4(cameraPosition.x, cameraPosition.y, cameraPosition.z, 0.0f);
 
 		auto& lightingData = view.Lighting;
-		scene.Each([&](flecs::entity, const LightComponent& light, const TransformComponent& transform) -> void
+		scene.Each([&](flecs::entity e, const LightComponent& light, const TransformComponent& current) -> void
 				   {
             if (!light.Enabled || lightingData.Header.x >= MaxSceneLights) return;
 
+            const auto transform = scene.Sample(e.id(), current, alpha);
             SceneLightData& gpuLight = lightingData.Lights[lightingData.Header.x++];
             const glm::vec3 direction = transform.Rotation * glm::vec3(0.0f, 0.0f, -1.0f);
             gpuLight.PositionRange = glm::vec4(transform.Position, light.Range);
@@ -52,11 +65,28 @@ namespace Mixture
             gpuLight.ColorIntensity = glm::vec4(light.Color, light.Intensity);
             gpuLight.SpotAngles = glm::vec4(glm::cos(glm::radians(light.SpotAngle)), 0.0f, 0.0f, 0.0f); });
 
-		scene.Each([&](flecs::entity, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
+        std::unordered_map<RHI::ITexture*, RHI::MaterialSnapshot> sampled;
+        scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
-            if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({.Model = transform.GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
-                                      .AlbedoMaps = mesh.MaterialAsset->GetAlbedoMaps()}); });
+            if (!mesh.Enabled || !mesh.MaterialAsset)
+                return;
+            auto bindings = mesh.MaterialAsset->Bindings();
+            if (!bindings.Texture)
+                bindings.Texture = Material::DefaultTexture();
+            auto maps = mesh.MaterialAsset->GetAlbedoMaps();
+            if (const auto& image = bindings.Texture->Texture; image && !maps)
+            {
+                auto [it, first] = sampled.try_emplace(image.get());
+                if (first)
+                {
+                    RHI::MaterialTable table(0);
+                    it->second = table.Pin(table.Publish({image}, 0));
+                }
+                maps = it->second;
+            }
+            view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(),
+                                  .Surface = mesh.MaterialAsset->GetData(),
+                                  .AlbedoMaps = std::move(maps), .Bindings = std::move(bindings)}); });
 		return view;
 	}
 
@@ -103,13 +133,20 @@ namespace Mixture
 		// entries when this completed frame slot is recorded again.
 		MaterialBuffers used;
         std::array<bool, 3> needed{};
-        Vector<RHI::ITexture*> sampled;
+        Ref<std::vector<MaterialBindings>> bindings;
+        Vector<Ref<RHI::ITexture>> sampled;
         std::unordered_set<RHI::ITexture*> declared;
         std::unordered_set<void*> pages;
         const bool supportsIndexing = m_Device.SupportsMaterialIndexing();
 		for (const auto& draw : view.Draws)
 		{
 			MaterialKey key;
+            if (draw.Bindings.Shader || (draw.Bindings.Texture && draw.Bindings.Texture != Material::DefaultTexture()))
+            {
+                if (!bindings)
+                    bindings = CreateRef<std::vector<MaterialBindings>>();
+                bindings->push_back(draw.Bindings);
+            }
 			const auto mode = draw.AlbedoMaps.Mode(supportsIndexing);
             needed.at(static_cast<size_t>(mode)) = true;
             auto surface = draw.Surface;
@@ -120,7 +157,7 @@ namespace Mixture
                 graph.Retain(draw.AlbedoMaps.Retain());
                 for (const auto& image : draw.AlbedoMaps.Images())
                     if (declared.insert(image.get()).second)
-                        sampled.push_back(image.get());
+                        sampled.push_back(image);
             }
 			auto [entry, first] = used.try_emplace(key);
 			auto& uniform = entry->second;
@@ -148,6 +185,8 @@ namespace Mixture
 			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .Mode = mode});
 		}
 		frame.Materials = std::move(used);
+        if (bindings)
+            graph.Retain(bindings);
 		graph.Retain(vertices);
 		graph.Retain(frame.Camera);
 		graph.Retain(frame.Lights);
@@ -184,12 +223,12 @@ namespace Mixture
                 depthInfo.DepthClearValue = 1.0f;
 
                 if (keepAlive)
-                    builder.SetSideEffect();
+                    builder.SetRoot(RGRoot::Export);
                 builder.Write(colorInfo);
                 builder.Write(depthInfo);
 
-                for (auto* image : sampled)
-                    builder.ReadSampled(*image);
+                for (const auto& image : sampled)
+                    builder.ReadSampled(image);
                 const auto shader = builder.ResolveShader("Default.slang");
                 RHI::PipelineDesc desc;
                 desc.Rasterizer.cullMode = RHI::CullMode::Back;

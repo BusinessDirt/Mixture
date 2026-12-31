@@ -65,6 +65,21 @@ namespace Mixture::RHI
 		 */
 		virtual ~IGraphicsDevice() = default;
 
+        /** Slot-owned color attachments sharing one memory range. Destroy
+         * borrowed-image wrappers before their native images and backing. */
+        struct ColorRegion
+        {
+            Ref<void> Storage;
+            Vector<Scope<ITexture>> Images;
+        };
+
+        /** Application thread. Return null to request ordinary pooled images
+         * if native placement cannot satisfy the descriptor or requirements. */
+        virtual Ref<ColorRegion> CreateColorRegion(const TextureDesc&, size_t) { return {}; }
+
+        /** Requires distinct placed images and explicit alias activation barriers. */
+        virtual bool SupportsColorImageReuse() const { return false; }
+
         /** True when the fixed material page and dynamically uniform index are supported. */
         virtual bool SupportsMaterialIndexing() const { return false; }
 

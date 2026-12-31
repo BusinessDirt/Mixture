@@ -1,4 +1,6 @@
 #include "mxpch.hpp"
+#include "Mixture/Core/Memory/FrameArena.hpp"
+#include <algorithm>
 #include "Mixture/Render/RenderStats.hpp"
 
 namespace Mixture
@@ -11,6 +13,26 @@ namespace Mixture
 
 #if !defined(OPAL_DIST)
     static thread_local size_t s_StagingBytes = 0;
+
+    void RenderStats::RecordAcquisition(double slotMs, double imageMs)
+    {
+        m_FrameStats.FrameWaitMs = slotMs;
+        m_FrameStats.ImageAcquireMs = imageMs;
+    }
+
+    void RenderStats::RecordJoin(double joinMs, double queueMs, size_t scratchBytes)
+    {
+        m_FrameStats.RecordingJoinMs += joinMs;
+        m_FrameStats.MaxRecordingQueueMs = std::max(m_FrameStats.MaxRecordingQueueMs, queueMs);
+        m_FrameStats.WorkerScratchPeakBytes = std::max(m_FrameStats.WorkerScratchPeakBytes, scratchBytes);
+    }
+
+    void RenderStats::RecordDeclarations(const FrameArena& arena)
+    {
+        m_FrameStats.DeclarationPeakBytes = arena.PeakBytes();
+        m_FrameStats.DeclarationFallbacks = arena.FallbackCount();
+        m_FrameStats.DeclarationExhaustions = arena.Exhaustions();
+    }
 
     void RenderStats::RecordStaging(size_t bytes)
     {
@@ -28,6 +50,8 @@ namespace Mixture
 
 	void RenderStats::ResetFrameStats()
 	{
+        m_FrameStats.RecordingJoinMs = 0;
+        m_FrameStats.MaxRecordingQueueMs = 0;
         m_FrameStats.DescriptorAllocations = 0;
         m_FrameStats.BarrierCalls = 0;
         m_FrameStats.NativeStateCalls = 0;

@@ -16,6 +16,7 @@
 namespace Mixture
 {
 	struct ApplicationDescription;
+    class FrameCoordinator;
 }
 
 namespace Mixture::RHI
@@ -32,6 +33,25 @@ namespace Mixture::RHI
 	};
 
     class IGraphicsContext;
+
+    /** Exclusive application-thread reservation, borrowed from a longer-lived context.
+     * Offscreen recording consumes it. Dropping an unused reservation abandons it.
+     */
+    class SlotLease
+    {
+    public:
+        SlotLease(const SlotLease&) = delete;
+        SlotLease& operator=(const SlotLease&) = delete;
+        SlotLease(SlotLease&& other) noexcept;
+        SlotLease& operator=(SlotLease&& other) noexcept;
+        ~SlotLease();
+        explicit operator bool() const noexcept { return m_Owner != nullptr; }
+
+    private:
+        friend class IGraphicsContext;
+        explicit SlotLease(IGraphicsContext& owner) noexcept;
+        IGraphicsContext* m_Owner = nullptr;
+    };
 
     /**
      * Exclusive application-thread lease on a drawable. Dropping the lease without
@@ -104,6 +124,9 @@ namespace Mixture::RHI
 		 */
 		virtual void OnResize(uint32_t width, uint32_t height) = 0;
 
+        /** Consume this context's live reservation. Empty on a skipped drawable. */
+        std::optional<FrameLease> Acquire(SlotLease&& slot);
+
         /** Acquire a drawable on the application thread. Empty when unavailable. */
         std::optional<FrameLease> Acquire();
 
@@ -136,16 +159,34 @@ namespace Mixture::RHI
          */
         virtual void FlushUploads() {}
 
+        /** Application-thread recording state that a GPU completion cannot unblock. */
+        bool UploadConflict() const { return m_Lease || m_List || m_Batching || m_Submitted; }
+
+        /** Application-thread probe. Never waits for a frame slot or acquires a drawable. */
+        bool CanSubmitUploads();
+
+        /** Submit prepared copies before acquisition. Returns zero for synchronous host writes.
+         * Call only after a successful probe. Throws on submission failure.
+         */
+        QueueToken SubmitPendingUploads();
+
+        /** Flush pending uploads for graph batches without consuming the live drawable. */
+        virtual QueueToken FlushFrameUploads() { return {}; }
+
+        /** Borrow the current drawable while recording on the application thread. */
+        ITexture* Drawable() const { return m_Lease ? m_Lease->Image() : nullptr; }
+
         /** Physical queue IDs valid for this device, with aliases collapsed. */
         virtual QueueMapping Queues() const { return {}; }
         virtual bool SupportsCompute(uint32_t) const { return false; }
 
         /**
-         * Record and submit ordered offscreen batches on the application thread.
+         * Record and submit ordered batches (optionally under the active drawable lease) on the application thread.
          * Keep resources until the slot drains, including on partial failure.
          * A rejection throws and no later batch is recorded or submitted.
          */
-        Vector<QueueToken> Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained);
+        Vector<QueueToken> Submit(std::span<const CommandBatch> batches, Vector<Ref<void>> retained,
+                                  bool presenting = false);
 
         /** Consume a submitted lease on the application thread. */
         void Present(FrameLease&& frame);
@@ -211,6 +252,10 @@ namespace Mixture::RHI
             throw std::logic_error("Backend does not support batch submission");
         }
 
+        /** Probe every queue before allowing storage reset. Throws on device loss. */
+        virtual bool HasPendingCopies() const { return false; }
+        virtual QueueToken SubmitCopies() { return {}; }
+        virtual bool SlotReady() { return true; }
         virtual void PrepareSlot() = 0;
         virtual ITexture* AcquireImage() = 0;
         virtual Scope<ICommandList> CreateList() = 0;
@@ -227,6 +272,13 @@ namespace Mixture::RHI
 
     private:
         friend class FrameLease;
+        friend class SlotLease;
+        friend class Mixture::FrameCoordinator;
+        std::optional<SlotLease> TryAdmit();
+        SlotLease WaitForSlot();
+        void BeginOffscreen();
+        void ConsumeSlot() noexcept;
+        SlotLease* m_Slot = nullptr;
         friend class ICommandList;
         enum class ReleaseReason { Normal, Presented, SubmissionFailed };
         void Release(ReleaseReason reason = ReleaseReason::Normal) noexcept;

@@ -1,3 +1,4 @@
+#include "Mixture/Core/Memory/FrameArena.hpp"
 #include <gtest/gtest.h>
 #include <stdexcept>
 #include "Mixture/Core/Memory/LRUCache.hpp"
@@ -6,6 +7,34 @@
 
 namespace Mixture::Tests
 {
+
+    TEST(MemoryTests, EarlyReset)
+    {
+        FrameArena arena(8, 8);
+        auto* value = arena.Alloc<uint64_t>(42);
+        ASSERT_NE(value, nullptr);
+        EXPECT_FALSE(arena.TryReset(false, {}));
+        RHI::QueueToken tokens[] = {{0, 0}, {1, 1}};
+        EXPECT_FALSE(arena.TryReset(true, tokens));
+        EXPECT_EQ(*value, 42u);
+        tokens[1].Value = 0;
+        EXPECT_TRUE(arena.TryReset(true, tokens));
+        EXPECT_EQ(arena.Alloc<uint64_t>(), value);
+    }
+
+    TEST(MemoryTests, Overflow)
+    {
+        FrameArena arena(8, 8);
+        ASSERT_NE(arena.Alloc<uint64_t>(), nullptr);
+        ASSERT_NE(arena.Alloc<uint64_t>(), nullptr);
+        EXPECT_EQ(arena.Alloc<char>(), nullptr);
+        EXPECT_EQ(arena.PeakBytes(), 16u);
+        EXPECT_EQ(arena.FallbackCount(), 1u);
+        EXPECT_EQ(arena.Exhaustions(), 1u);
+        ASSERT_TRUE(arena.TryReset(true, {}));
+        EXPECT_NE(arena.Alloc<uint64_t>(), nullptr);
+        EXPECT_EQ(arena.PeakBytes(), 16u);
+    }
 
 	// --- LRUCache Tests ---
 
