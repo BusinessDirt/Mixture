@@ -31,3 +31,9 @@ Local run passed 285 native tests with validation and 49 Python tests. Release E
 ## A2 editor import
 
 Content Browser accepts a local .glb source path. One async import validates the owned bytes before creating the project file. Existing destinations are protected, and validating a file in place reuses its identity. Registration and deferred scene insertion run on the application thread. On detach the panel joins the import. ImportProtectsExistingPayloadAndIdentity passed including malformed input cleanup. Both builds, format checks, clang-tidy on the four affected translation units, 49 Python tests and 286 validated native tests passed. Automated GUI input and a fresh-process authoring run remain pending.
+
+## B1 catalog browser
+
+Branch codex/playable-browser. Moved directory traversal off the draw thread. A single background scan per second observes registry and metadata changes and sends changed and removed rows to the panel. It reads no asset payloads. Name and type filters search under the current folder. Hidden sidecars, nested folders, unchanged scans, lost metadata and deletion are covered by AssetBrowserTests. This still polls the directory tree. It does not add a second engine subscription. Detach joins the scan before resetting the model.
+
+Initial smoke found duplicate registration when applying a scan. Browsing is now read-only. Both normal and shader recovery smoke passed after this change. Release builds passed, Python 49 passed, validated native 287 passed, zero skips. Format and tidy passed for the model, panel and regression test. Interactive filter and large-tree performance checks remain pending.

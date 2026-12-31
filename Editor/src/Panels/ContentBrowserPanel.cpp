@@ -10,7 +10,7 @@
 namespace Mixture
 {
 	ContentBrowserPanel::ContentBrowserPanel(std::filesystem::path assetsPath, Ref<EditorContext> context)
-		: IEditorPanel("Content Browser", true), m_Context(std::move(context)), m_BaseDirectory(std::move(assetsPath)), m_CurrentDirectory(m_BaseDirectory)
+		: IEditorPanel("Content Browser", true), m_Context(std::move(context)), m_BaseDirectory(std::move(assetsPath))
 	{
 		if (!std::filesystem::exists(m_BaseDirectory))
 		{
@@ -20,6 +20,14 @@ namespace Mixture
 
 	void ContentBrowserPanel::OnDetach()
 	{
+		if (m_Scan.valid())
+		{
+			m_Scan.wait();
+			m_Scan = {};
+		}
+		m_Model = {};
+		m_Rows.clear();
+		m_UntilScan = 0;
 		if (m_Import.valid())
 		{
 			m_Import.wait();
@@ -27,8 +35,42 @@ namespace Mixture
 		}
 	}
 
-	void ContentBrowserPanel::OnUpdate(float)
+	void ContentBrowserPanel::Refresh(float dt)
 	{
+		using namespace std::chrono_literals;
+		m_UntilScan -= dt;
+		if (m_Scan.valid())
+		{
+			if (m_Scan.wait_for(0s) != std::future_status::ready)
+				return;
+			auto changes = m_Scan.get();
+			m_ScanError = changes.Error;
+			for (const auto& path : changes.Removed)
+				m_Rows.erase(path);
+			for (auto& row : changes.Updated)
+			{
+				const auto key = row.Path;
+				m_Rows.insert_or_assign(key, std::move(row));
+			}
+		}
+		if (m_UntilScan <= 0)
+		{
+			m_UntilScan = 1.f;
+			m_Scan = std::async(std::launch::async, [this, root = m_BaseDirectory]
+								{ return m_Model.Scan(root, AssetRegistry::Get()); });
+		}
+	}
+
+	void ContentBrowserPanel::OnUpdate(float dt)
+	{
+		try
+		{
+			Refresh(dt);
+		}
+		catch (const std::exception& error)
+		{
+			m_ScanError = error.what();
+		}
 		if (!m_Import.valid() || m_Import.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 			return;
 		try
@@ -49,9 +91,11 @@ namespace Mixture
 				m_ImportMessage = "Mesh registered, but upload could not be queued";
 				return;
 			}
+			m_UntilScan = 0;
 			m_ImportMessage = "Queued " + result->FilePath.string();
 			if (m_Context)
 				m_Context->Defer([path = result->FilePath](EditorContext& editor)
+									 -> void
 								 {
                     if (auto scene = editor.GetScene())
                     {
@@ -90,7 +134,7 @@ namespace Mixture
 			ImGui::TextWrapped("%s", m_ImportMessage.c_str());
 
 		// Top Navigation Bar
-		if (m_CurrentDirectory != m_BaseDirectory)
+		if (!m_CurrentDirectory.empty())
 		{
 			if (ImGui::Button("<- Back"))
 			{
@@ -99,9 +143,20 @@ namespace Mixture
 			ImGui::SameLine();
 		}
 
-		std::string relPath = std::filesystem::relative(m_CurrentDirectory, m_BaseDirectory).string();
-		ImGui::Text("Assets/%s", relPath == "." ? "" : relPath.c_str());
-
+		ImGui::Text("Assets/%s", m_CurrentDirectory.generic_string().c_str());
+		ImGui::InputTextWithHint("##Search", "Search this folder", m_Filter.data(), m_Filter.size());
+		if (ImGui::BeginCombo("Type", m_Type == AssetType::None ? "All" : Utils::AssetTypeToString(m_Type)))
+		{
+			for (uint8_t index = 0; index < static_cast<uint8_t>(AssetType::Count); ++index)
+			{
+				const auto type = static_cast<AssetType>(index);
+				if (ImGui::Selectable(index ? Utils::AssetTypeToString(type) : "All", type == m_Type))
+					m_Type = type;
+			}
+			ImGui::EndCombo();
+		}
+		if (!m_ScanError.empty())
+			ImGui::TextWrapped("%s", m_ScanError.c_str());
 		ImGui::Separator();
 
 		float cellSize = m_ThumbnailSize + m_Padding;
@@ -112,44 +167,25 @@ namespace Mixture
 
 		ImGui::Columns(columnCount, nullptr, false);
 
-		if (std::filesystem::exists(m_CurrentDirectory))
+		const auto search = AssetBrowserModel::Fold(m_Filter.data());
+		for (const auto& [path, row] : m_Rows)
 		{
-			for (auto& directoryEntry : std::filesystem::directory_iterator(m_CurrentDirectory))
+			if (!row.Matches(m_CurrentDirectory, search, m_Type))
+				continue;
+			ImGui::PushID(path.generic_string().c_str());
+			const char* label = row.Folder ? "Folder" : row.Metadata.Type == AssetType::None ? "File"
+																							 : Utils::AssetTypeToString(row.Metadata.Type);
+			ImGui::Button(label, ImVec2(m_ThumbnailSize, m_ThumbnailSize));
+			if (row.Folder && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 			{
-				const auto& path = directoryEntry.path();
-				std::string filenameString = path.filename().string();
-
-				ImGui::PushID(filenameString.c_str());
-
-				bool isDirectory = directoryEntry.is_directory();
-				const char* icon = isDirectory ? "[Dir]" : "[File]";
-
-				if (!isDirectory)
-				{
-					std::string ext = path.extension().string();
-					if (ext == ".png" || ext == ".jpg" || ext == ".dds")
-						icon = "[Tex]";
-					else if (ext == ".slang" || ext == ".spv" || ext == ".glsl")
-						icon = "[Shd]";
-					else if (ext == ".glb" || ext == ".gltf" || ext == ".obj" || ext == ".fbx")
-						icon = "[Mesh]";
-				}
-
-				ImGui::Button(icon, ImVec2(m_ThumbnailSize, m_ThumbnailSize));
-
-				if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-				{
-					if (isDirectory)
-					{
-						m_CurrentDirectory /= path.filename();
-					}
-				}
-
-				ImGui::TextWrapped("%s", filenameString.c_str());
-
-				ImGui::NextColumn();
-				ImGui::PopID();
+				m_CurrentDirectory = path;
+				m_Filter.front() = 0;
 			}
+			ImGui::TextWrapped("%s", path.filename().string().c_str());
+			if (!row.Error.empty())
+				ImGui::TextWrapped("%s", row.Error.c_str());
+			ImGui::NextColumn();
+			ImGui::PopID();
 		}
 
 		ImGui::Columns(1);
