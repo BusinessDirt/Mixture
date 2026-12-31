@@ -10,6 +10,7 @@
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Util/Util.hpp"
 
+#include <functional>
 #include <unordered_map>
 
 namespace Mixture
@@ -79,7 +80,7 @@ namespace Mixture
         friend class AssetManager;
         // Prepared and applied in one publication boundary. No intervening pipeline creation.
 		static RHI::IGraphicsDevice* s_Device;
-		static AssetManager::CommitUpload Prepare(const Ref<IAsset>& candidate);
+		static std::function<uint64_t()> Prepare(const Ref<IAsset>& candidate);
 		static std::unordered_map<ShaderCacheKey, Ref<RHI::IShader>, ShaderCacheKeyHash> s_Cache;
 		static std::unordered_map<UUID, uint64_t> s_Versions;
 		static std::mutex s_Mutex;

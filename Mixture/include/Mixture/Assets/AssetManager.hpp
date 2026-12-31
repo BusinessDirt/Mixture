@@ -82,8 +82,10 @@ namespace Mixture
 			return m_Initialized.load();
 		}
 
-		// The application thread prepares GPU work outside locks. An empty
-		// commit rejects the candidate. A successful commit must not throw.
+        // The application thread prepares GPU work outside locks. An empty
+        // result rejects the candidate. After physical completion the hook
+        // finalizes private data before native activation and public replacement.
+        // It must not throw, publish externally or reenter publication.
 		using CommitUpload = std::function<void()>;
 		using PrepareUpload = std::function<CommitUpload(const Ref<IAsset>&)>;
 		void SetUploader(AssetType type, PrepareUpload prepare);
@@ -288,6 +290,7 @@ namespace Mixture
             uint64_t Generation, Revision, Boundary;
         };
         uint64_t m_Boundary = 0;
+        size_t m_AdmissionCursor = 0;
         bool MakeRoom(UUID id, uint64_t priority, size_t bytes);
         AssetDependencies m_Dependencies;
         void ExpandDependencies(std::vector<Demand>& demands);

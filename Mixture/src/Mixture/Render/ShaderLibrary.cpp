@@ -47,7 +47,7 @@ namespace Mixture
 		s_Device = &device;
 	}
 
-	auto ShaderLibrary::Prepare(const Ref<IAsset>& candidate) -> AssetManager::CommitUpload
+	auto ShaderLibrary::Prepare(const Ref<IAsset>& candidate) -> std::function<uint64_t()>
 	{
 		auto asset = std::dynamic_pointer_cast<ShaderAsset>(candidate);
 		if (!asset || !asset->IsValid())
@@ -84,13 +84,14 @@ namespace Mixture
 		if (!pipelines)
 			return {};
 
-		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]() -> void
+		return [id, version, stages = std::move(stages), pipelines = std::move(pipelines)]() -> uint64_t
 		{
 			std::scoped_lock lock(s_Mutex);
 			pipelines();
 			for (const auto& [key, shader] : stages)
 				s_Cache.at(key) = shader;
             s_Versions.at(id) = version;
+            return version;
 		};
 	}
 

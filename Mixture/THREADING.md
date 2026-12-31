@@ -142,8 +142,12 @@ window. Undelivered subscribers stay queued and are rechecked on dispatch.
 Legacy `PublishPending` leaves notifications for `DispatchReloadCallbacks`. The default limit is eight
 candidates per frame. `WaitForIdle` also publishes ready candidates and is for
 the application thread. Configure upload handlers on that thread outside a
-publish call. Preparation may fail or be superseded. Only a current candidate
-can commit, and the commit must succeed without reentering publication.
+publish call. Preparation may fail or be superseded. After physical completion
+the uploader hook finalizes private candidate data outside the cache lock.
+The hook must not throw, publish independently or reenter publication.
+The engine still prepares native shader and pipeline replacements and checks
+currency before installing the group. Only a successful swap emits a generation
+diagnostic.
 A failed candidate leaves the previous resident asset intact. Hot reload keeps
 the handle valid. Resolve it again to access the replacement. Existing shared references
 remain usable after eviction. PinResident returns the record generation and
@@ -246,6 +250,9 @@ a shader and texture across reload. The application validates every affected
 surface before invoking shader and pipeline preparation. Failed preparation
 discards the candidate. A successful commit replaces resource bindings while
 retaining edited parameters, then queues notifications outside the cache lock.
+Extraction pins a conventional sampled page for each resolved runtime texture
+unless the material already supplies an explicit page. Multiple draws can share
+that frozen page. A subsequent reload only affects later extractions.
 
 ## Upload publication
 
@@ -253,7 +260,11 @@ ConfigureUploads borrows the live context through AssetManager shutdown. At
 the application boundary before drawable acquisition, PublishReady polls
 accepted queue tokens, admits work without waiting for a slot, and submits
 at most one batch. The default limits are eight candidates, a 2 ms preparation
-window, 16 MiB per batch and 32 MiB outstanding. Preparation is
+window, 16 MiB per batch and 32 MiB outstanding. A rotating cursor limits
+admission inspections to the candidate count, including blocked entries.
+Admission and upload preparation receive up to a quarter and half of the
+window respectively. Ready publication receives at least a quarter and
+can use remaining time. Preparation is
 non-preemptive. A whole asset exceeding the byte limits is rejected. A busy
 slot, ring or spill allocation postpones work. WaitForIdle is an explicit
 application-thread drain for setup and tests. A live drawable or command

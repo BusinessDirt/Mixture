@@ -2135,6 +2135,73 @@ namespace Mixture::Tests
 		EXPECT_EQ(context.GetCommandBuffer(), nullptr);
 	}
 
+    TEST(PipelineCacheTests, DelayedUploadActivatesNativeShaderBeforePublication)
+    {
+        MockGraphicsDevice device;
+        auto& assets = AssetManager::Get();
+        const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+        std::filesystem::create_directories(root / "Shader");
+        std::ofstream(root / "Shader/live.spv") << "live";
+        struct Cleanup
+        {
+            std::filesystem::path Root;
+            ~Cleanup()
+            {
+                ShaderLibrary::Shutdown();
+                PipelineCache::Shutdown();
+                AssetManager::Get().Shutdown();
+                std::filesystem::remove_all(Root);
+            }
+        } cleanup{root};
+
+        auto reader = IAssetExecutor::Create();
+        auto* queue = reader.get();
+        assets.Init(std::move(reader));
+        assets.SetAssetRoot(root);
+        PipelineCache::Init(device);
+        ShaderLibrary::Init(device);
+        assets.GetAsset(AssetType::Shader, "live.spv");
+        assets.WaitForIdle();
+        const auto handle = assets.GetAsset(AssetType::Shader, "live.spv");
+        const auto prior = assets.PinResident(handle.ID);
+        ASSERT_TRUE(prior.Asset);
+        auto shader = ShaderLibrary::AcquireShader(handle, RHI::ShaderStage::Vertex);
+        ASSERT_TRUE(shader);
+        RHI::PipelineDesc descriptor;
+        descriptor.VertexShader = shader.get();
+        auto first = PipelineCache::AcquirePipeline(descriptor);
+        ASSERT_TRUE(first);
+        RHI::CompletionFrontier frontier;
+        assets.SetUploadBackend([] { return RHI::QueueToken{0, 1}; },
+                                [&](const auto& uses) { return frontier.IsComplete(uses); });
+        int completed = 0;
+        assets.SetUploader(AssetType::Shader, [&](const auto&)
+        {
+            return [&]
+            {
+                EXPECT_EQ(assets.PinResident(handle.ID).Asset, prior.Asset);
+                ++completed;
+            };
+        });
+        ASSERT_TRUE(assets.ReloadAsset(handle.ID));
+        queue->WaitForIdle();
+        queue->WaitForDecodes();
+        assets.PublishPending();
+        EXPECT_EQ(completed, 0);
+        EXPECT_EQ(assets.PinResident(handle.ID).Asset, prior.Asset);
+        frontier.Signal({0, 1});
+        assets.PublishPending();
+        EXPECT_EQ(completed, 1);
+        EXPECT_NE(assets.PinResident(handle.ID).Asset, prior.Asset);
+        auto next = ShaderLibrary::AcquireShader(handle, RHI::ShaderStage::Vertex);
+        ASSERT_TRUE(next);
+        EXPECT_EQ(next->GetIdentity().Version, shader->GetIdentity().Version + 1);
+        EXPECT_EQ(device.PipelineCreationCount, 2u);
+        descriptor.VertexShader = next.get();
+        EXPECT_NE(PipelineCache::AcquirePipeline(descriptor), first);
+        EXPECT_EQ(device.PipelineCreationCount, 2u);
+    }
+
 	TEST(PipelineCacheTests, ShaderReloadReleasesAndRecreatesDependentPipelines)
 	{
 		MockGraphicsDevice device;

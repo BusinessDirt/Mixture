@@ -99,6 +99,7 @@ namespace Mixture
             m_Cancelled.clear();
             m_ReservedGPU = 0;
             m_ReservedCPU = 0;
+            m_AdmissionCursor = 0;
             m_Dependencies = {};
 		}
 		{
@@ -644,7 +645,9 @@ namespace Mixture
             // inspect the new GPU handles, after the scheduler releases its ticket.
             if (it->Upload)
                 m_Cancelled.push_back({it->Asset, it->Upload, it->Bytes + it->ReservedGPU});
-			m_Pending.erase(it);
+            if (static_cast<size_t>(it - m_Pending.begin()) < m_AdmissionCursor)
+                --m_AdmissionCursor;
+            m_Pending.erase(it);
 			return;
 		}
 	}
@@ -941,6 +944,9 @@ namespace Mixture
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();
         auto elapsed = [&] { return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start); };
+        using Microseconds = std::chrono::microseconds;
+        const auto window = std::max(Microseconds::zero(), budget.Preparation);
+        const auto quarter = window / 4 + Microseconds(window.count() % 4 != 0);
         auto limit = budget.Candidates;
         PublicationReport report;
         size_t remaining;
@@ -948,11 +954,15 @@ namespace Mixture
             std::scoped_lock lock(m_CacheMutex);
             ++m_Boundary;
             remaining = m_Pending.size();
-            size_t admission = limit;
-            for (auto& candidate : m_Pending)
+            // Charge blocked inspections too. Resume at the next candidate so
+            // even a long prefix of pinned uploads cannot starve later work.
+            const auto scans = std::min(limit, remaining);
+            while (report.AdmissionScans < scans && elapsed() < quarter)
             {
-                if (!admission || elapsed() >= budget.Preparation)
-                    break;
+                if (m_AdmissionCursor >= remaining)
+                    m_AdmissionCursor = 0;
+                auto& candidate = m_Pending[m_AdmissionCursor++];
+                ++report.AdmissionScans;
                 auto it = m_Uploaders.find(candidate.Request->Type);
                 if (candidate.Upload || it == m_Uploaders.end())
                     continue;
@@ -969,7 +979,6 @@ namespace Mixture
                     report.Pressure = true;
                     continue;
                 }
-                --admission;
                 candidate.Upload = m_Uploads.Enqueue(bytes,
                     [this, request = candidate.Request, asset = candidate.Asset, prepare = it->second]() -> CommitUpload
                 {
@@ -990,7 +999,8 @@ namespace Mixture
             }
         }
         UploadBudget upload{.Candidates = limit};
-        upload.Preparation = std::min(upload.Preparation, budget.Preparation - elapsed());
+        // Leave a portion of the window for ready work even under sustained pressure.
+        upload.Preparation = std::min(upload.Preparation, std::max(quarter, window / 2));
         m_LastUploads = m_Uploads.Pump(upload);
         {
             std::scoped_lock lock(m_CacheMutex);
@@ -1003,7 +1013,9 @@ namespace Mixture
             });
             RetiringBytes();
         }
-        while (remaining-- && limit && elapsed() < budget.Preparation)
+        const auto publicationStart = elapsed();
+        const auto publicationWindow = std::max(quarter, window - publicationStart);
+        while (remaining-- && limit && elapsed() - publicationStart < publicationWindow)
         {
 			Candidate candidate;
 			{
@@ -1025,13 +1037,17 @@ namespace Mixture
                 report.Pressure |= blocked;
                 if (blocked || waitingForUpload || waitingForBindings)
                 {
-                    // Rotate once per boundary so children can publish first, even at limit one.
+                    // Preserve the next admission position while rotating past
+                    // parents whose children must publish first.
                     m_Pending.push_back(std::move(front));
                     m_Pending.pop_front();
+                    m_AdmissionCursor = m_AdmissionCursor ? m_AdmissionCursor - 1 : m_Pending.size() - 1;
                     continue;
                 }
                 candidate = std::move(front);
                 m_Pending.pop_front();
+                if (m_AdmissionCursor)
+                    --m_AdmissionCursor;
                 --limit;
 			}
 
@@ -1045,7 +1061,8 @@ namespace Mixture
 
             // Native shader and pipeline replacement is synchronous. Prepare here so
             // a deferred upload cannot commit a snapshot of an earlier frame's cache.
-            CommitUpload shaderSwap;
+            std::function<uint64_t()> shaderSwap;
+            uint64_t shaderGeneration = 0;
             CommitUpload commit = [] {};
             if (!compatible)
             {
@@ -1054,7 +1071,13 @@ namespace Mixture
             }
             else if (candidate.Upload)
                 commit = std::move(candidate.Upload->CommitReady);
-            else if (request->Type == AssetType::Shader && this == &AssetManager::Get() && ShaderLibrary::IsInitialized())
+            if (commit && IsCurrent(request))
+                commit();
+            else
+                commit = {};
+
+            if (commit && request->Type == AssetType::Shader && this == &AssetManager::Get() &&
+                ShaderLibrary::IsInitialized())
             {
                 try
                 {
@@ -1111,16 +1134,18 @@ namespace Mixture
                     throw;
                 }
                 // Only the internal, prebuilt cache swap runs under this lock.
-                // Uploader extensions and subscriber callbacks run after release.
+                // Private upload hooks ran before the lock. Subscribers run after release.
                 if (shaderSwap)
-                    shaderSwap();
+                    shaderGeneration = shaderSwap();
                 record->second = {request->Generation, m_NextRevision++, m_Boundary};
                 if (staged)
                     m_Dependencies = std::move(*staged);
                 for (auto& [material, bindings] : changes)
                     material->m_Bindings = std::move(bindings);
 			}
-            commit();
+            if (shaderGeneration)
+                OPAL_INFO("AssetManager", "Reloaded Shader Asset: {} generation {}",
+                          static_cast<uint64_t>(request->ID), shaderGeneration);
             ++report.Published;
 			Notify(request->Type, request->ID);
         }

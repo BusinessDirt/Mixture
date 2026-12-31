@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
+#include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Components.hpp"
 
@@ -7,6 +8,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -63,16 +65,28 @@ namespace Mixture
             gpuLight.ColorIntensity = glm::vec4(light.Color, light.Intensity);
             gpuLight.SpotAngles = glm::vec4(glm::cos(glm::radians(light.SpotAngle)), 0.0f, 0.0f, 0.0f); });
 
-		scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
+        std::unordered_map<RHI::ITexture*, RHI::MaterialSnapshot> sampled;
+        scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
             if (!mesh.Enabled || !mesh.MaterialAsset)
                 return;
             auto bindings = mesh.MaterialAsset->Bindings();
             if (!bindings.Texture)
                 bindings.Texture = Material::DefaultTexture();
-            view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
-                                      .AlbedoMaps = mesh.MaterialAsset->GetAlbedoMaps(),
-                                      .Bindings = std::move(bindings)}); });
+            auto maps = mesh.MaterialAsset->GetAlbedoMaps();
+            if (const auto& image = bindings.Texture->Texture; image && !maps)
+            {
+                auto [it, first] = sampled.try_emplace(image.get());
+                if (first)
+                {
+                    RHI::MaterialTable table(0);
+                    it->second = table.Pin(table.Publish({image}, 0));
+                }
+                maps = it->second;
+            }
+            view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(),
+                                  .Surface = mesh.MaterialAsset->GetData(),
+                                  .AlbedoMaps = std::move(maps), .Bindings = std::move(bindings)}); });
 		return view;
 	}
 

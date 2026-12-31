@@ -1810,3 +1810,26 @@ TEST_F(PublicationTests, CameraReversalDuringShaderReload)
     EXPECT_EQ(callbacks, 5u);
     Assets.RemoveReloadCallback(subscription);
 }
+
+TEST_F(PublicationTests, ReadyWorkBehindBlockedUploads)
+{
+    RHI::CompletionFrontier frontier;
+    uint64_t submitted = 0;
+    Assets.SetUploadBackend([&] { return RHI::QueueToken{0, ++submitted}; },
+                            [&](const auto& uses) { return frontier.IsComplete(uses); });
+    Assets.SetUploader(AssetType::Mesh, [](const auto&) { return [] {}; });
+    auto a = Assets.RequestAsset(71);
+    auto b = Assets.RequestAsset(72);
+    Decode();
+    auto shader = Assets.RequestAsset(101);
+    Decode();
+    PublicationBudget budget{.Candidates = 1, .Preparation = std::chrono::seconds(1)};
+    for (int i = 0; i < 4; ++i)
+        EXPECT_LE(Assets.PublishReady(budget).AdmissionScans, budget.Candidates);
+    EXPECT_EQ(submitted, 2u);
+    EXPECT_EQ(shader.Status(), ResidencyStatus::Published);
+    EXPECT_EQ(a.Status(), ResidencyStatus::Pending);
+    EXPECT_EQ(b.Status(), ResidencyStatus::Pending);
+    frontier.Signal({0, submitted});
+    Assets.WaitForIdle();
+}

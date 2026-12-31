@@ -43,6 +43,7 @@ namespace Mixture
     struct PublicationReport
     {
         size_t Published = 0, Notified = 0, Deferred = 0;
+        size_t AdmissionScans = 0;
         bool Pressure = false;
     };
 
