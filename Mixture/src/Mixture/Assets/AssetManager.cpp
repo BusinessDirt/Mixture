@@ -75,6 +75,7 @@ namespace Mixture
 			m_Uploaders.clear();
 		}
         m_Uploads = {};
+        m_UploadContext = nullptr;
         m_LastUploads = {};
 		executor->Shutdown();
         executor->WaitForDecodes();
@@ -99,6 +100,8 @@ namespace Mixture
 
 	void AssetManager::WaitForIdle()
 	{
+        if (m_UploadContext && m_UploadContext->UploadConflict())
+            throw std::logic_error("Asset drain requires an idle context. Release the drawable or command list first");
         CollectResidency();
 		Ref<IAssetExecutor> executor;
 		{
@@ -109,6 +112,9 @@ namespace Mixture
         {
             executor->WaitForIdle();
             executor->WaitForDecodes();
+            // A provider or publication callback can begin recording during a drain.
+            if (m_UploadContext && m_UploadContext->UploadConflict())
+                throw std::logic_error("Asset drain interrupted by an active drawable or command list");
             PublishReady(SIZE_MAX);
             {
                 std::scoped_lock lock(m_CacheMutex);
@@ -789,6 +795,7 @@ namespace Mixture
         m_Uploads.SetBackend([&context] { return context.CanSubmitUploads(); },
             [&context] { return context.SubmitPendingUploads(); },
             [&device](const auto& uses) { return device.IsComplete(uses); });
+        m_UploadContext = &context;
         SetUploader(AssetType::Texture, [&device](const Ref<IAsset>& asset) -> CommitUpload
         {
             auto image = std::dynamic_pointer_cast<TextureAsset>(asset);

@@ -129,7 +129,7 @@ namespace Mixture::RHI
 
     bool IGraphicsContext::CanSubmitUploads()
     {
-        return !m_Lease && !m_List && !m_Batching && !m_Submitted && (m_Slot || SlotReady());
+        return !UploadConflict() && (m_Slot || SlotReady());
     }
 
     QueueToken IGraphicsContext::SubmitPendingUploads()

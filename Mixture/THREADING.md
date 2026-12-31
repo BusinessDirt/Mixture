@@ -234,7 +234,9 @@ at most one batch. The default limits are eight candidates, a 2 ms preparation
 window, 16 MiB per batch and 32 MiB outstanding. Preparation is
 non-preemptive. A whole asset exceeding the byte limits is rejected. A busy
 slot, ring or spill allocation postpones work. WaitForIdle is an explicit
-application-thread drain for setup and tests outside an active frame.
+application-thread drain for setup and tests. A live drawable or command
+list causes a logic error. Release it before retrying. A failed Vulkan upload
+submission requires context teardown and cannot be replayed on a later frame.
 
 Vulkan retains staging and native destinations through transfer completion.
 A 4 MiB aligned ring handles ordinary copies. Dedicated spills share a

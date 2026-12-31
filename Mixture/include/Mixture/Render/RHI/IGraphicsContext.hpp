@@ -159,6 +159,9 @@ namespace Mixture::RHI
          */
         virtual void FlushUploads() {}
 
+        /** Application-thread recording state that a GPU completion cannot unblock. */
+        bool UploadConflict() const { return m_Lease || m_List || m_Batching || m_Submitted; }
+
         /** Application-thread probe. Never waits for a frame slot or acquires a drawable. */
         bool CanSubmitUploads();
 

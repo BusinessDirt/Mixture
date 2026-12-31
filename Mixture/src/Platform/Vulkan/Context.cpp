@@ -243,7 +243,10 @@ namespace Mixture::Vulkan
     }
 
     RHI::QueueToken Context::SubmitCopies()
+    try
     {
+        if (m_SubmissionFailed)
+            throw std::runtime_error("Vulkan submission failed. Recreate the context before recording");
         // Uploads use the graphics queue. The first graph batch on that
         // queue follows this submission, including any ownership releases.
         auto buffer = m_UploadQueue->GetBuffer(m_CurrentFrame);
@@ -252,6 +255,13 @@ namespace Mixture::Vulkan
         EndTransferUploads();
         buffer.end();
         return SubmitUploads({});
+    }
+    catch (...)
+    {
+        // The publisher rejects this batch. Preserve its native pins for teardown
+        // but never let a subsequent graph or frame replay the rejected copies.
+        m_SubmissionFailed = true;
+        throw;
     }
 
     RHI::QueueToken Context::SubmitUploads(Vector<vk::Semaphore> signals)

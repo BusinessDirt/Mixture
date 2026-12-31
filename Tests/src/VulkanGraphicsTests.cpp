@@ -38,6 +38,17 @@ namespace Mixture::Tests
             return false;
         }
 
+        static void RejectUpload(Vulkan::Context& context)
+        {
+            // Hide the registered queues for one Submit call. The device itself
+            // remains usable, so a later accidental replay would actually submit.
+            auto& device = context.GetLogicalDevice();
+            std::vector<vk::Queue> registered;
+            device.m_Queues.swap(registered);
+            EXPECT_THROW(context.SubmitPendingUploads(), std::invalid_argument);
+            device.m_Queues.swap(registered);
+        }
+
         void SetUp() override
         {
             directory = std::getenv("MIXTURE_VULKAN_TEST_SHADERS");
@@ -224,6 +235,48 @@ namespace Mixture::Tests
         uint32_t result = 0;
         output->Readback(std::as_writable_bytes(std::span(&result, 1)));
         EXPECT_EQ(result, value);
+    }
+
+    TEST_F(VulkanGraphicsTests, RejectedUploadCannotReplay)
+    {
+        Vulkan::Context context(app, window.get());
+        std::array<std::byte, 4> data{};
+        auto texture = context.GetDevice().CreateTexture({}, data);
+        ASSERT_TRUE(texture);
+        RejectUpload(context);
+        EXPECT_THROW(context.CanSubmitUploads(), std::runtime_error);
+        EXPECT_THROW(context.FlushUploads(), std::runtime_error);
+        EXPECT_FALSE(texture->History()->Last);
+    }
+
+    TEST_F(VulkanGraphicsTests, DrainRejectsActiveRecording)
+    {
+        Vulkan::Context context(app, window.get());
+        AssetManager manager;
+        manager.Init();
+        manager.ConfigureUploads(context);
+        const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+        std::filesystem::create_directories(root / "Mesh");
+        std::ofstream(root / "Mesh/triangle") << RuntimeFixtures::Triangle;
+        manager.SetAssetRoot(root);
+        auto mesh = manager.GetAsset(AssetType::Mesh, "triangle");
+        ASSERT_TRUE(mesh.ID.IsValid());
+        {
+            auto frame = context.Acquire();
+            ASSERT_TRUE(frame);
+            ASSERT_TRUE(context.UploadConflict());
+            EXPECT_THROW(manager.WaitForIdle(), std::logic_error);
+        }
+        {
+            auto list = context.GetCommandBuffer();
+            ASSERT_TRUE(context.UploadConflict());
+            EXPECT_THROW(manager.WaitForIdle(), std::logic_error);
+        }
+        ASSERT_FALSE(context.UploadConflict());
+        manager.WaitForIdle();
+        EXPECT_TRUE(manager.IsAssetLoaded(mesh.ID));
+        manager.Shutdown();
+        std::filesystem::remove_all(root);
     }
 
     TEST_F(VulkanGraphicsTests, TransferRead)

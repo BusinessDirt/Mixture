@@ -94,6 +94,7 @@ namespace Mixture
                     submit();
                 return RHI::QueueToken{};
             }, [](const auto&) { return true; });
+            m_UploadContext = nullptr;
         }
 
         /** Thread-safe. Last collected demand plus live cache state. Pin holds the selected revision. */
@@ -115,7 +116,9 @@ namespace Mixture
         /** Set input and decoder scratch budgets. Throws if outstanding reads exceed either limit. */
         void SetReadLimits(size_t compressed, size_t scratch);
 
-		/** Application thread only. Finish decoding and publish all ready uploads. */
+		/** Application thread only. Finish decoding and publish all ready uploads.
+         * Throws std::logic_error during recording or with a live drawable.
+         * Release the conflicting lease or command list before retrying. */
 		void WaitForIdle();
 
 		/** @brief Cancels a queued or active asset load. */
@@ -299,6 +302,7 @@ namespace Mixture
         size_t m_CompressedLimit = 128 * 1024 * 1024;
         size_t m_ScratchLimit = 512 * 1024 * 1024;
 		size_t m_PendingLimit = 512 * 1024 * 1024;
+        RHI::IGraphicsContext* m_UploadContext = nullptr; // Borrowed until shutdown.
         UploadScheduler m_Uploads;
         UploadReport m_LastUploads;
         std::unordered_map<AssetType, PrepareUpload> m_Uploaders;
