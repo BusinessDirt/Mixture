@@ -2,6 +2,7 @@
 
 #include "Mixture/Assets/IAsset.hpp"
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -31,6 +32,29 @@ namespace Mixture
         uint32_t Priority = 0;
         FallbackPolicy Fallback = FallbackPolicy::Reject;
     };
+    /** Application-thread limits. Each preparation and callback is non-preemptive. */
+    struct PublicationBudget
+    {
+        size_t Candidates = 8;
+        std::chrono::microseconds Preparation{2000};
+        std::chrono::microseconds Notifications{500};
+    };
+
+    struct PublicationReport
+    {
+        size_t Published = 0, Notified = 0, Deferred = 0;
+        bool Pressure = false;
+    };
+
+    /** Strong pin on a selected revision. Empty for a nonresident UUID.
+     * Release before device destruction. Material bindings are copied at scene freeze.
+     */
+    struct RevisionPin
+    {
+        Ref<const IAsset> Asset;
+        uint64_t Generation = 0, Revision = 0;
+    };
+
     struct ResidencySnapshot
     {
         size_t DemandCount = 0;

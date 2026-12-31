@@ -2,6 +2,7 @@
 
 #include "Mixture/Core/Base.hpp"
 #include <list>
+#include <cstdint>
 #include <unordered_map>
 #include <functional>
 
@@ -83,7 +84,15 @@ namespace Mixture
 			{
 				// Insert new
 				m_List.push_front({key, std::forward<V>(value), size});
-				m_Map[key] = m_List.begin();
+				try
+                {
+                    m_Map.emplace(key, m_List.begin());
+                }
+                catch (...)
+                {
+                    m_List.pop_front();
+                    throw;
+                }
 				m_CurrentMemoryUsage += size;
 			}
 
@@ -132,8 +141,34 @@ namespace Mixture
 			m_CurrentMemoryUsage = 0;
 		}
 
-	private:
-		void EvictIfNeeded()
+        /** Remove the lowest ranked eligible entry. Equal ranks prefer the oldest.
+         * The rank function returns UINT64_MAX to protect a pinned entry. */
+        template <typename Rank>
+        bool EvictLowest(Rank rank)
+        {
+            auto victim = m_List.end();
+            uint64_t lowest = UINT64_MAX;
+            for (auto it = m_List.begin(); it != m_List.end(); ++it)
+            {
+                const auto score = rank(it->K, it->Val);
+                if (score != UINT64_MAX && score <= lowest)
+                {
+                    lowest = score;
+                    victim = it;
+                }
+            }
+            if (victim == m_List.end())
+                return false;
+            if (m_EvictionCallback)
+                m_EvictionCallback(victim->K, victim->Val);
+            m_CurrentMemoryUsage -= victim->Size;
+            m_Map.erase(victim->K);
+            m_List.erase(victim);
+            return true;
+        }
+
+    private:
+        void EvictIfNeeded()
 		{
 			while (m_CurrentMemoryUsage > m_MaxMemoryUsage && !m_List.empty())
 			{

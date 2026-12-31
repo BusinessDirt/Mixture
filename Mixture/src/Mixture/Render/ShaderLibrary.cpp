@@ -45,8 +45,6 @@ namespace Mixture
 
 		s_Cache.clear();
 		s_Device = &device;
-
-		AssetManager::Get().SetUploader(AssetType::Shader, Prepare);
 	}
 
 	auto ShaderLibrary::Prepare(const Ref<IAsset>& candidate) -> AssetManager::CommitUpload
@@ -92,14 +90,12 @@ namespace Mixture
 			pipelines();
 			for (const auto& [key, shader] : stages)
 				s_Cache.at(key) = shader;
-			s_Versions[id] = version;
-			OPAL_INFO("AssetManager", "Reloaded Shader Asset: {} generation {}", (uint64_t)id, version);
+            s_Versions.at(id) = version;
 		};
 	}
 
 	void ShaderLibrary::Shutdown()
 	{
-		AssetManager::Get().SetUploader(AssetType::Shader, {});
 		{
 			std::scoped_lock lock(s_Mutex);
 			s_Cache.clear();

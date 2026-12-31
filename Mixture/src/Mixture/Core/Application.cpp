@@ -171,8 +171,7 @@ namespace Mixture
             if (!pump())
                 break;
             Timer publication;
-            AssetManager::Get().PublishPending(m_AppDescription.PublicationLimit);
-			AssetManager::Get().DispatchReloadCallbacks();
+            AssetManager::Get().PublishReady({.Candidates = m_AppDescription.PublicationLimit});
             const double publicationMs = publication.ElapsedMillis();
 
 			for (const auto& layer : m_LayerStack)

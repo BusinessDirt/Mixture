@@ -7,6 +7,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace Mixture
 {
@@ -63,9 +65,14 @@ namespace Mixture
 
 		scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
-            if (mesh.Enabled && mesh.MaterialAsset)
-                view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
-                                      .AlbedoMaps = mesh.MaterialAsset->GetAlbedoMaps()}); });
+            if (!mesh.Enabled || !mesh.MaterialAsset)
+                return;
+            auto bindings = mesh.MaterialAsset->Bindings();
+            if (!bindings.Texture)
+                bindings.Texture = Material::DefaultTexture();
+            view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(), .Surface = mesh.MaterialAsset->GetData(),
+                                      .AlbedoMaps = mesh.MaterialAsset->GetAlbedoMaps(),
+                                      .Bindings = std::move(bindings)}); });
 		return view;
 	}
 
@@ -112,6 +119,7 @@ namespace Mixture
 		// entries when this completed frame slot is recorded again.
 		MaterialBuffers used;
         std::array<bool, 3> needed{};
+        Ref<std::vector<MaterialBindings>> bindings;
         Vector<RHI::ITexture*> sampled;
         std::unordered_set<RHI::ITexture*> declared;
         std::unordered_set<void*> pages;
@@ -119,6 +127,12 @@ namespace Mixture
 		for (const auto& draw : view.Draws)
 		{
 			MaterialKey key;
+            if (draw.Bindings.Shader || (draw.Bindings.Texture && draw.Bindings.Texture != Material::DefaultTexture()))
+            {
+                if (!bindings)
+                    bindings = CreateRef<std::vector<MaterialBindings>>();
+                bindings->push_back(draw.Bindings);
+            }
 			const auto mode = draw.AlbedoMaps.Mode(supportsIndexing);
             needed.at(static_cast<size_t>(mode)) = true;
             auto surface = draw.Surface;
@@ -157,6 +171,8 @@ namespace Mixture
 			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .Mode = mode});
 		}
 		frame.Materials = std::move(used);
+        if (bindings)
+            graph.Retain(bindings);
 		graph.Retain(vertices);
 		graph.Retain(frame.Camera);
 		graph.Retain(frame.Lights);

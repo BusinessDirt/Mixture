@@ -27,13 +27,27 @@ namespace Mixture::Tests
         manager.WaitForIdle();
         auto texture = std::dynamic_pointer_cast<const TextureAsset>(manager.QueryResidency(surface.ID).Pin);
         auto mesh = std::dynamic_pointer_cast<const MeshAsset>(manager.QueryResidency(triangle.ID).Pin);
-        manager.Shutdown();
-        std::filesystem::remove_all(root);
         ASSERT_TRUE(texture && texture->Texture);
         ASSERT_TRUE(mesh && mesh->VertexBuffer && mesh->IndexBuffer);
         EXPECT_EQ(mesh->VertexBuffer->GetSize(), sizeof(mesh->Vertices));
         EXPECT_EQ(mesh->IndexBuffer->GetSize(), sizeof(mesh->Indices));
         image = texture->Texture;
+        const auto bytes = texture->GetMemoryUsage() + mesh->GetMemoryUsage() + texture->GetDataSize() +
+            sizeof(mesh->Vertices) + sizeof(mesh->Indices);
+        EXPECT_EQ(manager.GetMemoryUsage().Committed(), bytes);
+        manager.SetUploader(AssetType::Texture, [](const auto&) { return AssetManager::CommitUpload{}; });
+        ASSERT_TRUE(manager.ReloadAsset(surface.ID));
+        manager.WaitForIdle();
+        EXPECT_EQ(manager.PinResident(surface.ID).Asset, texture);
+        EXPECT_EQ(texture->Texture, image);
+        manager.SetCacheSize(0);
+        EXPECT_EQ(manager.GetMemoryUsage().Retiring, bytes);
+        const auto pixels = texture->GetDataSize();
+        texture.reset();
+        EXPECT_EQ(manager.GetMemoryUsage().Retiring, pixels + mesh->GetMemoryUsage() +
+            sizeof(mesh->Vertices) + sizeof(mesh->Indices));
+        manager.Shutdown();
+        std::filesystem::remove_all(root);
         if (context.GetAPI() == RHI::GraphicsAPI::Vulkan)
         {
             ASSERT_TRUE(image->History()->Writer.Value);

@@ -178,6 +178,7 @@ namespace Mixture::Vulkan
             slice = m_UploadArena.Reserve(bytes.size(), alignment);
         }
 
+        id->UploadDestination = destination;
         UploadLifetime lifetime{std::move(destination), {}};
         if (slice.Dedicated())
         {

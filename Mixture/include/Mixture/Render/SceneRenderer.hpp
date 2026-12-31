@@ -39,6 +39,7 @@ namespace Mixture
 		glm::mat4 Model;
 		MaterialData Surface;
         RHI::MaterialSnapshot AlbedoMaps{};
+        MaterialBindings Bindings{};
 	};
 
 	/** A frame-local snapshot. Recording never traverses or retains the ECS world. */

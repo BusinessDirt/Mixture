@@ -35,6 +35,7 @@ namespace Mixture
 
         m_AssetCache.SetEvictionCallback([this](const UUID& id, const Ref<IAsset>& asset)
         {
+            Retire(asset);
             m_Revisions.erase(id);
             m_Dependencies.Replace(id, 0, {});
             OPAL_LOG_DEBUG("AssetManager", "Evicting Asset '{}' (ID: {}) Size: {} bytes",
@@ -74,15 +75,30 @@ namespace Mixture
 			m_PendingBytes = 0;
 			m_Uploaders.clear();
 		}
+        executor->Shutdown();
+        executor->WaitForDecodes();
+        if (m_UploadContext)
+        {
+            try
+            {
+                m_UploadContext->GetDevice().WaitForIdle();
+            }
+            catch (const std::exception& error)
+            {
+                OPAL_ERROR("AssetManager", "Device wait failed on shutdown: {}", error.what());
+            }
+        }
         m_Uploads = {};
         m_UploadContext = nullptr;
         m_LastUploads = {};
-		executor->Shutdown();
-        executor->WaitForDecodes();
 		{
 			std::scoped_lock lock(m_CacheMutex);
 			m_AssetCache.Clear();
             m_Revisions.clear();
+            m_Retired.clear();
+            m_Cancelled.clear();
+            m_ReservedGPU = 0;
+            m_ReservedCPU = 0;
             m_Dependencies = {};
 		}
 		{
@@ -115,10 +131,11 @@ namespace Mixture
             // A provider or publication callback can begin recording during a drain.
             if (m_UploadContext && m_UploadContext->UploadConflict())
                 throw std::logic_error("Asset drain interrupted by an active drawable or command list");
-            PublishReady(SIZE_MAX);
+            const auto report = PublishCandidates({.Candidates = SIZE_MAX,
+                .Preparation = std::chrono::microseconds::max()});
             {
                 std::scoped_lock lock(m_CacheMutex);
-                if (m_Pending.empty())
+                if (!m_LastUploads.Outstanding && (m_Pending.empty() || (report.Pressure && !report.Published)))
                     break;
             }
             CollectResidency();
@@ -246,7 +263,11 @@ namespace Mixture
                 }
             }
 
-			if (stableMagic)
+            pending->Sequence = m_NextCandidate++;
+            pending->Admitted = m_Boundary;
+            auto prior = m_Revisions.find(pending->ID);
+            pending->Generation = prior == m_Revisions.end() ? pending->Sequence : prior->second.Generation;
+            if (stableMagic)
 			{
 				pending->Magic = stableMagic;
 			}
@@ -559,7 +580,7 @@ namespace Mixture
         auto it = m_LoadingAssets.find(request->ID);
         if (it == m_LoadingAssets.end() || it->second != request)
             return false;
-        if (scratch > m_ScratchLimit - m_Scratch || decoded > m_AssetCache.GetMaxMemory() ||
+        if (scratch > m_ScratchLimit - m_Scratch ||
             decoded > m_PendingLimit - m_PendingBytes - m_Decoded)
         {
             OPAL_WARN("AssetManager", "Decode exceeds memory budget: {}", request->Path.string());
@@ -598,7 +619,7 @@ namespace Mixture
         try
         {
             m_Pending.push_back({.Request = request, .Asset = std::move(asset), .Bytes = bytes,
-                                 .Sequence = m_NextCandidate++, .Activation = {}});
+                                 .Sequence = request->Sequence, .Activation = {}});
         }
         catch (...)
         {
@@ -616,6 +637,13 @@ namespace Mixture
 			if (it->Request->ID != id)
 				continue;
 			m_PendingBytes -= it->Bytes;
+            m_ReservedGPU -= it->ReservedGPU;
+            if (it->ReservedGPU)
+                m_ReservedCPU -= it->Bytes;
+            // Cancellation can race preparation. Only the application thread may
+            // inspect the new GPU handles, after the scheduler releases its ticket.
+            if (it->Upload)
+                m_Cancelled.push_back({it->Asset, it->Upload, it->Bytes + it->ReservedGPU});
 			m_Pending.erase(it);
 			return;
 		}
@@ -634,7 +662,8 @@ namespace Mixture
 	{
 		std::scoped_lock lock(m_CacheMutex);
 		return {.Resident = m_AssetCache.GetUsage(), .Pending = m_PendingBytes,
-                .Compressed = m_Compressed, .Scratch = m_Scratch, .Decoded = m_Decoded};
+                .Compressed = m_Compressed, .Scratch = m_Scratch, .Decoded = m_Decoded,
+                .Retiring = RetiringBytes(), .ReservedGPU = m_ReservedGPU};
 	}
 
 	void AssetManager::SetMemoryLimits(size_t resident, size_t pending)
@@ -657,9 +686,73 @@ namespace Mixture
         {
             snapshot.Active = ResidencyDetail{};
             snapshot.Pin = asset;
-            snapshot.Revision = m_Revisions.at(id);
+            snapshot.Revision = m_Revisions.at(id).Revision;
         }
         return snapshot;
+    }
+
+    RevisionPin AssetManager::PinResident(UUID id)
+    {
+        std::scoped_lock lock(m_CacheMutex);
+        auto current = m_Revisions.find(id);
+        if (current == m_Revisions.end())
+            return {};
+        return {m_AssetCache.Get(id), current->second.Generation, current->second.Revision};
+    }
+
+    void AssetManager::Retire(const Ref<IAsset>& asset)
+    {
+        // A command buffer can retain an individual allocation beyond its CPU owner.
+        m_Retired.push_back({asset, asset->GetMemoryUsage()});
+        auto track = [this](const auto& resource, size_t bytes)
+        {
+            const auto native = resource->UploadDestination();
+            m_Retired.push_back({native.expired() ? std::weak_ptr<void>(resource) : native, bytes});
+        };
+        if (auto image = std::dynamic_pointer_cast<TextureAsset>(asset); image && image->Texture)
+            track(image->Texture, image->GetDataSize());
+        if (auto mesh = std::dynamic_pointer_cast<MeshAsset>(asset))
+        {
+            if (mesh->VertexBuffer)
+                track(mesh->VertexBuffer, sizeof(mesh->Vertices));
+            if (mesh->IndexBuffer)
+                track(mesh->IndexBuffer, sizeof(mesh->Indices));
+        }
+    }
+
+    size_t AssetManager::RetiringBytes()
+    {
+        std::erase_if(m_Retired, [](const auto& allocation) { return allocation.Owner.expired(); });
+        size_t total = 0;
+        for (const auto& upload : m_Cancelled)
+            total += upload.Bytes;
+        for (const auto& allocation : m_Retired)
+            total += allocation.Bytes;
+        return total;
+    }
+
+    bool AssetManager::MakeRoom(UUID id, uint64_t priority, size_t bytes)
+    {
+        const auto maximum = m_AssetCache.GetMaxMemory();
+        if (bytes > maximum || m_ReservedGPU > maximum - bytes || m_ReservedCPU > maximum - bytes - m_ReservedGPU)
+            return false;
+        const auto available = maximum - bytes - m_ReservedGPU - m_ReservedCPU;
+        while (m_AssetCache.GetUsage() + RetiringBytes() > available)
+        {
+            if (!m_AssetCache.EvictLowest([&](UUID key, const Ref<IAsset>& asset) -> uint64_t
+            {
+                if (key == id || asset.use_count() > 1 || m_LoadingAssets.contains(key))
+                    return UINT64_MAX;
+                const auto demand = DemandSnapshot(key);
+                // Protect peers from ping-pong and recently published detail for one boundary.
+                if ((demand.DemandCount && demand.Priority >= priority) ||
+                    m_Boundary - m_Revisions.at(key).Boundary < 2)
+                    return UINT64_MAX;
+                return demand.DemandCount ? uint64_t(demand.Priority) + 1 : 0;
+            }))
+                return false;
+        }
+        return true;
     }
 
     void AssetManager::SetReadLimits(size_t compressed, size_t scratch)
@@ -832,29 +925,51 @@ namespace Mixture
     void AssetManager::PublishPending(size_t limit)
     {
         CollectResidency();
-        PublishReady(limit);
+        PublishCandidates({.Candidates = limit, .Preparation = std::chrono::microseconds::max()});
     }
 
-    void AssetManager::PublishReady(size_t limit)
-	{
+    PublicationReport AssetManager::PublishReady(PublicationBudget budget)
+    {
+        CollectResidency();
+        auto report = PublishCandidates(budget);
+        report.Notified = DispatchNotifications(budget.Notifications);
+        return report;
+    }
+
+    PublicationReport AssetManager::PublishCandidates(PublicationBudget budget)
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        auto elapsed = [&] { return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start); };
+        auto limit = budget.Candidates;
+        PublicationReport report;
         size_t remaining;
         {
             std::scoped_lock lock(m_CacheMutex);
+            ++m_Boundary;
             remaining = m_Pending.size();
             size_t admission = limit;
             for (auto& candidate : m_Pending)
             {
-                if (!admission)
+                if (!admission || elapsed() >= budget.Preparation)
                     break;
                 auto it = m_Uploaders.find(candidate.Request->Type);
                 if (candidate.Upload || it == m_Uploaders.end())
                     continue;
-                --admission;
                 size_t bytes = candidate.Bytes;
                 if (auto texture = std::dynamic_pointer_cast<TextureAsset>(candidate.Asset))
                     bytes = texture->GetDataSize();
                 else if (auto mesh = std::dynamic_pointer_cast<MeshAsset>(candidate.Asset))
                     bytes = sizeof(mesh->Vertices) + sizeof(mesh->Indices);
+                const auto gpu = m_UploadContext && (candidate.Request->Type == AssetType::Texture ||
+                    candidate.Request->Type == AssetType::Mesh) ? bytes : 0;
+                if (gpu && !MakeRoom(candidate.Request->ID, candidate.Request->EffectivePriority(m_Boundary),
+                              gpu + candidate.Bytes))
+                {
+                    report.Pressure = true;
+                    continue;
+                }
+                --admission;
                 candidate.Upload = m_Uploads.Enqueue(bytes,
                     [this, request = candidate.Request, asset = candidate.Asset, prepare = it->second]() -> CommitUpload
                 {
@@ -868,10 +983,27 @@ namespace Mixture
                     }
                     return prepare(asset);
                 });
+                candidate.ReservedGPU = gpu;
+                m_ReservedGPU += gpu;
+                if (gpu)
+                    m_ReservedCPU += candidate.Bytes;
             }
         }
-        m_LastUploads = m_Uploads.Pump({.Candidates = limit});
-        while (remaining-- && limit)
+        UploadBudget upload{.Candidates = limit};
+        upload.Preparation = std::min(upload.Preparation, budget.Preparation - elapsed());
+        m_LastUploads = m_Uploads.Pump(upload);
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            std::erase_if(m_Cancelled, [this](const CancelledUpload& cancelled)
+            {
+                if (!cancelled.Result.expired())
+                    return false;
+                Retire(cancelled.Asset);
+                return true;
+            });
+            RetiringBytes();
+        }
+        while (remaining-- && limit && elapsed() < budget.Preparation)
         {
 			Candidate candidate;
 			{
@@ -886,7 +1018,12 @@ namespace Mixture
                         return edge.Kind == DependencyKind::Required && !m_AssetCache.Contains(edge.ID) &&
                                m_LoadingAssets.contains(edge.ID) && AssetRegistry::Get().Matches(edge.ID, edge.Type);
                     }));
-                if (waitingForUpload || waitingForBindings)
+                const bool blocked = !waitingForUpload && !waitingForBindings &&
+                    (!front.Upload || front.Upload->CommitReady) &&
+                    !MakeRoom(front.Request->ID, front.Request->EffectivePriority(m_Boundary),
+                              front.ReservedGPU ? 0 : front.Bytes);
+                report.Pressure |= blocked;
+                if (blocked || waitingForUpload || waitingForBindings)
                 {
                     // Rotate once per boundary so children can publish first, even at limit one.
                     m_Pending.push_back(std::move(front));
@@ -906,7 +1043,10 @@ namespace Mixture
                 compatible = candidate.Activation.Cycle.empty() && PrepareBindings(candidate.Asset, changes);
 			}
 
-			CommitUpload commit = []() -> void {};
+            // Native shader and pipeline replacement is synchronous. Prepare here so
+            // a deferred upload cannot commit a snapshot of an earlier frame's cache.
+            CommitUpload shaderSwap;
+            CommitUpload commit = [] {};
             if (!compatible)
             {
                 OPAL_WARN("AssetManager", "Missing or incompatible material binding for {}", request->Path.string());
@@ -914,24 +1054,74 @@ namespace Mixture
             }
             else if (candidate.Upload)
                 commit = std::move(candidate.Upload->CommitReady);
+            else if (request->Type == AssetType::Shader && this == &AssetManager::Get() && ShaderLibrary::IsInitialized())
+            {
+                try
+                {
+                    shaderSwap = ShaderLibrary::Prepare(candidate.Asset);
+                }
+                catch (const std::exception& error)
+                {
+                    OPAL_ERROR("AssetManager", "Shader preparation failed: {}", error.what());
+                }
+                if (!shaderSwap)
+                    commit = {};
+            }
 
 			{
 				std::scoped_lock lock(m_CacheMutex);
-				m_PendingBytes -= candidate.Bytes;
-				auto it = m_LoadingAssets.find(request->ID);
-				if (it == m_LoadingAssets.end() || it->second != request)
-					continue;
-				m_LoadingAssets.erase(it);
-				if (!commit || candidate.Bytes > m_AssetCache.GetMaxMemory())
-					continue;
-				m_AssetCache.Put(request->ID, candidate.Asset, candidate.Bytes);
-                m_Revisions[request->ID] = m_NextRevision++;
+                m_PendingBytes -= candidate.Bytes;
+                m_ReservedGPU -= candidate.ReservedGPU;
+                if (candidate.ReservedGPU)
+                    m_ReservedCPU -= candidate.Bytes;
+                auto it = m_LoadingAssets.find(request->ID);
+                if (it == m_LoadingAssets.end() || it->second->Sequence != candidate.Sequence)
+                {
+                    Retire(candidate.Asset);
+                    continue;
+                }
+                m_LoadingAssets.erase(it);
+                auto prior = m_Revisions.find(request->ID);
+                if (!commit || (prior != m_Revisions.end() && prior->second.Generation != request->Generation) ||
+                    !MakeRoom(request->ID, request->EffectivePriority(m_Boundary),
+                              candidate.Bytes + candidate.ReservedGPU))
+                {
+                    Retire(candidate.Asset);
+                    continue;
+                }
+
+                // Build fallible reverse edges before replacing any visible binding.
+                std::optional<AssetDependencies> staged;
                 if (request->Type == AssetType::Material)
-                    m_Dependencies.Replace(request->ID, m_Revisions.at(request->ID), std::move(candidate.Activation.Edges));
+                {
+                    staged.emplace(m_Dependencies);
+                    staged->Replace(request->ID, m_NextRevision, std::move(candidate.Activation.Edges));
+                }
+                if (auto old = m_AssetCache.Get(request->ID))
+                    Retire(old);
+                auto [record, inserted] = m_Revisions.try_emplace(request->ID);
+                try
+                {
+                    m_AssetCache.Put(request->ID, candidate.Asset, candidate.Bytes + candidate.ReservedGPU);
+                }
+                catch (...)
+                {
+                    if (inserted)
+                        m_Revisions.erase(record);
+                    throw;
+                }
+                // Only the internal, prebuilt cache swap runs under this lock.
+                // Uploader extensions and subscriber callbacks run after release.
+                if (shaderSwap)
+                    shaderSwap();
+                record->second = {request->Generation, m_NextRevision++, m_Boundary};
+                if (staged)
+                    m_Dependencies = std::move(*staged);
                 for (auto& [material, bindings] : changes)
                     material->m_Bindings = std::move(bindings);
 			}
-			commit();
+            commit();
+            ++report.Published;
 			Notify(request->Type, request->ID);
         }
         CompleteDemand([this](UUID id)
@@ -941,9 +1131,14 @@ namespace Mixture
                 return ResidencyStatus::Published;
             return m_LoadingAssets.contains(id) ? ResidencyStatus::Pending : ResidencyStatus::Failed;
         });
-	}
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            report.Deferred = m_Pending.size();
+        }
+        return report;
+    }
 
-	void AssetManager::Notify(AssetType type, UUID id)
+    void AssetManager::Notify(AssetType type, UUID id)
 	{
 		std::scoped_lock lock(m_CallbackMutex);
 		if (m_ReloadCallbacks.empty())
@@ -953,27 +1148,41 @@ namespace Mixture
 			pending.Subscribers.push_back(handle);
 	}
 
-	void AssetManager::DispatchReloadCallbacks()
-	{
-		Vector<Notification> ready;
-		{
-			std::scoped_lock lock(m_CallbackMutex);
-			ready.swap(m_Notifications);
-		}
-		for (const auto& notification : ready)
-		{
-			for (auto handle : notification.Subscribers)
-			{
-				AssetReloadCallback callback;
-				{
-					std::scoped_lock lock(m_CallbackMutex);
-					auto it = m_ReloadCallbacks.find(handle);
-					if (it == m_ReloadCallbacks.end())
-						continue;
-					callback = it->second;
-				}
-				callback(notification.Type, notification.ID);
-			}
-		}
-	}
+    void AssetManager::DispatchReloadCallbacks()
+    {
+        DispatchNotifications(std::chrono::microseconds::max());
+    }
+
+    size_t AssetManager::DispatchNotifications(std::chrono::microseconds budget)
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        size_t count = 0;
+        while (std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start) < budget)
+        {
+            AssetReloadCallback callback;
+            UUID id = 0;
+            AssetType type;
+            {
+                std::scoped_lock lock(m_CallbackMutex);
+                if (m_Notifications.empty())
+                    break;
+                auto& next = m_Notifications.front();
+                id = next.ID;
+                type = next.Type;
+                auto it = m_ReloadCallbacks.find(next.Subscribers.back());
+                if (it != m_ReloadCallbacks.end())
+                    callback = it->second;
+                next.Subscribers.pop_back();
+                if (next.Subscribers.empty())
+                    m_Notifications.pop_front();
+            }
+            if (callback)
+            {
+                callback(type, id);
+                ++count;
+            }
+        }
+        return count;
+    }
 } // namespace Mixture

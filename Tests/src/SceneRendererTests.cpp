@@ -23,6 +23,17 @@ namespace Mixture::Tests
         EXPECT_FLOAT_EQ(pose.Position.x, 8);
     }
 
+    TEST(SceneRendererTests, FrozenRevision)
+    {
+        Scene scene;
+        auto entity = scene.CreateEntity();
+        entity.AddComponent<MeshRendererComponent>();
+        auto view = SceneView::Extract(scene, 1);
+        scene.DestroyEntity(entity);
+        ASSERT_EQ(view.Draws.size(), 1u);
+        EXPECT_EQ(view.Draws.front().Bindings.Texture, Material::DefaultTexture());
+    }
+
     TEST(SceneRendererTests, Teleport)
     {
         Scene scene;

@@ -136,16 +136,38 @@ an optional texture. A valid record alone does not establish binding compatibili
 Save material overrides only on the owning thread.
 
 Decoded assets enter a byte-limited queue. The application calls
-`PublishPending` before dispatching notifications. The default limit is eight
+`PublishReady` before acquiring a drawable. It dispatches notifications
+after commit for up to 500 µs by default. A callback can finish after that
+window. Undelivered subscribers stay queued and are rechecked on dispatch.
+Legacy `PublishPending` leaves notifications for `DispatchReloadCallbacks`. The default limit is eight
 candidates per frame. `WaitForIdle` also publishes ready candidates and is for
 the application thread. Configure upload handlers on that thread outside a
 publish call. Preparation may fail or be superseded. Only a current candidate
 can commit, and the commit must succeed without reentering publication.
 A failed candidate leaves the previous resident asset intact. Hot reload keeps
 the handle valid. Resolve it again to access the replacement. Existing shared references
-remain usable after eviction. Memory counters measure decoded candidates
-(including preparation) and cache entries. They exclude decoder scratch space,
-GPU allocations and references retained exclusively by callers.
+remain usable after eviction. PinResident returns the record generation and
+content revision alongside the strong reference. A replacement preserves
+generation. Reacquisition after eviction creates a fresh record. Each admitted
+read has a unique sequence even when replacing an outstanding request.
+
+MemoryUsage::Committed counts cached CPU payloads, texture and mesh GPU
+payloads, native upload reservations and retiring allocations. GPU bytes
+are logical resource sizes. Driver overhead, pipeline caches and staging
+arenas are separate. Pending CPU payloads, compressed input, decoder output
+reservations and scratch each have separate counters. A submitted cancellation
+keeps its charge until the upload result is released. Even after release a
+Vulkan transfer slot may own the native destination independently of the
+wrapper. Retiring bytes fall when those owners and frame pins expire.
+
+Admission favors unrequested assets and then lower priorities, with LRU
+tie breaking and one boundary of protection after publication. Waiting
+candidates gain one effective priority level every 120 boundaries. Pinned
+revisions and active reloads are protected. If no room remains the candidate
+stays pending and publication reports pressure. WaitForIdle returns in that
+case. Release pins or raise capacity before retrying. Explicitly shrinking
+the cache can evict live records immediately. Borrowers keep their charges
+even if that temporarily exceeds the reduced limit.
 
 ## Flecs progression
 
@@ -228,7 +250,7 @@ retaining edited parameters, then queues notifications outside the cache lock.
 ## Upload publication
 
 ConfigureUploads borrows the live context through AssetManager shutdown. At
-the application boundary before drawable acquisition, PublishPending polls
+the application boundary before drawable acquisition, PublishReady polls
 accepted queue tokens, admits work without waiting for a slot, and submits
 at most one batch. The default limits are eight candidates, a 2 ms preparation
 window, 16 MiB per batch and 32 MiB outstanding. Preparation is

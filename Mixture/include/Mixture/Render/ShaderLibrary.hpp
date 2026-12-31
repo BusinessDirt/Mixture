@@ -75,7 +75,9 @@ namespace Mixture
 		 */
 		static void Clear();
 
-	private:
+    private:
+        friend class AssetManager;
+        // Prepared and applied in one publication boundary. No intervening pipeline creation.
 		static RHI::IGraphicsDevice* s_Device;
 		static AssetManager::CommitUpload Prepare(const Ref<IAsset>& candidate);
 		static std::unordered_map<ShaderCacheKey, Ref<RHI::IShader>, ShaderCacheKeyHash> s_Cache;

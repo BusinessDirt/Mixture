@@ -20,6 +20,10 @@
 #include "Mixture/Util/FileSystemWatcher.hpp"
 
 #include <array>
+#include <chrono>
+#include <deque>
+#include <memory>
+#include <vector>
 #include <functional>
 #include <utility>
 #include <mutex>
@@ -102,6 +106,17 @@ namespace Mixture
 
         /** Application-thread setup. The context must outlive Shutdown and all GPU asset pins. */
         void ConfigureUploads(RHI::IGraphicsContext& context);
+        /** Application-thread custom upload queue. Drain before replacing the backend. */
+        void SetUploadBackend(std::function<RHI::QueueToken()> submit,
+                              std::function<bool(const RHI::CompletionSet&)> complete)
+        {
+            m_Uploads.SetBackend([] { return true; }, std::move(submit), std::move(complete));
+            m_UploadContext = nullptr;
+        }
+        /** Thread-safe snapshot. The selected allocation survives eviction. */
+        RevisionPin PinResident(UUID id);
+        /** Application thread. Collect, publish, then dispatch surviving subscribers outside locks. */
+        PublicationReport PublishReady(PublicationBudget budget);
         void PublishPending(size_t limit = 8);
         /** Application-thread snapshot from the last publication boundary. */
         UploadReport LastUploads() const { return m_LastUploads; }
@@ -109,6 +124,10 @@ namespace Mixture
 		struct MemoryUsage
 		{
 			size_t Resident, Pending, Compressed, Scratch, Decoded;
+            size_t Retiring, ReservedGPU;
+            /** Live CPU and GPU payloads, outstanding GPU reservations and retired pins.
+             * Pending CPU candidates and decode work use separate budgets. */
+            size_t Committed() const { return Resident + Retiring + ReservedGPU; }
 		};
 
 		MemoryUsage GetMemoryUsage();
@@ -117,6 +136,7 @@ namespace Mixture
         void SetReadLimits(size_t compressed, size_t scratch);
 
 		/** Application thread only. Finish decoding and publish all ready uploads.
+         * Capacity-blocked work stays pending until a later boundary.
          * Throws std::logic_error during recording or with a live drawable.
          * Release the conflicting lease or command list before retrying. */
 		void WaitForIdle();
@@ -243,13 +263,38 @@ namespace Mixture
 
 	private:
         void CollectResidency();
-        void PublishReady(size_t limit);
+        PublicationReport PublishCandidates(PublicationBudget budget);
+        size_t DispatchNotifications(std::chrono::microseconds budget);
+        struct RetiredAllocation
+        {
+            std::weak_ptr<void> Owner;
+            size_t Bytes;
+        };
+        struct CancelledUpload
+        {
+            Ref<IAsset> Asset;
+            std::weak_ptr<UploadScheduler::Result> Result;
+            size_t Bytes;
+        };
+        std::vector<CancelledUpload> m_Cancelled;
+        std::vector<RetiredAllocation> m_Retired;
+        // Hold room for pending CPU candidates during native submission. Their
+        // actual bytes are already counted under Pending.
+        size_t m_ReservedGPU = 0, m_ReservedCPU = 0;
+        void Retire(const Ref<IAsset>& asset);
+        size_t RetiringBytes();
+        struct Record
+        {
+            uint64_t Generation, Revision, Boundary;
+        };
+        uint64_t m_Boundary = 0;
+        bool MakeRoom(UUID id, uint64_t priority, size_t bytes);
         AssetDependencies m_Dependencies;
         void ExpandDependencies(std::vector<Demand>& demands);
         bool PrepareBindings(const Ref<IAsset>& asset, std::vector<std::pair<Ref<Material>, MaterialBindings>>& changes);
         uint64_t m_NextCandidate = 1;
         uint64_t m_NextRevision = 1;
-        std::unordered_map<UUID, uint64_t> m_Revisions;
+        std::unordered_map<UUID, Record> m_Revisions;
         struct LoadRequest;
 
 		void OnAssetChange(const std::filesystem::path& path, FileAction action);
@@ -275,6 +320,14 @@ namespace Mixture
             uint32_t Priority = 0;
             bool DemandOnly = false; // Protected by m_CacheMutex after admission.
             size_t Compressed = 0, Scratch = 0, Decoded = 0;
+            uint64_t Sequence = 0, Generation = 0, Admitted = 0;
+
+            // Age by one priority level per 120 publication boundaries. Keep
+            // the caller's priority unchanged for query and decode scheduling.
+            uint64_t EffectivePriority(uint64_t boundary) const
+            {
+                return Priority + (boundary - Admitted) / 120;
+            }
 		};
 
 		std::filesystem::path m_RootDirectory;
@@ -294,6 +347,7 @@ namespace Mixture
             ActivationSet Activation;
             bool Expanded = false;
             Ref<UploadScheduler::Result> Upload{};
+            size_t ReservedGPU = 0;
 		};
 
 		std::deque<Candidate> m_Pending;
@@ -322,7 +376,7 @@ namespace Mixture
 			Vector<ReloadCallbackHandle> Subscribers;
 		};
 
-		Vector<Notification> m_Notifications;
+		std::deque<Notification> m_Notifications;
 		std::mutex m_CallbackMutex;
 		std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
 		ReloadCallbackHandle m_NextReloadCallbackHandle = 1;

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <optional>
 #include <map>
+#include <memory>
 #include <iterator>
 
 namespace Mixture::RHI
@@ -81,6 +82,8 @@ namespace Mixture::RHI
      */
     struct ResourceHistory : RangeHistory
     {
+        // Optional allocation owner for transfers retained independently of the RHI wrapper.
+        std::weak_ptr<void> UploadDestination;
         std::map<uint64_t, RangeHistory> Boundaries;
 
         void Split(uint64_t offset)
@@ -125,6 +128,12 @@ namespace Mixture::RHI
     class TrackedResource
     {
     public:
+        /** Observe native upload retention without allocating history or extending lifetime. */
+        std::weak_ptr<void> UploadDestination() const
+        {
+            return m_History ? m_History->UploadDestination : std::weak_ptr<void>{};
+        }
+
         ResourceId History()
         {
             if (!m_History)

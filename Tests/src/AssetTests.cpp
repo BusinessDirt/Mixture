@@ -1595,3 +1595,218 @@ TEST(UploadTests, PressureAndCancellation)
     EXPECT_EQ(scheduler.Pump({}).Outstanding, 0u);
     EXPECT_TRUE(lifetime.expired());
 }
+
+namespace
+{
+    struct PublicationTests : AssetManagerTests
+    {
+        AssetManager& Assets = AssetManager::Get();
+        std::filesystem::path Root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+        IAssetExecutor* Reader = nullptr;
+
+        void SetUp() override
+        {
+            auto executor = IAssetExecutor::Create();
+            Reader = executor.get();
+            Assets.Init(std::move(executor));
+            Assets.SetMemoryLimits(1024 * 1024, 64 * 1024 * 1024);
+            std::filesystem::create_directories(Root / "Mesh");
+            for (uint64_t id : {71, 72, 73})
+            {
+                const auto path = Root / "Mesh" / std::to_string(id);
+                std::ofstream(path) << Triangle;
+                ASSERT_TRUE(AssetSerializer::WriteMetadata({id, AssetType::Mesh, path}));
+            }
+            Assets.SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
+            WriteSurfaceShader(Root);
+            Assets.SetAssetRoot(Root);
+        }
+
+        void TearDown() override
+        {
+            Assets.Shutdown();
+            Assets.SetMemoryLimits(512 * 1024 * 1024, 512 * 1024 * 1024);
+            std::filesystem::remove_all(Root);
+        }
+
+        void Decode()
+        {
+            Assets.PublishPending(0);
+            Reader->WaitForIdle();
+            Reader->WaitForDecodes();
+        }
+    };
+}
+
+TEST_F(PublicationTests, StaleUpload)
+{
+    RHI::CompletionFrontier frontier;
+    uint32_t queue = 0;
+    Assets.SetUploadBackend([&] { return RHI::QueueToken{queue++, 1}; },
+                            [&](const auto& uses) { return frontier.IsComplete(uses); });
+    int commits = 0;
+    Assets.SetUploader(AssetType::Mesh, [&](const Ref<IAsset>& asset)
+    {
+        return [&, asset] { ++commits; };
+    });
+    auto a = Assets.RequestAsset(71);
+    Decode();
+    Assets.PublishPending();
+    ASSERT_EQ(queue, 1u);
+    Assets.CancelRequest(a);
+    Assets.PublishPending();
+    EXPECT_GT(Assets.GetMemoryUsage().Retiring, 0u);
+    auto b = Assets.RequestAsset(71);
+    Decode();
+    Assets.PublishPending();
+    ASSERT_EQ(queue, 2u);
+    frontier.Signal({1, 1});
+    Assets.PublishPending();
+    const auto newer = Assets.PinResident(71);
+    ASSERT_TRUE(newer.Asset);
+    frontier.Signal({0, 1});
+    Assets.PublishPending();
+    EXPECT_EQ(Assets.PinResident(71).Asset, newer.Asset);
+    EXPECT_EQ(Assets.GetMemoryUsage().Retiring, 0u);
+    EXPECT_EQ(commits, 1);
+}
+
+TEST_F(PublicationTests, PinnedEviction)
+{
+    auto ticket = Assets.RequestAsset(71);
+    Assets.WaitForIdle();
+    auto prior = Assets.PinResident(71);
+    ASSERT_TRUE(prior.Asset);
+    const auto bytes = prior.Asset->GetMemoryUsage();
+    ASSERT_TRUE(Assets.ReloadAsset(71));
+    Assets.WaitForIdle();
+    EXPECT_EQ(Assets.GetMemoryUsage().Retiring, bytes);
+    EXPECT_NE(Assets.PinResident(71).Revision, prior.Revision);
+    EXPECT_EQ(Assets.PinResident(71).Generation, prior.Generation);
+    Assets.CancelRequest(ticket);
+    Assets.SetCacheSize(bytes);
+    auto next = Assets.RequestAsset(72);
+    Decode();
+    EXPECT_TRUE(Assets.PublishReady({}).Pressure);
+    EXPECT_FALSE(Assets.PinResident(72).Asset);
+    prior = {};
+    Assets.WaitForIdle();
+    EXPECT_EQ(next.Status(), ResidencyStatus::Published);
+    EXPECT_EQ(Assets.GetMemoryUsage().Retiring, 0u);
+}
+
+TEST_F(PublicationTests, FailedReload)
+{
+    int gpuVersion = 0;
+    Assets.SetUploader(AssetType::Mesh, [&](const auto&) -> AssetManager::CommitUpload
+    {
+        if (gpuVersion)
+            return {};
+        return [&] { ++gpuVersion; };
+    });
+    auto ticket = Assets.RequestAsset(71);
+    Assets.WaitForIdle();
+    const auto before = Assets.PinResident(71);
+    ASSERT_TRUE(before.Asset);
+    ASSERT_TRUE(Assets.ReloadAsset(71));
+    Assets.WaitForIdle();
+    const auto after = Assets.PinResident(71);
+    ASSERT_EQ(after.Asset, before.Asset);
+    EXPECT_EQ(after.Asset->GetID(), UUID(71));
+    EXPECT_EQ(after.Asset->GetMagic(), before.Asset->GetMagic());
+    EXPECT_EQ(after.Revision, before.Revision);
+    EXPECT_EQ(gpuVersion, 1);
+}
+
+TEST_F(PublicationTests, AgePendingDemand)
+{
+    auto first = Assets.RequestAsset(71, 5);
+    Assets.WaitForIdle();
+    auto pin = Assets.PinResident(71);
+    ASSERT_TRUE(pin.Asset);
+    Assets.SetCacheSize(pin.Asset->GetMemoryUsage());
+    auto peer = Assets.RequestAsset(72, 5);
+    Decode();
+    for (int boundary = 0; boundary < 120; ++boundary)
+        Assets.PublishPending();
+    EXPECT_TRUE(Assets.IsAssetLoaded(71));
+    EXPECT_FALSE(Assets.IsAssetLoaded(72));
+    pin = {};
+    Assets.PublishPending();
+    EXPECT_TRUE(Assets.IsAssetLoaded(72));
+    EXPECT_FALSE(Assets.IsAssetLoaded(71));
+    EXPECT_EQ(peer.Status(), ResidencyStatus::Published);
+}
+
+TEST_F(PublicationTests, NotificationBudget)
+{
+    int calls = 0;
+    const auto callback = Assets.AddReloadCallback([&](AssetType, UUID id)
+    {
+        EXPECT_TRUE(Assets.PinResident(id).Asset);
+        ++calls;
+    });
+    auto request = Assets.RequestAsset(71);
+    Decode();
+    PublicationBudget budget;
+    budget.Notifications = std::chrono::microseconds::zero();
+    budget.Preparation = std::chrono::microseconds::zero();
+    EXPECT_EQ(Assets.PublishReady(budget).Published, 0u);
+    budget.Preparation = std::chrono::seconds(1);
+    EXPECT_EQ(Assets.PublishReady(budget).Published, 1u);
+    EXPECT_EQ(calls, 0);
+    budget.Notifications = std::chrono::seconds(1);
+    EXPECT_EQ(Assets.PublishReady(budget).Notified, 1u);
+    EXPECT_EQ(calls, 1);
+    Assets.RemoveReloadCallback(callback);
+}
+
+TEST_F(PublicationTests, Shutdown)
+{
+    const auto handle = Assets.AddReloadCallback([](auto, auto) { ADD_FAILURE(); });
+    auto request = Assets.RequestAsset(71);
+    Assets.WaitForIdle();
+    EXPECT_TRUE(Assets.RemoveReloadCallback(handle));
+    Assets.Shutdown();
+    Assets.DispatchReloadCallbacks();
+}
+
+TEST_F(PublicationTests, CameraReversalDuringShaderReload)
+{
+    uint64_t visible = 71;
+    auto camera = Assets.RegisterDemandProvider([&] { return std::vector<Demand>{{visible, {}, 9}}; });
+    auto shader = Assets.RequestAsset(101);
+    const auto start = std::chrono::steady_clock::now();
+    Assets.WaitForIdle();
+    ASSERT_TRUE(Assets.PinResident(visible).Asset);
+    RecordProperty("FirstResidentUs", std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count()));
+    auto before = Assets.PinResident(101);
+    ASSERT_TRUE(before.Asset);
+    const size_t capacity = Assets.GetMemoryUsage().Resident + before.Asset->GetMemoryUsage();
+    RecordProperty("CapacityBytes", std::to_string(capacity));
+    Assets.SetCacheSize(capacity);
+    size_t callbacks = 0;
+    auto subscription = Assets.AddReloadCallback([&](auto, UUID id)
+    {
+        EXPECT_TRUE(Assets.PinResident(id).Asset);
+        ++callbacks;
+    });
+    ASSERT_TRUE(Assets.ReloadAsset(101));
+    for (auto id : {72, 73, 72, 71})
+    {
+        visible = id;
+        Decode();
+        for (int frame = 0; frame < 5; ++frame)
+        {
+            Assets.PublishReady({});
+            EXPECT_LE(Assets.GetMemoryUsage().Committed(), capacity);
+        }
+        ASSERT_TRUE(Assets.PinResident(id).Asset);
+    }
+    EXPECT_NE(Assets.PinResident(101).Revision, before.Revision);
+    EXPECT_EQ(Assets.PinResident(101).Generation, before.Generation);
+    EXPECT_EQ(Assets.PinResident(101).Asset->GetMagic(), before.Asset->GetMagic());
+    EXPECT_EQ(callbacks, 5u);
+    Assets.RemoveReloadCallback(subscription);
+}
