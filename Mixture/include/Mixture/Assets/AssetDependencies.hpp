@@ -20,6 +20,11 @@ namespace Mixture
     public:
         /** Replace all outgoing runtime edges. Empty removes the record. */
         void Replace(UUID id, uint64_t revision, std::vector<AssetDependency> edges);
+        /** Keep unchanged edges when a dependency replacement advances a material. */
+        void AdvanceRevision(UUID id, uint64_t revision)
+        {
+            m_Forward.at(id).Revision = revision;
+        }
         /** Return direct bindings and a closed required-cycle path if invalid.
          * Missing or superseded records return revision zero. */
         ActivationSet ResolveDependencies(UUID id, uint64_t revision) const;

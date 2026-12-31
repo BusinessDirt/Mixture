@@ -306,6 +306,8 @@ namespace Mixture
 		std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
 		using OwnedBytes = Vector<char>;
         using ReadCallback = std::function<bool(OwnedBytes)>;
+        bool CanRetry(const LoadRequest& request) const;
+        bool StartRead(const Ref<IAssetExecutor>& executor, const Ref<LoadRequest>& pending);
         bool ReadAsync(IAssetExecutor& executor, const Ref<LoadRequest>& request, ReadCallback callback);
         OwnedBytes Read(const Ref<LoadRequest>& request);
         bool ReserveDecode(const Ref<LoadRequest>& request, const OwnedBytes& data);
@@ -323,6 +325,10 @@ namespace Mixture
             uint32_t Priority = 0;
             bool DemandOnly = false; // Protected by m_CacheMutex after admission.
             size_t Compressed = 0, Scratch = 0, Decoded = 0;
+            // The reader signals contention. Complete releases all reservations
+            // before making the request eligible for a later boundary.
+            bool Deferred = false;
+            size_t CompressedNeeded = 0, ScratchNeeded = 0, PendingNeeded = 0;
             uint64_t Sequence = 0, Generation = 0, Admitted = 0;
 
             // Age by one priority level per 120 publication boundaries. Keep

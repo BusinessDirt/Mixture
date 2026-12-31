@@ -136,8 +136,15 @@ namespace Mixture
                 .Preparation = std::chrono::microseconds::max()});
             {
                 std::scoped_lock lock(m_CacheMutex);
-                if (!m_LastUploads.Outstanding && (m_Pending.empty() || (report.Pressure && !report.Published)))
-                    break;
+                if (!m_LastUploads.Outstanding)
+                {
+                    const bool retry = std::ranges::any_of(m_LoadingAssets, [this](const auto& entry)
+                    {
+                        return CanRetry(*entry.second);
+                    });
+                    if (!retry && (m_Pending.empty() || (report.Pressure && !report.Published)))
+                        break;
+                }
             }
             CollectResidency();
         }
@@ -282,6 +289,11 @@ namespace Mixture
 			}
 		}
 
+        return StartRead(executor, pending);
+    }
+
+    bool AssetManager::StartRead(const Ref<IAssetExecutor>& executor, const Ref<LoadRequest>& pending)
+    {
         // Shutdown drains the reader before destroying the executor.
         return ReadAsync(*executor, pending, [this, pending, reader = executor.get()](OwnedBytes bytes)
         {
@@ -500,10 +512,15 @@ namespace Mixture
 
         {
             std::scoped_lock lock(m_CacheMutex);
-            if (fileSize > m_CompressedLimit - m_Compressed ||
+            if (fileSize > m_CompressedLimit ||
                 ((type == AssetType::Material || type == AssetType::Mesh) && fileSize > 4096))
             {
                 OPAL_WARN("AssetManager", "Input exceeds read budget: {}", path.string());
+                return {};
+            }
+            if (fileSize > m_CompressedLimit - m_Compressed)
+            {
+                request->CompressedNeeded = static_cast<size_t>(fileSize);
                 return {};
             }
             request->Compressed = static_cast<size_t>(fileSize);
@@ -581,10 +598,17 @@ namespace Mixture
         auto it = m_LoadingAssets.find(request->ID);
         if (it == m_LoadingAssets.end() || it->second != request)
             return false;
+        if (scratch > m_ScratchLimit || decoded > m_PendingLimit)
+        {
+            OPAL_WARN("AssetManager", "Decode exceeds memory budget: {}", request->Path.string());
+            return false;
+        }
         if (scratch > m_ScratchLimit - m_Scratch ||
             decoded > m_PendingLimit - m_PendingBytes - m_Decoded)
         {
-            OPAL_WARN("AssetManager", "Decode exceeds memory budget: {}", request->Path.string());
+            request->CompressedNeeded = data.size();
+            request->ScratchNeeded = scratch;
+            request->PendingNeeded = decoded;
             return false;
         }
         request->Scratch = scratch;
@@ -608,6 +632,12 @@ namespace Mixture
         auto it = m_LoadingAssets.find(request->ID);
 		if (it == m_LoadingAssets.end() || it->second != request)
 			return;
+        if (request->CompressedNeeded)
+        {
+            request->Compressed = request->Scratch = request->Decoded = 0;
+            request->Deferred = true;
+            return;
+        }
 		const auto bytes = asset ? asset->GetMemoryUsage() : 0;
 		if (!asset || bytes > m_AssetCache.GetMaxMemory() || bytes > request->Decoded)
 		{
@@ -689,6 +719,8 @@ namespace Mixture
         {
             snapshot.Active = ResidencyDetail{};
             snapshot.Pin = asset;
+            if (auto material = std::dynamic_pointer_cast<const Material>(asset))
+                snapshot.Bindings = material->Bindings();
             snapshot.Revision = m_Revisions.at(id).Revision;
         }
         return snapshot;
@@ -700,7 +732,10 @@ namespace Mixture
         auto current = m_Revisions.find(id);
         if (current == m_Revisions.end())
             return {};
-        return {m_AssetCache.Get(id), current->second.Generation, current->second.Revision};
+        RevisionPin pin{m_AssetCache.Get(id), current->second.Generation, current->second.Revision};
+        if (auto material = std::dynamic_pointer_cast<const Material>(pin.Asset))
+            pin.Bindings = material->Bindings();
+        return pin;
     }
 
     void AssetManager::Retire(const Ref<IAsset>& asset)
@@ -860,8 +895,33 @@ namespace Mixture
         return true;
     }
 
+    bool AssetManager::CanRetry(const LoadRequest& request) const
+    {
+        if (!request.Deferred)
+            return false;
+        // Recheck permanently oversized requests in the reader after a limit reduction.
+        if (request.CompressedNeeded > m_CompressedLimit || request.ScratchNeeded > m_ScratchLimit ||
+            request.PendingNeeded > m_PendingLimit)
+            return true;
+        return request.CompressedNeeded <= m_CompressedLimit - m_Compressed &&
+               request.ScratchNeeded <= m_ScratchLimit - m_Scratch &&
+               request.PendingNeeded <= m_PendingLimit - m_PendingBytes - m_Decoded;
+    }
+
     void AssetManager::CollectResidency()
     {
+        // Snapshot before admission so even synchronous executors retry at most once per boundary.
+        std::vector<Ref<LoadRequest>> retries;
+        Ref<IAssetExecutor> executor;
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            executor = m_Executor;
+            for (const auto& [id, request] : m_LoadingAssets)
+            {
+                if (CanRetry(*request))
+                    retries.push_back(request);
+            }
+        }
         CollectDemand([this](UUID id, uint32_t priority)
         {
             {
@@ -883,6 +943,18 @@ namespace Mixture
                 m_LoadingAssets.erase(it);
             }
         }, [this](std::vector<Demand>& demands) { ExpandDependencies(demands); });
+        for (const auto& request : retries)
+        {
+            {
+                std::scoped_lock lock(m_CacheMutex);
+                auto it = m_LoadingAssets.find(request->ID);
+                if (it == m_LoadingAssets.end() || it->second != request || !request->Deferred)
+                    continue;
+                request->Deferred = false;
+                request->CompressedNeeded = request->ScratchNeeded = request->PendingNeeded = 0;
+            }
+            StartRead(executor, request);
+        }
     }
 
     void AssetManager::ConfigureUploads(RHI::IGraphicsContext& context)
@@ -1141,7 +1213,16 @@ namespace Mixture
                 if (staged)
                     m_Dependencies = std::move(*staged);
                 for (auto& [material, bindings] : changes)
+                {
                     material->m_Bindings = std::move(bindings);
+                    if (material->GetID() != request->ID)
+                    {
+                        auto& dependent = m_Revisions.at(material->GetID());
+                        dependent.Revision = m_NextRevision++;
+                        dependent.Boundary = m_Boundary;
+                        m_Dependencies.AdvanceRevision(material->GetID(), dependent.Revision);
+                    }
+                }
 			}
             if (shaderGeneration)
                 OPAL_INFO("AssetManager", "Reloaded Shader Asset: {} generation {}",
@@ -1159,6 +1240,14 @@ namespace Mixture
         {
             std::scoped_lock lock(m_CacheMutex);
             report.Deferred = m_Pending.size();
+            for (const auto& [id, request] : m_LoadingAssets)
+            {
+                if (request->Deferred)
+                {
+                    ++report.Deferred;
+                    report.Pressure = true;
+                }
+            }
         }
         return report;
     }

@@ -1228,10 +1228,18 @@ TEST_F(AssetManagerTests, IncompatibleReflection)
         ASSERT_TRUE(material);
         EXPECT_EQ(material->Bindings().Shader, prior.Pin);
     }
+    const auto frozen = manager.PinResident(41);
+    const auto snapshot = manager.QueryResidency(42);
     manager.SetUploader(AssetType::Shader, {});
     ASSERT_TRUE(manager.ReloadAsset(101));
     manager.WaitForIdle();
     EXPECT_NE(manager.QueryResidency(101).Pin, prior.Pin);
+    EXPECT_EQ(frozen.Bindings.Shader, prior.Pin);
+    EXPECT_EQ(snapshot.Bindings.Shader, prior.Pin);
+    EXPECT_EQ(manager.PinResident(41).Bindings.Shader, manager.QueryResidency(101).Pin);
+    EXPECT_EQ(manager.QueryResidency(42).Bindings.Shader, manager.QueryResidency(101).Pin);
+    EXPECT_GT(manager.PinResident(41).Revision, frozen.Revision);
+    EXPECT_GT(manager.QueryResidency(42).Revision, snapshot.Revision);
     for (uint64_t id : {41, 42})
     {
         auto material = std::dynamic_pointer_cast<const Material>(manager.QueryResidency(id).Pin);
@@ -1430,6 +1438,47 @@ TEST(AssetExecutorTests, Pressure)
     EXPECT_EQ(retry.Status(), ResidencyStatus::Published);
     assets.Shutdown();
     std::filesystem::remove_all(root);
+}
+
+TEST(AssetExecutorTests, TemporaryBudgetPressureKeepsDemandPending)
+{
+    for (int limit = 0; limit < 3; ++limit)
+    {
+        SCOPED_TRACE(limit);
+        const UUID first, second;
+        const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(first));
+        std::filesystem::create_directories(root / "Mesh");
+        auto executor = IAssetExecutor::Create();
+        auto* io = executor.get();
+        AssetManager assets;
+        assets.Init(std::move(executor));
+        for (auto id : {first, second})
+        {
+            const auto name = std::to_string(uint64_t(id));
+            std::ofstream(root / "Mesh" / name) << Triangle;
+            ASSERT_TRUE(AssetRegistry::Get().RegisterAsset({id, AssetType::Mesh, name}));
+        }
+        assets.SetAssetRoot(root);
+        assets.SetReadLimits(limit == 0 ? Triangle.size() : 65536, limit == 1 ? 16384 : 65536);
+        assets.SetMemoryLimits(65536, limit == 2 ? 1500 : 65536);
+        TaskSystem::Init(1);
+        std::promise<void> release;
+        auto blocker = TaskSystem::SubmitFuture([&] { release.get_future().wait(); });
+        auto a = assets.RequestAsset(first);
+        assets.PublishPending();
+        io->WaitForIdle();
+        auto b = assets.RequestAsset(second);
+        assets.PublishPending();
+        io->WaitForIdle();
+        EXPECT_TRUE(assets.QueryResidency(second).Pending);
+        release.set_value();
+        assets.WaitForIdle();
+        TaskSystem::Shutdown();
+        EXPECT_EQ(a.Status(), ResidencyStatus::Published);
+        EXPECT_EQ(b.Status(), ResidencyStatus::Published);
+        assets.Shutdown();
+        std::filesystem::remove_all(root);
+    }
 }
 
 TEST(AssetExecutorTests, CancelRead)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Render/Material.hpp"
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -48,12 +49,14 @@ namespace Mixture
     };
 
     /** Strong pin on a selected revision. Empty for a nonresident UUID.
-     * Release before device destruction. Material bindings are copied at scene freeze.
+     * Release before device destruction. For materials use the captured Bindings
+     * below. The live material object follows later dependency replacements.
      */
     struct RevisionPin
     {
         Ref<const IAsset> Asset;
         uint64_t Generation = 0, Revision = 0;
+        MaterialBindings Bindings{};
     };
 
     struct ResidencySnapshot
@@ -65,6 +68,8 @@ namespace Mixture
         bool Failed = false;
         uint64_t Revision = 0;
         Ref<const IAsset> Pin;
+        /** Dependencies pinned at Revision, independent of subsequent material updates. */
+        MaterialBindings Bindings{};
     };
 
     /** Independent whole-asset requests. The owning AssetManager pumps them at publication. */
