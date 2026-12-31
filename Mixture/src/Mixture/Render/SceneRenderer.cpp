@@ -3,6 +3,7 @@
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Assets/AssetRegistry.hpp"
 #include "Mixture/Assets/RuntimeAssets.hpp"
+#include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Components.hpp"
@@ -84,6 +85,7 @@ namespace Mixture
                     geometry->IndexData().size() > UINT32_MAX)
                     return;
             }
+            const auto* fileMaterial = dynamic_cast<const RuntimeMaterial*>(mesh.MaterialAsset.get());
             auto bindings = mesh.MaterialAsset->Bindings();
             if (!bindings.Texture)
                 bindings.Texture = Material::DefaultTexture();
@@ -103,7 +105,7 @@ namespace Mixture
                                   .AlbedoMaps = std::move(maps), .Bindings = std::move(bindings),
                                   .Vertices = geometry ? geometry->VertexBuffer : nullptr,
                                   .Indices = geometry ? geometry->IndexBuffer : nullptr,
-                                  .IndexCount = geometry ? static_cast<uint32_t>(geometry->IndexData().size()) : 0u}); });
+                                  .IndexCount = geometry ? static_cast<uint32_t>(geometry->IndexData().size()) : 0u, .AuthoredFields = fileMaterial ? fileMaterial->AuthoredFields : 0u}); });
 		return view;
 	}
 
@@ -141,7 +143,7 @@ namespace Mixture
 			glm::mat4 Model;
 			RHI::IBuffer* Uniform;
 			RHI::MaterialSnapshot Maps;
-			RHI::MaterialMode Mode;
+			size_t PipelineIndex;
 			RHI::IBuffer* Vertex;
 			RHI::IBuffer* Index;
 			uint32_t Count;
@@ -152,7 +154,14 @@ namespace Mixture
 		// Share identical uploads without changing draw order. Retire unused
 		// entries when this completed frame slot is recorded again.
 		MaterialBuffers used;
-		std::array<bool, 3> needed{};
+
+		struct PipelineRequest
+		{
+			AssetHandle Shader;
+			RHI::MaterialMode Mode;
+		};
+
+		Vector<PipelineRequest> needed;
 		Ref<std::vector<MaterialBindings>> bindings;
 		Vector<Ref<RHI::ITexture>> sampled;
 		Vector<Ref<RHI::IBuffer>> geometry;
@@ -181,10 +190,33 @@ namespace Mixture
 				bindings->push_back(draw.Bindings);
 			}
 			const auto mode = draw.AlbedoMaps.Mode(supportsIndexing);
-			needed.at(static_cast<size_t>(mode)) = true;
+			const auto& shader = draw.Bindings.Shader;
+			const AssetHandle handle = shader ? AssetHandle{shader->GetID(), shader->GetMagic()} : AssetHandle{UUID(0), 0};
+			const auto existingPipeline = std::ranges::find_if(needed, [&](const auto& request)
+															   { return request.Mode == mode && request.Shader == handle; });
+			const auto pipelineIndex = static_cast<size_t>(existingPipeline - needed.begin());
+			if (existingPipeline == needed.end())
+				needed.push_back({handle, mode});
 			auto surface = draw.Surface;
 			surface.MapIndex = mode == RHI::MaterialMode::Indexed ? draw.AlbedoMaps.Index() : 0;
-			std::memcpy(key.data(), &surface, key.size());
+			if (draw.AuthoredFields)
+			{
+				const auto* variant = shader ? shader->Variant(mode) : nullptr;
+				if (!variant)
+				{
+					OPAL_WARN("SceneRenderer", "No shader variant for material mode {}", static_cast<unsigned>(mode));
+					return false;
+				}
+				auto packed = PackSurface(surface, draw.AuthoredFields, variant->GetReflectionData());
+				if (!packed)
+				{
+					OPAL_WARN("SceneRenderer", "{}", packed.error());
+					return false;
+				}
+				key = *packed;
+			}
+			else
+				std::memcpy(key.data(), &surface, key.size());
 			if (draw.AlbedoMaps && pages.insert(draw.AlbedoMaps.Retain().get()).second)
 			{
 				graph.Retain(draw.AlbedoMaps.Retain());
@@ -215,7 +247,7 @@ namespace Mixture
 				}
 				graph.Retain(uniform);
 			}
-			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .Mode = mode, .Vertex = draw.Vertices ? draw.Vertices.get() : vertices.get(), .Index = draw.Indices.get(), .Count = draw.IndexCount ? draw.IndexCount : count});
+			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .PipelineIndex = pipelineIndex, .Vertex = draw.Vertices ? draw.Vertices.get() : vertices.get(), .Index = draw.Indices.get(), .Count = draw.IndexCount ? draw.IndexCount : count});
 		}
 		frame.Materials = std::move(used);
 		if (bindings)
@@ -227,7 +259,7 @@ namespace Mixture
 
 		struct ScenePassData
 		{
-			std::array<RHI::IPipeline*, 3> Pipelines{};
+			RHI::IPipeline** Pipelines;
 		};
 
 		RHI::TextureDesc depthDesc;
@@ -265,7 +297,10 @@ namespace Mixture
                     builder.ReadGeometry(buffer);
                 for (const auto& image : sampled)
                     builder.ReadSampled(image);
-                const auto shader = builder.ResolveShader("Default.slang");
+                // The graph arena only holds trivial data. Keep the table alive with the frame.
+                auto pipelines = CreateRef<Vector<RHI::IPipeline*>>(needed.size());
+                data.Pipelines = pipelines->data();
+                graph.Retain(pipelines);
                 RHI::PipelineDesc desc;
                 desc.Rasterizer.cullMode = RHI::CullMode::Back;
                 desc.DepthStencil.depthTest = true;
@@ -274,9 +309,8 @@ namespace Mixture
                 desc.DepthAttachmentFormat = RHI::Format::D32_FLOAT;
                 for (size_t i = 0; i < needed.size(); ++i)
                 {
-                    if (!needed[i])
-                        continue;
-                    const auto mode = static_cast<RHI::MaterialMode>(i);
+                    const auto mode = needed[i].Mode;
+                    const auto shader = needed[i].Shader.ID.IsValid() ? needed[i].Shader : builder.ResolveShader("Default.slang");
                     desc.VertexShader = builder.LoadShader(shader, RHI::ShaderStage::Vertex, mode);
                     desc.FragmentShader = builder.LoadShader(shader, RHI::ShaderStage::Fragment, mode);
                     if (desc.VertexShader && desc.FragmentShader)
@@ -289,7 +323,7 @@ namespace Mixture
                 RHI::IBuffer* vertex = nullptr;
                 for (const auto& draw : draws)
                 {
-                    auto* next = data.Pipelines.at(static_cast<size_t>(draw.Mode));
+                    auto* next = data.Pipelines[draw.PipelineIndex];
                     if (!next)
                         continue;
                     if (next != pipeline)

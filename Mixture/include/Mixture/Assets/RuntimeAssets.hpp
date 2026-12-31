@@ -9,6 +9,9 @@
 #include <cstdint>
 #include <string>
 #include <span>
+#include <expected>
+#include <string_view>
+#include <cstddef>
 
 namespace Mixture
 {
@@ -28,7 +31,29 @@ namespace Mixture
 		DependencyKind Kind = DependencyKind::Required;
 	};
 
-	/** Version 1 surface stores one float override and two typed bindings. */
+	/** Stable material document fields. Offsets refer to CPU values, never shader layout. */
+	struct SurfaceField
+	{
+		std::string_view Name;
+		std::string_view Type;
+		size_t Offset;
+		size_t Width;
+	};
+
+	inline constexpr std::array<SurfaceField, 6> SurfaceFields{{{"albedoColor", "float4", offsetof(MaterialData, AlbedoColor), 4},
+																{"emissionColor", "float3", offsetof(MaterialData, EmissionColor), 3},
+																{"emissionIntensity", "float", offsetof(MaterialData, EmissionIntensity), 1},
+																{"metallic", "float", offsetof(MaterialData, Metallic), 1},
+																{"roughness", "float", offsetof(MaterialData, Roughness), 1},
+																{"tiling", "float2", offsetof(MaterialData, Tiling), 2}}};
+
+	struct ShaderReflectionData;
+	/** Repack named PBR fields using the current shader's byte offsets. Missing
+	 * authored fields and incompatible layouts fail before publication. */
+	auto PackSurface(const MaterialData& data, uint32_t authored, const ShaderReflectionData& reflection)
+		-> std::expected<std::array<std::byte, sizeof(MaterialData)>, std::string>;
+
+	/** Persistent references plus the authored fields that a replacement shader must support. */
 	class RuntimeMaterial final : public Material
 	{
 	public:
@@ -39,6 +64,8 @@ namespace Mixture
 		}
 
 		const std::array<AssetDependency, 2> Dependencies;
+		// Zero denotes the legacy version 1 roughness-only record.
+		uint32_t AuthoredFields = 0;
 	};
 
 	/** Owned CPU data for the version 1 static triangle, ready for staged upload. */
@@ -123,7 +150,7 @@ namespace Mixture
 	public:
 		Ref<IAsset> Load(const Vector<char>& data, const AssetMetadata& metadata) override;
 
-		/** Save a version 1 material on the owning thread. Throws on invalid input or I/O failure. */
+		/** Save a version 1 or 2 material on the owning thread. Throws on invalid input or I/O failure. */
 		void Save(const std::filesystem::path& path, const Ref<IAsset>& asset) override;
 	};
 } // namespace Mixture

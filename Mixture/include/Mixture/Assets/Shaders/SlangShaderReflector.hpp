@@ -60,8 +60,17 @@ namespace Mixture
 		};
 
 		RHI::MaterialLayout Material;
-        std::optional<size_t> RoughnessFloatOffset;
-        std::map<RHI::ShaderStage, std::string> EntryPoints;
+		std::optional<size_t> RoughnessFloatOffset;
+
+		struct SurfaceMember
+		{
+			std::string Name;
+			size_t Offset;
+			uint32_t FloatCount;
+		};
+
+		Vector<SurfaceMember> SurfaceMembers;
+		std::map<RHI::ShaderStage, std::string> EntryPoints;
 		Vector<Resource> UniformBuffers;
 		Vector<Resource> StorageBuffers;
 		Vector<Resource> Textures;
@@ -70,19 +79,19 @@ namespace Mixture
 		Vector<PushConstant> PushConstants;
 		Vector<VertexAttribute> InputAttributes;
 
-        /** A material variant owns set three. Reject incomplete or incompatible
-         * reflection before attempting to bind a native descriptor table. */
-        bool ValidMaterialLayout() const
-        {
-            if (Material.Mode == RHI::MaterialMode::None)
-                return true;
-            const auto count = Material.Mode == RHI::MaterialMode::Indexed ? RHI::MaterialPageSize : 1u;
-            return Textures.size() == 1 && Samplers.size() == 1 &&
-                   Textures.front().Type == ResourceType::SampledImage &&
-                   Textures.front().Set == 3 && Textures.front().Binding == 0 && Textures.front().Count == count &&
-                   Samplers.front().Type == ResourceType::Sampler &&
-                   Samplers.front().Set == 3 && Samplers.front().Binding == 1 && Samplers.front().Count == count;
-        }
+		/** A material variant owns set three. Reject incomplete or incompatible
+		 * reflection before attempting to bind a native descriptor table. */
+		bool ValidMaterialLayout() const
+		{
+			if (Material.Mode == RHI::MaterialMode::None)
+				return true;
+			const auto count = Material.Mode == RHI::MaterialMode::Indexed ? RHI::MaterialPageSize : 1u;
+			return Textures.size() == 1 && Samplers.size() == 1 &&
+				   Textures.front().Type == ResourceType::SampledImage &&
+				   Textures.front().Set == 3 && Textures.front().Binding == 0 && Textures.front().Count == count &&
+				   Samplers.front().Type == ResourceType::Sampler &&
+				   Samplers.front().Set == 3 && Samplers.front().Binding == 1 && Samplers.front().Count == count;
+		}
 	};
 
 	class SlangShaderReflector

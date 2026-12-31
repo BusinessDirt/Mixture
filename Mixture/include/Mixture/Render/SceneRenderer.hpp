@@ -43,6 +43,7 @@ namespace Mixture
 		// A frozen draw pins its published allocation through graph declaration.
 		Ref<RHI::IBuffer> Vertices, Indices;
 		uint32_t IndexCount = 0;
+		uint32_t AuthoredFields = 0;
 	};
 
 	/** A frame-local snapshot. Recording never traverses or retains the ECS world. */
