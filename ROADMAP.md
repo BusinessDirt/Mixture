@@ -26,6 +26,8 @@ Local implementation and verification on 18 December 2026. The PR acceptance box
 - [ ] **Align the toolchains.** Mixture, Opal, Editor and Tests share [one Premake policy](vendor/premake/customizations/common_config.lua). Premake 5 beta 8 generated C++23 for GCC and Xcode, including Metal Objective-C++, and `stdcpplatest` for VS 2022, which lacks the final C++23 setting. Checked all three configurations for all four targets. Third-party dialects remain unchanged. Build Editor and run Release Tests natively on Windows and Linux to complete verification.
 - [ ] **Adopt C++23 in focused changes.** [Sidecar decoding](Mixture/src/Mixture/Assets/AssetSerializer.cpp) uses `std::expected` internally and `std::to_underlying` for persisted types. Feature checks diagnose unsupported libraries. The public bool API and numeric IDs are unchanged. Tests cover legacy CRLF records, malformed fields, bounded reads, concurrent access and reloads.
 
+[PR #89](https://github.com/BusinessDirt/Mixture/pull/89) merged the implementation. [Run 50380850561](https://github.com/BusinessDirt/Mixture/actions/runs/50380850561) built and ran Tests on all three platforms at PR head `b7a65fa`. Editor builds were skipped and later fixes were outside that run. See the [revision audit](docs/superpowers/plans/2026-12-31-roadmap.md).
+
 ### Source backlog implementation
 
 The ten original source items are implemented. The [graphics guide](Tests/GRAPHICS.md) contains hardware test commands and upload measurements.
@@ -49,7 +51,7 @@ On an Apple M2 with Xcode 26 and Apple Clang 17, Release Tests and Editor built.
 
 ## 2. Asset pipeline and editor
 
-[AssetType](Mixture/include/Mixture/Assets/IAsset.hpp) declares texture, mesh, shader, material and scene. [AssetManager](Mixture/src/Mixture/Assets/AssetManager.cpp) registers shader and texture serializers. Use those as the first browser fixtures.
+[AssetType](Mixture/include/Mixture/Assets/IAsset.hpp) declares texture, mesh, shader, material and scene. [AssetManager](Mixture/src/Mixture/Assets/AssetManager.cpp) registers shader and texture serializers. It also registers RuntimeAssetSerializer for version 1 mesh and material fixtures. Use these alongside shaders and textures for browser tests.
 
 - [ ] **A1 — Asset contracts.** Preserve numeric sidecar IDs, append new types before Count, version file formats and define UUID dependency references. Cover discovery, duplicate IDs, missing dependencies and failed reloads retaining the last working asset.
 - [ ] **A2 — Mesh.** After A1, import one static glTF primitive with indices, normals and UVs. Validate ranges before GPU upload. Render the same fixture on Vulkan and Metal and reject malformed input.
