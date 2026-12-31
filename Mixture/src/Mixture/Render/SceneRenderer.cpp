@@ -1,5 +1,8 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/SceneRenderer.hpp"
+#include "Mixture/Assets/AssetManager.hpp"
+#include "Mixture/Assets/AssetRegistry.hpp"
+#include "Mixture/Assets/RuntimeAssets.hpp"
 #include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Components.hpp"
@@ -17,11 +20,11 @@ namespace Mixture
 	auto SceneView::Extract(Scene& scene, float aspect) -> SceneView
 	{
 		return scene.Freeze(1, aspect);
-    }
+	}
 
-    SceneView SceneView::Interpolate(Scene& scene, float aspect, float alpha)
-    {
-        SceneView view;
+	SceneView SceneView::Interpolate(Scene& scene, float aspect, float alpha)
+	{
+		SceneView view;
 		// Compute ViewProjection matrix from active camera in scene
 		glm::mat4 viewMatrix(1.0f);
 		glm::mat4 projectionMatrix(1.0f);
@@ -65,11 +68,22 @@ namespace Mixture
             gpuLight.ColorIntensity = glm::vec4(light.Color, light.Intensity);
             gpuLight.SpotAngles = glm::vec4(glm::cos(glm::radians(light.SpotAngle)), 0.0f, 0.0f, 0.0f); });
 
-        std::unordered_map<RHI::ITexture*, RHI::MaterialSnapshot> sampled;
-        scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
+		std::unordered_map<RHI::ITexture*, RHI::MaterialSnapshot> sampled;
+		scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
             if (!mesh.Enabled || !mesh.MaterialAsset)
                 return;
+            Ref<const MeshAsset> geometry;
+            if (!mesh.MeshPath.empty())
+            {
+                const auto id = AssetRegistry::Get().FindByPath(AssetType::Mesh,mesh.MeshPath).ID;
+                if (!id.IsValid())
+                    return;
+                geometry = std::dynamic_pointer_cast<const MeshAsset>(AssetManager::Get().PinResident(id).Asset);
+                if (!geometry || !geometry->VertexBuffer || !geometry->IndexBuffer || geometry->IndexData().empty() ||
+                    geometry->IndexData().size() > UINT32_MAX)
+                    return;
+            }
             auto bindings = mesh.MaterialAsset->Bindings();
             if (!bindings.Texture)
                 bindings.Texture = Material::DefaultTexture();
@@ -86,7 +100,10 @@ namespace Mixture
             }
             view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(),
                                   .Surface = mesh.MaterialAsset->GetData(),
-                                  .AlbedoMaps = std::move(maps), .Bindings = std::move(bindings)}); });
+                                  .AlbedoMaps = std::move(maps), .Bindings = std::move(bindings),
+                                  .Vertices = geometry ? geometry->VertexBuffer : nullptr,
+                                  .Indices = geometry ? geometry->IndexBuffer : nullptr,
+                                  .IndexCount = geometry ? static_cast<uint32_t>(geometry->IndexData().size()) : 0u}); });
 		return view;
 	}
 
@@ -95,7 +112,7 @@ namespace Mixture
 	{
 		m_DrewScene = false;
 		const auto& target = graph.GetTextureDesc(output);
-		if (!vertices || !count || !target.Width || !target.Height)
+		if (!target.Width || !target.Height)
 			return false;
 		if (m_Frames.size() <= frameIndex)
 			m_Frames.resize(frameIndex + 1);
@@ -123,8 +140,11 @@ namespace Mixture
 		{
 			glm::mat4 Model;
 			RHI::IBuffer* Uniform;
-            RHI::MaterialSnapshot Maps;
-            RHI::MaterialMode Mode;
+			RHI::MaterialSnapshot Maps;
+			RHI::MaterialMode Mode;
+			RHI::IBuffer* Vertex;
+			RHI::IBuffer* Index;
+			uint32_t Count;
 		};
 
 		Vector<Draw> draws;
@@ -132,33 +152,46 @@ namespace Mixture
 		// Share identical uploads without changing draw order. Retire unused
 		// entries when this completed frame slot is recorded again.
 		MaterialBuffers used;
-        std::array<bool, 3> needed{};
-        Ref<std::vector<MaterialBindings>> bindings;
-        Vector<Ref<RHI::ITexture>> sampled;
-        std::unordered_set<RHI::ITexture*> declared;
-        std::unordered_set<void*> pages;
-        const bool supportsIndexing = m_Device.SupportsMaterialIndexing();
+		std::array<bool, 3> needed{};
+		Ref<std::vector<MaterialBindings>> bindings;
+		Vector<Ref<RHI::ITexture>> sampled;
+		Vector<Ref<RHI::IBuffer>> geometry;
+		std::unordered_set<RHI::IBuffer*> buffers;
+		std::unordered_set<RHI::ITexture*> declared;
+		std::unordered_set<void*> pages;
+		const bool supportsIndexing = m_Device.SupportsMaterialIndexing();
 		for (const auto& draw : view.Draws)
 		{
+			if (draw.Vertices || draw.Indices || draw.IndexCount)
+			{
+				if (!draw.Vertices || !draw.Indices || !draw.IndexCount ||
+					draw.IndexCount > draw.Indices->GetSize() / sizeof(uint32_t))
+					return false;
+				for (const auto& buffer : {draw.Vertices, draw.Indices})
+					if (buffers.insert(buffer.get()).second)
+						geometry.push_back(buffer);
+			}
+			else if (!vertices || !count)
+				return false;
 			MaterialKey key;
-            if (draw.Bindings.Shader || (draw.Bindings.Texture && draw.Bindings.Texture != Material::DefaultTexture()))
-            {
-                if (!bindings)
-                    bindings = CreateRef<std::vector<MaterialBindings>>();
-                bindings->push_back(draw.Bindings);
-            }
+			if (draw.Bindings.Shader || (draw.Bindings.Texture && draw.Bindings.Texture != Material::DefaultTexture()))
+			{
+				if (!bindings)
+					bindings = CreateRef<std::vector<MaterialBindings>>();
+				bindings->push_back(draw.Bindings);
+			}
 			const auto mode = draw.AlbedoMaps.Mode(supportsIndexing);
-            needed.at(static_cast<size_t>(mode)) = true;
-            auto surface = draw.Surface;
-            surface.MapIndex = mode == RHI::MaterialMode::Indexed ? draw.AlbedoMaps.Index() : 0;
-            std::memcpy(key.data(), &surface, key.size());
-            if (draw.AlbedoMaps && pages.insert(draw.AlbedoMaps.Retain().get()).second)
-            {
-                graph.Retain(draw.AlbedoMaps.Retain());
-                for (const auto& image : draw.AlbedoMaps.Images())
-                    if (declared.insert(image.get()).second)
-                        sampled.push_back(image);
-            }
+			needed.at(static_cast<size_t>(mode)) = true;
+			auto surface = draw.Surface;
+			surface.MapIndex = mode == RHI::MaterialMode::Indexed ? draw.AlbedoMaps.Index() : 0;
+			std::memcpy(key.data(), &surface, key.size());
+			if (draw.AlbedoMaps && pages.insert(draw.AlbedoMaps.Retain().get()).second)
+			{
+				graph.Retain(draw.AlbedoMaps.Retain());
+				for (const auto& image : draw.AlbedoMaps.Images())
+					if (declared.insert(image.get()).second)
+						sampled.push_back(image);
+			}
 			auto [entry, first] = used.try_emplace(key);
 			auto& uniform = entry->second;
 			if (first)
@@ -182,12 +215,13 @@ namespace Mixture
 				}
 				graph.Retain(uniform);
 			}
-			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .Mode = mode});
+			draws.push_back({.Model = draw.Model, .Uniform = uniform.get(), .Maps = draw.AlbedoMaps, .Mode = mode, .Vertex = draw.Vertices ? draw.Vertices.get() : vertices.get(), .Index = draw.Indices.get(), .Count = draw.IndexCount ? draw.IndexCount : count});
 		}
 		frame.Materials = std::move(used);
-        if (bindings)
-            graph.Retain(bindings);
-		graph.Retain(vertices);
+		if (bindings)
+			graph.Retain(bindings);
+		if (vertices)
+			graph.Retain(vertices);
 		graph.Retain(frame.Camera);
 		graph.Retain(frame.Lights);
 
@@ -227,6 +261,8 @@ namespace Mixture
                 builder.Write(colorInfo);
                 builder.Write(depthInfo);
 
+                for (const auto& buffer : geometry)
+                    builder.ReadGeometry(buffer);
                 for (const auto& image : sampled)
                     builder.ReadSampled(image);
                 const auto shader = builder.ResolveShader("Default.slang");
@@ -245,11 +281,12 @@ namespace Mixture
                     desc.FragmentShader = builder.LoadShader(shader, RHI::ShaderStage::Fragment, mode);
                     if (desc.VertexShader && desc.FragmentShader)
                         data.Pipelines[i] = builder.CreatePipeline(desc);
-                } }, [this, camera = frame.Camera.get(), lights = frame.Lights.get(), vertex = vertices.get(), count, draws = std::move(draws)](const RenderGraphRegistry&, const ScenePassData& data, RHI::ICommandList* cmd)
+                } }, [this, camera = frame.Camera.get(), lights = frame.Lights.get(), draws = std::move(draws)](const RenderGraphRegistry&, const ScenePassData& data, RHI::ICommandList* cmd)
 									 {
                 RHI::IPipeline* pipeline = nullptr;
                 static const bool forceBind = std::getenv("MIXTURE_FORCE_MATERIAL_BIND") != nullptr;
                 RHI::IBuffer* bound = nullptr;
+                RHI::IBuffer* vertex = nullptr;
                 for (const auto& draw : draws)
                 {
                     auto* next = data.Pipelines.at(static_cast<size_t>(draw.Mode));
@@ -259,10 +296,15 @@ namespace Mixture
                     {
                         pipeline = next;
                         cmd->BindPipeline(pipeline);
-                        cmd->BindVertexBuffer(vertex, 0);
+                        vertex = nullptr;
                         cmd->SetUniformBuffer(0, camera, 0);
                         cmd->SetUniformBuffer(0, lights, 2);
                         bound = nullptr;
+                    }
+                    if (vertex != draw.Vertex)
+                    {
+                        vertex = draw.Vertex;
+                        cmd->BindVertexBuffer(vertex, 0);
                     }
                     if (draw.Maps)
                         cmd->BindMaterial(draw.Maps);
@@ -272,7 +314,13 @@ namespace Mixture
                         bound = draw.Uniform;
                     }
                     cmd->PushConstants(pipeline, RHI::ShaderStage::Vertex, &draw.Model, sizeof(draw.Model));
-                    cmd->Draw(count, 1, 0, 0);
+                    if (draw.Index)
+                    {
+                        cmd->BindIndexBuffer(draw.Index);
+                        cmd->DrawIndexed(draw.Count,1,0,0,0);
+                    }
+                    else
+                        cmd->Draw(draw.Count, 1, 0, 0);
                 }
                 if (pipeline)
                     m_DrewScene.store(true, std::memory_order_relaxed); });

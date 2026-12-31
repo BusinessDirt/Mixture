@@ -1,7 +1,13 @@
 #pragma once
 
 #include "Panels/IEditorPanel.hpp"
+#include "EditorContext.hpp"
+#include "Mixture/Assets/IAsset.hpp"
+#include <array>
+#include <expected>
 #include <filesystem>
+#include <future>
+#include <string>
 
 namespace Mixture
 {
@@ -11,7 +17,9 @@ namespace Mixture
 	class ContentBrowserPanel final : public IEditorPanel
 	{
 	public:
-		explicit ContentBrowserPanel(std::filesystem::path assetsPath = "Assets");
+		explicit ContentBrowserPanel(std::filesystem::path assetsPath = "Assets", Ref<EditorContext> context = {});
+		void OnUpdate(float dt) override;
+		void OnDetach() override;
 		~ContentBrowserPanel() override = default;
 
 		void OnDrawImGui() override;
@@ -24,6 +32,10 @@ namespace Mixture
 		}
 
 	private:
+		Ref<EditorContext> m_Context;
+		std::array<char, 1024> m_Source{};
+		std::future<std::expected<AssetMetadata, std::string>> m_Import;
+		std::string m_ImportMessage;
 		std::filesystem::path m_BaseDirectory;
 		std::filesystem::path m_CurrentDirectory;
 		float m_Padding = 16.0f;

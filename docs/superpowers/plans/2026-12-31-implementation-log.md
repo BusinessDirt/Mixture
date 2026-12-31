@@ -11,3 +11,23 @@ Local Apple M2, macOS 26.5, Xcode 26.0, Apple Clang 17, Vulkan SDK 1.4.335.0 and
 - Premake compdb exported 84 Mixture, 12 Tests, 9 Editor and 2 Opal commands. LLVM 23.1.8 clang-tidy processed MainLayer.cpp, AssetTests.cpp, AssetRegistry.cpp and Opal/Log.cpp. Three pre-existing AssetTests style and copy diagnostics. No C++ edits in this batch.
 - Python 49 passed, native XML 279 passed, zero failures, errors or skips. Editor built. actionlint 1.7.12 passed on .github/workflows/build.yml.
 - Pending native Windows and Ubuntu, hosted macOS and final PR evidence. No automatic trigger changes. The historical plan stays at its current location pending reconciliation of native graphics and latency evidence.
+
+## A1 asset identity
+
+Reapplied the explicit 1–5 wire values from bc7c631 without its documentation history. Added a nested catalog regression for repeat discovery, mismatched type, orphan metadata and absent metadata. Existing duplicate, failed-reload and malformed records tests remain enabled. clang-format passed on IAsset.hpp and AssetDiscoveryTests.cpp. clang-tidy passed on the new unit and AssetSerializer.cpp with the changed header selected. Both Release targets built. Python 49 passed, native 280 passed with validation and no skips.
+
+## A2 CPU import and upload sizing
+
+GltfTests.MatchesLegacyTriangle failed before implementing the GLB path. The 832-byte generated fixture now matches every legacy attribute. Interleaved four-vertex geometry, six indices, malformed accessors, invalid indices and truncated files are covered. The pinned MIT cgltf dependency has no external loading path in the importer. Limit source to 16 MiB, parser allocations to 8 MiB and decoded geometry to four times the file size. Preserve the old 4096-byte text limit.
+
+Ran the common validation and format gates. LLVM modernization produced invalid range calls in the test, corrected before verification. Excluded unrelated automatic modernization in existing files. AssetManager::Decode intentionally takes ownership so the moved compressed buffer dies before the reservation is released. The local suppression documents that lifetime. clang-tidy passed on GltfImporter.cpp, RuntimeAssets.cpp, AssetManager.cpp and GltfTests.cpp. Both Release builds passed. Python 49 passed, native XML 283 passed without skips. These checks do not establish native GLB draw parity.
+
+## A2 indexed drawing
+
+MissingMeshDoesNotDrawProceduralGeometry failed before extraction was changed. The revised path freezes resident mesh buffers, declares vertex and index reads in the frame graph and issues indexed draws with the original UVs. The editor primitive supplies UVs for the common shader layout. The shared hardware test initially exposed the old vertex stride and a borrowed-list import mismatch. It now loads the GLB and verifies indexed material pixels on Metal and MoltenVK, including parallel recording. The borrowed test list uses raw buffer imports and explicit reads. The application uses retained imports with resource history.
+
+Local run passed 285 native tests with validation and 49 Python tests. Release Editor built. Normal and recovery SmokeEditor.py passed with the documented macOS saved-state argument. clang-format passed on changed first-party C++ files. clang-tidy passed on SceneRenderer, RenderGraphBuilder, SceneRendererTests, MainLayer, GraphicsTests and VulkanGraphicsTests after moving the Tests Metal include from the Xcode-only filter to the macOS filter. Native Vulkan remains pending.
+
+## A2 editor import
+
+Content Browser accepts a local .glb source path. One async import validates the owned bytes before creating the project file. Existing destinations are protected, and validating a file in place reuses its identity. Registration and deferred scene insertion run on the application thread. On detach the panel joins the import. ImportProtectsExistingPayloadAndIdentity passed including malformed input cleanup. Both builds, format checks, clang-tidy on the four affected translation units, 49 Python tests and 286 validated native tests passed. Automated GUI input and a fresh-process authoring run remain pending.

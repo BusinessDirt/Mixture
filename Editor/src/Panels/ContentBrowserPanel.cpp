@@ -1,11 +1,16 @@
 #include "Panels/ContentBrowserPanel.hpp"
 
+#include "Mixture/Assets/GltfImporter.hpp"
+#include "Mixture/Assets/AssetManager.hpp"
+#include "Mixture/Assets/AssetRegistry.hpp"
+#include "Mixture/Scene/Components.hpp"
+#include <chrono>
 #include <imgui.h>
 
 namespace Mixture
 {
-	ContentBrowserPanel::ContentBrowserPanel(std::filesystem::path assetsPath)
-		: IEditorPanel("Content Browser", true), m_BaseDirectory(std::move(assetsPath)), m_CurrentDirectory(m_BaseDirectory)
+	ContentBrowserPanel::ContentBrowserPanel(std::filesystem::path assetsPath, Ref<EditorContext> context)
+		: IEditorPanel("Content Browser", true), m_Context(std::move(context)), m_BaseDirectory(std::move(assetsPath)), m_CurrentDirectory(m_BaseDirectory)
 	{
 		if (!std::filesystem::exists(m_BaseDirectory))
 		{
@@ -13,9 +18,76 @@ namespace Mixture
 		}
 	}
 
+	void ContentBrowserPanel::OnDetach()
+	{
+		if (m_Import.valid())
+		{
+			m_Import.wait();
+			m_Import = {};
+		}
+	}
+
+	void ContentBrowserPanel::OnUpdate(float)
+	{
+		if (!m_Import.valid() || m_Import.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+			return;
+		try
+		{
+			auto result = m_Import.get();
+			if (!result)
+			{
+				m_ImportMessage = result.error();
+				return;
+			}
+			if (!AssetRegistry::Get().RegisterAsset(*result))
+			{
+				m_ImportMessage = "Conflicting mesh ID or path";
+				return;
+			}
+			if (!AssetManager::Get().ReloadAsset(result->ID))
+			{
+				m_ImportMessage = "Mesh registered, but upload could not be queued";
+				return;
+			}
+			m_ImportMessage = "Queued " + result->FilePath.string();
+			if (m_Context)
+				m_Context->Defer([path = result->FilePath](EditorContext& editor)
+								 {
+                    if (auto scene = editor.GetScene())
+                    {
+                        auto entity = scene->CreateEntity(path.stem().string());
+                        entity.AddComponent<MeshRendererComponent>();
+                        entity.GetComponent<MeshRendererComponent>().MeshPath = path.generic_string();
+                        editor.Select(entity);
+                    } });
+		}
+		catch (const std::exception& error)
+		{
+			m_ImportMessage = error.what();
+		}
+	}
+
 	void ContentBrowserPanel::OnDrawImGui()
 	{
 		ImGui::Begin(m_Name.c_str(), &m_IsOpen);
+
+		ImGui::InputTextWithHint("##MeshSource", "Path to a .glb file", m_Source.data(), m_Source.size());
+		ImGui::BeginDisabled(m_Import.valid() || !m_Source.front());
+		if (ImGui::Button("Import Mesh"))
+		{
+			try
+			{
+				m_Import = std::async(std::launch::async, ImportMeshFile, std::filesystem::path(m_Source.data()), m_BaseDirectory);
+				m_ImportMessage = "Validating mesh...";
+			}
+			catch (const std::exception& error)
+			{
+				m_ImportMessage = error.what();
+			}
+		}
+		ImGui::EndDisabled();
+		if (!m_ImportMessage.empty())
+			ImGui::TextWrapped("%s", m_ImportMessage.c_str());
 
 		// Top Navigation Bar
 		if (m_CurrentDirectory != m_BaseDirectory)
@@ -59,7 +131,7 @@ namespace Mixture
 						icon = "[Tex]";
 					else if (ext == ".slang" || ext == ".spv" || ext == ".glsl")
 						icon = "[Shd]";
-					else if (ext == ".gltf" || ext == ".obj" || ext == ".fbx")
+					else if (ext == ".glb" || ext == ".gltf" || ext == ".obj" || ext == ".fbx")
 						icon = "[Mesh]";
 				}
 
