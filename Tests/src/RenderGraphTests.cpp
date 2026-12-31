@@ -832,6 +832,73 @@ namespace Mixture::Tests
         EXPECT_FALSE(buffer->History()->Last);
     }
 
+    TEST(RenderGraphTests, PersistentViewportReusesOnlyCompletedGraphicsSlots)
+    {
+        struct Context final : HeadlessGraphicsContext
+        {
+            MockTexture DrawableImage{RHI::TextureDesc{}};
+            std::optional<uint32_t> Completed{0};
+            uint64_t Serial = 0;
+            RHI::ITexture* AcquireImage() override { return &DrawableImage; }
+            std::optional<uint32_t> CompletedFrameSlot() const override { return Completed; }
+            QueueMapping Queues() const override { return {0, 1, 2}; }
+            RHI::QueueToken SubmitBatch(std::span<const RHI::CommandBatch> batches,
+                                        std::span<const RHI::QueueToken> accepted) override
+            {
+                return {batches[accepted.size()].PhysicalQueue, ++Serial};
+            }
+        } context;
+        auto& device = static_cast<MockGraphicsDevice&>(context.GetDevice());
+        RenderGraph graph(device);
+        auto viewport = CreateRef<MockTexture>(RHI::TextureDesc{});
+        auto execute = [](const RenderGraphRegistry&, const int&, RHI::ICommandList*) {};
+        auto run = [&](bool present, bool transfer)
+        {
+            graph.Clear();
+            auto lease = present ? context.Acquire() : std::nullopt;
+            auto target = graph.ImportResource("viewport", viewport, RHI::ExternalState::HostReady());
+            auto scratch = graph.CreateResource("scratch", RHI::TextureDesc{});
+            graph.AddPass<int>("clear", [&](RenderGraphBuilder& builder, int&)
+            {
+                RGAttachmentInfo color;
+                color.Handle = scratch;
+                color.LoadOp = RHI::LoadOp::Clear;
+                builder.Write(color);
+            }, execute);
+            graph.AddPass<int>("scene", [&](RenderGraphBuilder& builder, int&)
+            {
+                builder.Read(scratch);
+                RGAttachmentInfo color;
+                color.Handle = target;
+                color.LoadOp = RHI::LoadOp::Clear;
+                builder.Write(color);
+                builder.SetRoot(RGRoot::Export);
+            }, execute);
+            if (transfer)
+            {
+                graph.AddPass<int>("copy", [&](RenderGraphBuilder& builder, int&)
+                {
+                    builder.SetQueue(QueueKind::Transfer);
+                    builder.Use(scratch, RGStage::Transfer, RGAccess::Read, RHI::ResourceState::CopySource);
+                    builder.SetSideEffect();
+                }, execute);
+            }
+            graph.Compile(context.Queues());
+            graph.ExecuteFrame(context);
+            if (lease)
+                context.Present(std::move(*lease));
+            return device.TextureCreationCount;
+        };
+        EXPECT_EQ(run(true, false), 1u);
+        EXPECT_EQ(run(true, false), 1u);
+        EXPECT_EQ(run(false, false), 2u);
+        context.Completed.reset();
+        EXPECT_EQ(run(true, false), 3u);
+        context.Completed = 0;
+        EXPECT_EQ(run(true, true), 4u);
+        EXPECT_EQ(run(true, false), 4u);
+    }
+
     TEST(RenderGraphTests, SceneSamplingAfterReadback)
     {
         struct Context final : HeadlessGraphicsContext

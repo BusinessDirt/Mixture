@@ -472,7 +472,7 @@ namespace Mixture
         if (batches.size() != instance.Passes.size() || batches.size() != instance.Releases.size())
             throw std::logic_error("Compile before submitting batches");
         const bool presenting = mode == Execution::Frame && context.Drawable();
-        const bool native = mode == Execution::Offscreen || !m_Imports.empty() ||
+        const bool explicitQueues =
             std::ranges::any_of(instance.Passes, [](const auto& pass)
             {
                 return pass.Queue != QueueKind::Graphics || std::ranges::any_of(pass.ExplicitUses, [](const RGUsage& use)
@@ -480,6 +480,7 @@ namespace Mixture
                     return use.Stages == RGStage::Transfer || (use.Stages | RGStage::Compute) == use.Stages;
                 });
             });
+        const bool native = mode == Execution::Offscreen || !m_Imports.empty() || explicitQueues;
         if (mode == Execution::Borrowed && native)
             throw std::logic_error("Explicit queues and persistent imports require ExecuteFrame");
         auto& stats = counters ? *counters : (borrowed ? borrowed->Stats() : RenderStats::Get());
@@ -692,8 +693,15 @@ namespace Mixture
             commands.push_back({QueueKind::Graphics, context.Queues().Graphics, false, {},
                 [](RHI::ICommandList&) {}, [&receipt](auto token) { receipt.Accepted.Include(token); }});
         }
-        // Multi-queue storage may inherit another owner if recycled by the graphics cache.
-        auto retained = Realize(context, false);
+        // Only an acquired frame has already drained its slot before realization.
+        // A handoff or non-graphics pass could leave pooled storage on another queue.
+        const bool pooled = presenting && !explicitQueues && prefix == 0 &&
+            context.CompletedFrameSlot() == context.GetCurrentFrameIndex() &&
+            std::ranges::all_of(commands, [graphics = context.Queues().Graphics](const auto& command)
+            {
+                return command.PhysicalQueue == graphics;
+            });
+        auto retained = Realize(context, pooled);
         receipt.RecordingMs = timer.ElapsedMillis();
         receipt.Tokens = context.Submit(commands, std::move(retained), presenting);
         receipt.Tokens.erase(receipt.Tokens.begin(), receipt.Tokens.begin() + prefix);
