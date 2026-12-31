@@ -209,3 +209,18 @@ destroying captured state. Providers run without service locks and return owned
 demand values. The editor reads enabled mesh paths and primary camera distance
 at this boundary. Partial detail is unsupported unless the caller explicitly
 accepts a whole-asset fallback.
+
+## Material activation
+
+At publication the application thread expands the collected roots through
+decoded and active UUID edges. Required references gate activation. Optional
+textures start with an immutable white texel and can be replaced at a later
+boundary. Streaming edges contribute demand without gating and build-only
+references never enter the runtime graph. A legacy load supplies demand while
+its candidate waits. Independent tickets retain shared children until release.
+
+Material bindings belong to the application thread. Copy Bindings() to retain
+a shader and texture across reload. The application validates every affected
+surface before invoking shader and pipeline preparation. Failed preparation
+discards the candidate. A successful commit replaces resource bindings while
+retaining edited parameters, then queues notifications outside the cache lock.

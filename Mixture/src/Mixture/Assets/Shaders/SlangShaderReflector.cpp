@@ -195,7 +195,20 @@ namespace Mixture
 			resource.Type = ShaderReflectionData::ResourceType::UniformBuffer;
 
 			if (auto* elementLayout = typeLayout->getElementTypeLayout())
-				resource.Size = static_cast<uint32_t>(elementLayout->getSize());
+            {
+                resource.Size = static_cast<uint32_t>(elementLayout->getSize());
+                if (resource.Name == "u_Material")
+                {
+                    for (unsigned i = 0; i < elementLayout->getFieldCount(); ++i)
+                    {
+                        auto* field = elementLayout->getFieldByIndex(i);
+                        if (field && field->getName() && std::string_view(field->getName()) == "roughness" &&
+                            field->getType()->getKind() == Kind::Scalar &&
+                            field->getType()->getScalarType() == slang::TypeReflection::ScalarType::Float32)
+                            data.RoughnessFloatOffset = field->getOffset();
+                    }
+                }
+            }
 
 			data.UniformBuffers.push_back(std::move(resource));
 		}

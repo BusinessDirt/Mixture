@@ -12,6 +12,14 @@
 
 namespace Mixture
 {
+    class ShaderAsset;
+    class TextureAsset;
+
+    struct MaterialBindings
+    {
+        Ref<const ShaderAsset> Shader;
+        Ref<const TextureAsset> Texture;
+    };
 	/**
 	 * @brief PBR Material parameters layout aligned for GPU uniform buffers.
 	 */
@@ -161,6 +169,11 @@ namespace Mixture
         void SetAlbedoMaps(RHI::MaterialSnapshot maps) { m_AlbedoMaps = std::move(maps); }
         const RHI::MaterialSnapshot& GetAlbedoMaps() const { return m_AlbedoMaps; }
 
+        /** Application thread. Copy to pin the current resources across reload. */
+        const MaterialBindings& Bindings() const { return m_Bindings; }
+        /** Immutable white texel used until an optional texture is available. */
+        static Ref<const TextureAsset> DefaultTexture();
+
         // Texture Map Paths
 		const std::string& GetAlbedoMapPath() const
 		{
@@ -193,7 +206,9 @@ namespace Mixture
 		}
 
 	private:
-		static constexpr uint32_t FramesInFlight = 2;
+		friend class AssetManager;
+        MaterialBindings m_Bindings;
+        static constexpr uint32_t FramesInFlight = 2;
 
 		void MarkDirty()
 		{

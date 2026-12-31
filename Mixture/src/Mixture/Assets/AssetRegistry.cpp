@@ -98,7 +98,13 @@ namespace Mixture
 		return m_Assets.find(id) != m_Assets.end();
 	}
 
-	auto AssetRegistry::GetMetadata(UUID id) const -> AssetMetadata
+	bool AssetRegistry::Matches(UUID id, AssetType expected) const
+    {
+        const auto metadata = GetMetadata(id);
+        return metadata.ID.IsValid() && metadata.Type == expected;
+    }
+
+    auto AssetRegistry::GetMetadata(UUID id) const -> AssetMetadata
 	{
 		std::shared_lock lock(m_Mutex);
 		auto it = m_Assets.find(id);

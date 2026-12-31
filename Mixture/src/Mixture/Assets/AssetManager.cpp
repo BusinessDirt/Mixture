@@ -7,6 +7,10 @@
 #include "Mixture/Assets/Shaders/ShaderSerializer.hpp"
 #include "Mixture/Assets/Textures/TextureSerializer.hpp"
 
+#include "Mixture/Assets/Shaders/ShaderAsset.hpp"
+#include "Mixture/Assets/Textures/TextureAsset.hpp"
+#include "Mixture/Render/ShaderLibrary.hpp"
+
 #include <algorithm>
 #include <fstream>
 #include <limits>
@@ -30,6 +34,7 @@ namespace Mixture
         m_AssetCache.SetEvictionCallback([this](const UUID& id, const Ref<IAsset>& asset)
         {
             m_Revisions.erase(id);
+            m_Dependencies.Replace(id, 0, {});
             OPAL_LOG_DEBUG("AssetManager", "Evicting Asset '{}' (ID: {}) Size: {} bytes",
                            asset ? asset->GetName() : "Unknown", static_cast<uint64_t>(id),
                            asset ? asset->GetMemoryUsage() : 0);
@@ -74,6 +79,7 @@ namespace Mixture
 			std::scoped_lock lock(m_CacheMutex);
 			m_AssetCache.Clear();
             m_Revisions.clear();
+            m_Dependencies = {};
 		}
 		{
 			std::scoped_lock lock(m_CallbackMutex);
@@ -96,15 +102,28 @@ namespace Mixture
 			std::scoped_lock lock(m_CacheMutex);
 			executor = m_Executor;
 		}
-		if (executor)
+		while (executor)
         {
             executor->WaitForIdle();
             executor->WaitForDecodes();
+            PublishReady(SIZE_MAX);
+            {
+                std::scoped_lock lock(m_CacheMutex);
+                if (m_Pending.empty())
+                    break;
+            }
+            CollectResidency();
         }
-		PublishReady(SIZE_MAX);
 	}
 
-	auto AssetManager::CancelLoad(UUID id) -> bool
+	bool AssetManager::ReloadAsset(UUID id)
+    {
+        const auto metadata = AssetRegistry::Get().GetMetadata(id);
+        return metadata.ID.IsValid() &&
+            EnqueueLoad({.Type = metadata.Type, .Path = metadata.FilePath, .ID = id, .Magic = 0}, true);
+    }
+
+    auto AssetManager::CancelLoad(UUID id) -> bool
 	{
 		std::scoped_lock lock(m_CacheMutex);
 		DropPending(id);
@@ -235,6 +254,11 @@ namespace Mixture
         // Shutdown drains the reader before destroying the executor.
         return ReadAsync(*executor, pending, [this, pending, reader = executor.get()](OwnedBytes bytes)
         {
+            uint32_t priority;
+            {
+                std::scoped_lock lock(m_CacheMutex);
+                priority = pending->Priority;
+            }
             return reader->ScheduleDecode([this, pending, data = std::move(bytes)]() mutable
             {
                 Ref<IAsset> asset;
@@ -251,7 +275,7 @@ namespace Mixture
                     OPAL_ERROR("AssetManager", "Decode failed for {}", pending->Path.string());
                 }
                 Complete(pending, std::move(asset));
-            }, pending->Priority);
+            }, priority);
         });
     }
 
@@ -339,7 +363,7 @@ namespace Mixture
 		if (action != FileAction::Modified)
 			return;
 
-		if (EnqueueLoad({.Type = metadata.Type, .Path = metadata.FilePath, .ID = metadata.ID, .Magic = 0}, true))
+		if (ReloadAsset(metadata.ID))
 			OPAL_INFO("AssetManager", "Reactive Reloading asset: {}", path.string());
 	}
 
@@ -564,7 +588,8 @@ namespace Mixture
 		asset->SetMagic(request->Magic);
         try
         {
-            m_Pending.push_back({.Request = request, .Asset = std::move(asset), .Bytes = bytes});
+            m_Pending.push_back({.Request = request, .Asset = std::move(asset), .Bytes = bytes,
+                                 .Sequence = m_NextCandidate++, .Activation = {}});
         }
         catch (...)
         {
@@ -637,6 +662,99 @@ namespace Mixture
         m_ScratchLimit = scratch;
     }
 
+    void AssetManager::ExpandDependencies(std::vector<Demand>& demands)
+    {
+        std::scoped_lock lock(m_CacheMutex);
+        AssetDependencies staged;
+        for (auto& candidate : m_Pending)
+        {
+            if (auto surface = std::dynamic_pointer_cast<RuntimeMaterial>(candidate.Asset))
+            {
+                staged.Replace(surface->GetID(), candidate.Sequence,
+                               {surface->Dependencies.begin(), surface->Dependencies.end()});
+                // Legacy path loads and watcher replacements have no ticket.
+                if (!candidate.Request->DemandOnly)
+                    demands.push_back({surface->GetID(), {}, candidate.Request->Priority});
+            }
+        }
+        for (auto& candidate : m_Pending)
+        {
+            if (candidate.Request->Type != AssetType::Material)
+                continue;
+            candidate.Activation = staged.ResolveDependencies(candidate.Request->ID, candidate.Sequence);
+            candidate.Expanded = true;
+            if (!candidate.Activation.Cycle.empty())
+            {
+                std::string path;
+                for (UUID id : candidate.Activation.Cycle)
+                    path += (path.empty() ? "" : " -> ") + std::to_string(uint64_t(id));
+                OPAL_ERROR("AssetManager", "Required dependency cycle: {}", path);
+                candidate.Activation.Edges.clear();
+            }
+        }
+
+        // Walk the union during reload so the active revision remains supported.
+        std::unordered_map<UUID, uint32_t> visited;
+        for (size_t index = 0; index < demands.size(); ++index)
+        {
+            const auto demand = demands[index];
+            auto [it, inserted] = visited.try_emplace(demand.ID, demand.Priority);
+            if (!inserted && it->second >= demand.Priority)
+                continue;
+            it->second = demand.Priority;
+            for (const auto* graph : {&m_Dependencies, &staged})
+            {
+                for (const auto& edge : graph->Edges(demand.ID))
+                {
+                    if (AssetRegistry::Get().Matches(edge.ID, edge.Type))
+                        demands.push_back({edge.ID, {}, demand.Priority});
+                }
+            }
+        }
+        // Reads already admitted can still change priority before CPU scheduling.
+        for (const auto& [id, priority] : visited)
+            if (auto it = m_LoadingAssets.find(id); it != m_LoadingAssets.end())
+                it->second->Priority = priority;
+    }
+
+    bool AssetManager::PrepareBindings(const Ref<IAsset>& asset,
+                                      std::vector<std::pair<Ref<Material>, MaterialBindings>>& changes)
+    {
+        if (auto surface = std::dynamic_pointer_cast<RuntimeMaterial>(asset))
+        {
+            const auto& [required, optional] = surface->Dependencies;
+            auto shader = std::dynamic_pointer_cast<ShaderAsset>(m_AssetCache.Get(required.ID));
+            if (!shader || !AssetRegistry::Get().Matches(required.ID, required.Type) ||
+                !ShaderLibrary::SupportsSurface(*shader))
+                return false;
+            auto texture = AssetRegistry::Get().Matches(optional.ID, optional.Type)
+                ? std::dynamic_pointer_cast<TextureAsset>(m_AssetCache.Get(optional.ID)) : nullptr;
+            changes.emplace_back(surface, MaterialBindings{shader, texture ? texture : Material::DefaultTexture()});
+            return true;
+        }
+
+        for (UUID id : m_Dependencies.Dependents(asset->GetID()))
+        {
+            auto surface = std::dynamic_pointer_cast<RuntimeMaterial>(m_AssetCache.Get(id));
+            if (!surface)
+                continue;
+            auto bindings = surface->Bindings();
+            if (surface->Dependencies[0].ID == asset->GetID())
+            {
+                auto shader = std::dynamic_pointer_cast<ShaderAsset>(asset);
+                if (!shader || !ShaderLibrary::SupportsSurface(*shader))
+                    return false;
+                bindings.Shader = shader;
+            }
+            else if (auto texture = std::dynamic_pointer_cast<TextureAsset>(asset))
+                bindings.Texture = texture;
+            else
+                continue;
+            changes.emplace_back(surface, std::move(bindings));
+        }
+        return true;
+    }
+
     void AssetManager::CollectResidency()
     {
         CollectDemand([this](UUID id, uint32_t priority)
@@ -659,7 +777,7 @@ namespace Mixture
                 DropPending(id);
                 m_LoadingAssets.erase(it);
             }
-        });
+        }, [this](std::vector<Demand>& demands) { ExpandDependencies(demands); });
     }
 
     void AssetManager::PublishPending(size_t limit)
@@ -670,28 +788,55 @@ namespace Mixture
 
     void AssetManager::PublishReady(size_t limit)
 	{
-		while (limit--)
-		{
+        size_t remaining;
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            remaining = m_Pending.size();
+        }
+        while (remaining-- && limit)
+        {
 			Candidate candidate;
 			{
 				std::scoped_lock lock(m_CacheMutex);
 				if (m_Pending.empty())
 					break;
-				candidate = std::move(m_Pending.front());
-				m_Pending.pop_front();
+				auto& front = m_Pending.front();
+                if (front.Request->Type == AssetType::Material &&
+                    (!front.Expanded || std::ranges::any_of(front.Activation.Edges, [&](const auto& edge)
+                    {
+                        return edge.Kind == DependencyKind::Required && !m_AssetCache.Contains(edge.ID) &&
+                               m_LoadingAssets.contains(edge.ID) && AssetRegistry::Get().Matches(edge.ID, edge.Type);
+                    })))
+                {
+                    // Rotate once per boundary so children can publish first, even at limit one.
+                    m_Pending.push_back(std::move(front));
+                    m_Pending.pop_front();
+                    continue;
+                }
+                candidate = std::move(front);
+                m_Pending.pop_front();
+                --limit;
 			}
 
 			const auto& request = candidate.Request;
 			PrepareUpload prepare;
+            std::vector<std::pair<Ref<Material>, MaterialBindings>> changes;
+            bool compatible = false;
 			{
 				std::scoped_lock lock(m_CacheMutex);
-				if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
+                compatible = candidate.Activation.Cycle.empty() && PrepareBindings(candidate.Asset, changes);
+                if (auto it = m_Uploaders.find(request->Type); it != m_Uploaders.end())
 					prepare = it->second;
 			}
 
 			CommitUpload commit = []() -> void {};
-			if (prepare)
-			{
+            if (!compatible)
+            {
+                OPAL_WARN("AssetManager", "Missing or incompatible material binding for {}", request->Path.string());
+                commit = {};
+            }
+            else if (prepare)
+            {
 				try
 				{
                     commit = prepare(candidate.Asset);
@@ -720,6 +865,10 @@ namespace Mixture
 					continue;
 				m_AssetCache.Put(request->ID, candidate.Asset, candidate.Bytes);
                 m_Revisions[request->ID] = m_NextRevision++;
+                if (request->Type == AssetType::Material)
+                    m_Dependencies.Replace(request->ID, m_Revisions.at(request->ID), std::move(candidate.Activation.Edges));
+                for (auto& [material, bindings] : changes)
+                    material->m_Bindings = std::move(bindings);
 			}
 			commit();
 			Notify(request->Type, request->ID);

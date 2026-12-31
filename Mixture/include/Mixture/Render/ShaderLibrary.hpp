@@ -14,7 +14,9 @@
 
 namespace Mixture
 {
-	// The Key
+	class ShaderAsset;
+
+    // The Key
 	struct ShaderCacheKey
 	{
 		UUID AssetID;
@@ -44,7 +46,10 @@ namespace Mixture
 	class ShaderLibrary
 	{
 	public:
-		static void Init(RHI::IGraphicsDevice& device);
+		/** CPU-only check for the v1 surface ABI across compiled variants. */
+        static bool SupportsSurface(const ShaderAsset& asset);
+
+        static void Init(RHI::IGraphicsDevice& device);
 		static void Shutdown();
 
 		/** @brief Returns whether the library is bound to a graphics device. */

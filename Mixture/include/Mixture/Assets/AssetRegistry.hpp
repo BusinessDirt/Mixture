@@ -61,6 +61,9 @@ namespace Mixture
 		 */
 		bool Contains(UUID id) const;
 
+        /** Thread-safe typed catalog lookup. Never probes disk. */
+        bool Matches(UUID id, AssetType expected) const;
+
 		/**
 		 * @brief Retrieves metadata for a given asset ID.
 		 *

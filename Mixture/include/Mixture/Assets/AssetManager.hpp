@@ -8,6 +8,7 @@
 #include "Mixture/Core/Base.hpp"
 
 #include "Mixture/Assets/IAsset.hpp"
+#include "Mixture/Assets/AssetDependencies.hpp"
 #include "Mixture/Assets/ResidencyManager.hpp"
 #include "Mixture/Assets/AssetExecutor.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
@@ -109,6 +110,10 @@ namespace Mixture
 
 		/** @brief Cancels a queued or active asset load. */
 		bool CancelLoad(UUID id);
+
+        /** Queue replacement of a known resident or loading asset. A rejected
+         * request or incompatible candidate leaves the resident untouched. */
+        bool ReloadAsset(UUID id);
 
 		/**
 		 * @brief Bind the root on the application thread before requesting assets.
@@ -226,6 +231,10 @@ namespace Mixture
 	private:
         void CollectResidency();
         void PublishReady(size_t limit);
+        AssetDependencies m_Dependencies;
+        void ExpandDependencies(std::vector<Demand>& demands);
+        bool PrepareBindings(const Ref<IAsset>& asset, std::vector<std::pair<Ref<Material>, MaterialBindings>>& changes);
+        uint64_t m_NextCandidate = 1;
         uint64_t m_NextRevision = 1;
         std::unordered_map<UUID, uint64_t> m_Revisions;
         struct LoadRequest;
@@ -268,6 +277,9 @@ namespace Mixture
 			Ref<LoadRequest> Request;
 			Ref<IAsset> Asset;
 			size_t Bytes;
+            uint64_t Sequence;
+            ActivationSet Activation;
+            bool Expanded = false;
 		};
 
 		std::deque<Candidate> m_Pending;

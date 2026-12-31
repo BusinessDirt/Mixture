@@ -1,11 +1,19 @@
 #include "mxpch.hpp"
 #include "Mixture/Render/Material.hpp"
 
+#include "Mixture/Assets/Textures/TextureAsset.hpp"
 #include <utility>
 
 namespace Mixture
 {
-	Material::Material(const std::string& name, UUID id)
+	Ref<const TextureAsset> Material::DefaultTexture()
+    {
+        static const auto white = CreateRef<TextureAsset>(UUID(0), "White", 1, 1,
+            RHI::Format::R8G8B8A8_UNORM, Vector<uint8_t>{255, 255, 255, 255});
+        return white;
+    }
+
+    Material::Material(const std::string& name, UUID id)
 		: m_Name(name), m_ID(id)
 	{
 	}

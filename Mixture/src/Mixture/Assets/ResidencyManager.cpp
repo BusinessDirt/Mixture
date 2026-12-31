@@ -135,7 +135,8 @@ namespace Mixture
     }
 
     void ResidencyManager::CollectDemand(const std::function<Admission(UUID, uint32_t)>& start,
-                           const std::function<void(UUID)>& release)
+                           const std::function<void(UUID)>& release,
+                           const std::function<void(std::vector<Demand>&)>& expand)
     {
         decltype(m_Demand) next;
         std::unordered_set<UUID> fresh;
@@ -178,6 +179,18 @@ namespace Mixture
                 request->Collected = true;
                 return false;
             });
+        }
+
+        // Expand after aggregating live roots, before releasing last frame's work.
+        std::vector<Demand> demands;
+        for (const auto& [id, entry] : next)
+            demands.push_back({id, {}, entry.Priority});
+        const auto roots = demands.size();
+        expand(demands);
+        for (size_t i = roots; i < demands.size(); ++i)
+        {
+            const auto& demand = demands[i];
+            add(demand);
         }
 
         for (const auto& [id, previous] : m_Demand)

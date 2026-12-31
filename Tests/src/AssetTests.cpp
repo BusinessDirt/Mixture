@@ -1,3 +1,4 @@
+#include "Mixture/Assets/AssetDependencies.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <future>
 #include <gtest/gtest.h>
@@ -1083,6 +1084,164 @@ TEST(AssetExecutorTests, CancellationAndFailedReadsAllowRetryWithoutPublishingSt
 
 using namespace Mixture::RuntimeFixtures;
 
+namespace
+{
+    void WriteSurfaceShader(const std::filesystem::path& root, std::string_view field = "float")
+    {
+        std::filesystem::create_directories(root / "Shader");
+        const auto path = root / "Shader/test.slang";
+        std::ofstream(path) << "struct Data { float4 color; float metallic; " << field << R"( roughness; float2 tiling; };
+            [[vk::binding(0, 1)]] ConstantBuffer<Data> u_Material;
+            [shader("fragment")] float4 main() : SV_Target { return float4(u_Material.roughness); })";
+        EXPECT_TRUE(AssetSerializer::WriteMetadata({101, AssetType::Shader, path}));
+    }
+
+    struct SurfaceRoot
+    {
+        std::filesystem::path Path = std::filesystem::temp_directory_path() / std::to_string(uint64_t(UUID()));
+        SurfaceRoot()
+        {
+            AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
+            WriteSurfaceShader(Path);
+            std::filesystem::create_directories(Path / "Material");
+            for (uint64_t id : {41, 42})
+            {
+                const auto path = Path / "Material" / std::to_string(id);
+                std::ofstream(path) << Surface;
+                EXPECT_TRUE(AssetSerializer::WriteMetadata({id, AssetType::Material, path}));
+            }
+        }
+        ~SurfaceRoot()
+        {
+            AssetManager::Get().Shutdown();
+            std::filesystem::remove_all(Path);
+        }
+    };
+}
+
+TEST_F(AssetManagerTests, Diamond)
+{
+    SurfaceRoot root;
+    std::filesystem::create_directories(root.Path / "Texture");
+    const auto image = root.Path / "Texture/a.ppm";
+    std::ofstream(image, std::ios::binary) << "P6\n1 1\n255\nabc";
+    ASSERT_TRUE(AssetSerializer::WriteMetadata({102, AssetType::Texture, image}));
+    auto& manager = AssetManager::Get();
+    manager.SetAssetRoot(root.Path);
+    int loads = 0;
+    manager.SetUploader(AssetType::Texture, [&](const Ref<IAsset>&) { ++loads; return [] {}; });
+    auto first = manager.RequestAsset(41, 2);
+    auto second = manager.RequestAsset(42, 9);
+    manager.WaitForIdle();
+    EXPECT_EQ(loads, 1);
+    EXPECT_EQ(manager.QueryResidency(102).Priority, 9u);
+    for (uint64_t id : {41, 42})
+    {
+        auto material = std::dynamic_pointer_cast<const Material>(manager.QueryResidency(id).Pin);
+        ASSERT_TRUE(material);
+        EXPECT_EQ(material->Bindings().Texture, manager.QueryResidency(102).Pin);
+    }
+    manager.CancelRequest(second);
+    manager.PublishPending();
+    EXPECT_EQ(manager.QueryResidency(102).Priority, 2u);
+    manager.CancelRequest(first);
+    manager.PublishPending();
+    EXPECT_EQ(manager.QueryResidency(102).DemandCount, 0u);
+}
+
+TEST(AssetDependenciesTests, RequiredCycle)
+{
+    AssetDependencies graph;
+    graph.Replace(1, 7, {{2, AssetType::Material}});
+    graph.Replace(2, 8, {{3, AssetType::Material}});
+    graph.Replace(3, 9, {{1, AssetType::Material}});
+    EXPECT_EQ(graph.ResolveDependencies(1, 7).Cycle, (std::vector<UUID>{1, 2, 3, 1}));
+    graph.Replace(3, 10, {{1, AssetType::Material, DependencyKind::Streaming},
+                          {4, AssetType::Texture, DependencyKind::BuildOnly}});
+    EXPECT_TRUE(graph.ResolveDependencies(1, 7).Cycle.empty());
+    EXPECT_TRUE(graph.Dependents(4).empty());
+    EXPECT_EQ(graph.ResolveDependencies(3, 9).Revision, 0u);
+    EXPECT_TRUE(graph.Dependents(1).contains(3));
+    graph.Replace(3, 11, {});
+    EXPECT_TRUE(graph.Dependents(1).empty());
+}
+
+TEST_F(AssetManagerTests, OptionalMissing)
+{
+    SurfaceRoot root;
+    auto& manager = AssetManager::Get();
+    manager.SetAssetRoot(root.Path);
+    auto ticket = manager.RequestAsset(42);
+    manager.WaitForIdle();
+    auto material = std::dynamic_pointer_cast<const Material>(manager.QueryResidency(42).Pin);
+    ASSERT_TRUE(material);
+    ASSERT_TRUE(material->Bindings().Texture);
+    EXPECT_FALSE(material->Bindings().Texture->GetID().IsValid());
+    EXPECT_EQ(material->Bindings().Texture->GetWidth(), 1u);
+}
+
+TEST_F(AssetManagerTests, MissingRequiredRejectsMaterial)
+{
+    SurfaceRoot root;
+    auto& manager = AssetManager::Get();
+    manager.SetAssetRoot(root.Path);
+    AssetRegistry::Get().UnregisterAsset(101);
+    auto ticket = manager.RequestAsset(42);
+    manager.WaitForIdle();
+    EXPECT_EQ(ticket.Status(), ResidencyStatus::Failed);
+    EXPECT_FALSE(manager.QueryResidency(42).Pin);
+    EXPECT_EQ(manager.GetMemoryUsage().Pending, 0u);
+}
+
+TEST_F(AssetManagerTests, IncompatibleReflection)
+{
+    SurfaceRoot root;
+    auto& manager = AssetManager::Get();
+    manager.SetAssetRoot(root.Path);
+    auto first = manager.RequestAsset(41);
+    auto second = manager.RequestAsset(42);
+    manager.WaitForIdle();
+    const auto prior = manager.QueryResidency(101);
+    ASSERT_TRUE(prior.Pin);
+    int preparations = 0;
+    manager.SetUploader(AssetType::Shader, [&](const Ref<IAsset>&) -> AssetManager::CommitUpload
+    {
+        ++preparations;
+        return {};
+    });
+    WriteSurfaceShader(root.Path, "uint");
+    ASSERT_TRUE(manager.ReloadAsset(101));
+    manager.WaitForIdle();
+    EXPECT_EQ(preparations, 0);
+    EXPECT_EQ(manager.QueryResidency(101).Pin, prior.Pin);
+
+    // A compatible reflection can still fail pipeline preparation.
+    WriteSurfaceShader(root.Path);
+    ASSERT_TRUE(manager.ReloadAsset(101));
+    manager.WaitForIdle();
+    EXPECT_GT(preparations, 0);
+    EXPECT_EQ(manager.QueryResidency(101).Pin, prior.Pin);
+    for (uint64_t id : {41, 42})
+    {
+        auto material = std::dynamic_pointer_cast<const Material>(manager.QueryResidency(id).Pin);
+        ASSERT_TRUE(material);
+        EXPECT_EQ(material->Bindings().Shader, prior.Pin);
+    }
+    manager.SetUploader(AssetType::Shader, {});
+    ASSERT_TRUE(manager.ReloadAsset(101));
+    manager.WaitForIdle();
+    EXPECT_NE(manager.QueryResidency(101).Pin, prior.Pin);
+    for (uint64_t id : {41, 42})
+    {
+        auto material = std::dynamic_pointer_cast<const Material>(manager.QueryResidency(id).Pin);
+        ASSERT_TRUE(material);
+        EXPECT_EQ(material->Bindings().Shader, manager.QueryResidency(101).Pin);
+        EXPECT_EQ(material->GetRoughness(), 0.375f);
+    }
+}
+
+
+
 TEST_F(AssetRegistryTests, RuntimeFixtureIdentities)
 {
     EXPECT_EQ(static_cast<int>(AssetType::Texture), 1);
@@ -1114,6 +1273,8 @@ TEST_F(AssetManagerTests, RuntimeFixtureRoundTrip)
     auto overrideMaterial = std::dynamic_pointer_cast<RuntimeMaterial>(source);
     ASSERT_TRUE(overrideMaterial);
     overrideMaterial->SetRoughness(0.625f);
+    AssetManager::Get().SetGraphicsAPI(RHI::GraphicsAPI::Vulkan);
+    WriteSurfaceShader(root);
     serializer.Save(root / "Material/surface", source);
     std::ofstream(root / "Mesh/triangle") << Triangle;
     auto& manager = AssetManager::Get();

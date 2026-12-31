@@ -95,7 +95,8 @@ namespace Mixture
         void StopResidency();
         enum class Admission { Existing, Started, Failed };
         void CollectDemand(const std::function<Admission(UUID, uint32_t)>& start,
-                           const std::function<void(UUID)>& release);
+                           const std::function<void(UUID)>& release,
+                           const std::function<void(std::vector<Demand>&)>& expand);
         void CompleteDemand(const std::function<ResidencyStatus(UUID)>& observe);
         ResidencySnapshot DemandSnapshot(UUID id) const;
 

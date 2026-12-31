@@ -60,6 +60,7 @@ namespace Mixture
 		};
 
 		RHI::MaterialLayout Material;
+        std::optional<size_t> RoughnessFloatOffset;
         std::map<RHI::ShaderStage, std::string> EntryPoints;
 		Vector<Resource> UniformBuffers;
 		Vector<Resource> StorageBuffers;

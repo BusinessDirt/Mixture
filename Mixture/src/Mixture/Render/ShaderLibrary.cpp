@@ -3,6 +3,8 @@
 #include "Mixture/Assets/Shaders/ShaderAsset.hpp"
 #include "Mixture/Render/PipelineCache.hpp"
 
+#include "Mixture/Render/Material.hpp"
+#include <algorithm>
 #include <mutex>
 
 namespace Mixture
@@ -12,7 +14,30 @@ namespace Mixture
 	std::unordered_map<UUID, uint64_t> ShaderLibrary::s_Versions;
 	std::mutex ShaderLibrary::s_Mutex;
 
-	void ShaderLibrary::Init(RHI::IGraphicsDevice& device)
+	bool ShaderLibrary::SupportsSurface(const ShaderAsset& asset)
+    {
+        for (auto mode : {RHI::MaterialMode::None, RHI::MaterialMode::Conventional, RHI::MaterialMode::Indexed})
+        {
+            const auto* variant = asset.Variant(mode);
+            if (!variant)
+                continue;
+            const auto& reflection = variant->GetReflectionData();
+            if (!variant->IsValid() || !reflection.EntryPoints.contains(RHI::ShaderStage::Fragment) ||
+                reflection.Material.Mode != mode || !reflection.ValidMaterialLayout() ||
+                reflection.RoughnessFloatOffset != offsetof(MaterialData, Roughness))
+                return false;
+            if (!std::ranges::any_of(reflection.UniformBuffers, [](const auto& buffer)
+            {
+                return buffer.Name == "u_Material" && buffer.Set == 1 && buffer.Binding == 0 &&
+                       buffer.Count == 1 && buffer.Size <= sizeof(MaterialData) &&
+                       buffer.Size >= offsetof(MaterialData, Roughness) + sizeof(float);
+            }))
+                return false;
+        }
+        return true;
+    }
+
+    void ShaderLibrary::Init(RHI::IGraphicsDevice& device)
 	{
 		std::scoped_lock lock(s_Mutex);
 		if (s_Device == &device)
