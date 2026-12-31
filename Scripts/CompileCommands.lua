@@ -1,12 +1,14 @@
--- Export the engine's resolved Release settings without rebuilding its PCH.
+-- Aggregate the resolved first-party Release configurations once per action.
+local targets = { Mixture = true, Opal = true, Tests = true, Editor = true }
+local entries = {}
 newaction {
     trigger = "compdb",
-    description = "Export Release compile commands for Mixture",
+    description = "Export Release compile commands for first-party targets",
     onProject = function(prj)
-        if prj.name ~= "Mixture" then return end
+        if not targets[prj.name] then return end
 
         if IncludeDir.vulkan == "" then
-            error("Set VULKAN_SDK before exporting compile commands for Mixture")
+            error("Set VULKAN_SDK before exporting compile commands for first-party targets")
         end
 
         local cfg = premake.project.getconfig(prj, "Release")
@@ -24,9 +26,11 @@ newaction {
             local sdk = os.outputof("xcrun --sdk macosx --show-sdk-path")
             table.insert(args, (sdk:gsub("%s+$", "")))
             -- Metal guards precede the first include and depend on the Xcode PCH.
-            table.insert(args, "-include")
-            table.insert(args, "mxpch.hpp")
-        elseif windows then
+            if prj.name == "Mixture" then
+                table.insert(args, "-include")
+                table.insert(args, "mxpch.hpp")
+            end
+        elseif windows and prj.name == "Mixture" then
             table.insert(args, "/FImxpch.hpp")
         end
         for _, define in ipairs(cfg.defines) do
@@ -38,7 +42,6 @@ newaction {
         for _, dir in ipairs(cfg.externalincludedirs) do
             table.insert(args, (windows and "/external:I" or "-isystem") .. dir)
         end
-        local entries = {}
         for _, file in ipairs(cfg.files) do
             local ext = path.getextension(file)
             if ext == ".cpp" or ext == ".mm" then
@@ -49,6 +52,8 @@ newaction {
                 })
             end
         end
+    end,
+    onEnd = function()
         local dir = path.join(rootdir, "build")
         os.mkdir(dir)
         local output = assert(io.open(path.join(dir, "compile_commands.json"), "w"))

@@ -59,3 +59,26 @@ dofile([=[{exporter}]=])
                 args = self.export("windows", "x86_64", dialect)
                 self.assertEqual(args[0], "clang-cl")
                 self.assertEqual([arg for arg in args if arg.startswith(("/std:", "/clang:-std="))], [flag])
+
+    def test_workspace_preserves_target_flags_and_excludes_dependencies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            exporter = (ROOT / "Scripts/CompileCommands.lua").as_posix()
+            projects = ["Opal", "Mixture", "Tests", "Editor", "ThirdParty"]
+            script = ['rootdir = path.getabsolute(".")', 'IncludeDir = { vulkan = "sdk" }',
+                      'workspace "Fixture"', 'architecture "x86_64"', 'configurations { "Release" }']
+            for project in projects:
+                (root / f"{project}.cpp").touch()
+                script.extend([f'project "{project}"', 'kind "StaticLib"', 'language "C++"',
+                               'cppdialect "C++23"', f'files {{ "{project}.cpp" }}',
+                               f'defines {{ "TARGET_{project}" }}'])
+            script.append(f'dofile([=[{exporter}]=])')
+            (root / "premake5.lua").write_text("\n".join(script), encoding="utf-8")
+            subprocess.run([PREMAKE, "compdb"], cwd=root, check=True)
+            entries = json.loads((root / "build/compile_commands.json").read_text(encoding="utf-8"))
+            self.assertCountEqual([Path(row["file"]).stem for row in entries], projects[:-1])
+            for row in entries:
+                target = Path(row["file"]).stem
+                self.assertIn(f"-DTARGET_{target}", row["arguments"])
+                if target != "Mixture":
+                    self.assertNotIn("mxpch.hpp", " ".join(row["arguments"]))
