@@ -1455,7 +1455,7 @@ TEST(AssetExecutorTests, TemporaryBudgetPressureKeepsDemandPending)
         for (auto id : {first, second})
         {
             const auto name = std::to_string(uint64_t(id));
-            std::ofstream(root / "Mesh" / name) << Triangle;
+            std::ofstream(root / "Mesh" / name, std::ios::binary) << Triangle;
             ASSERT_TRUE(AssetRegistry::Get().RegisterAsset({id, AssetType::Mesh, name}));
         }
         assets.SetAssetRoot(root);
