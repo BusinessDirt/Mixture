@@ -2,6 +2,8 @@
 
 #include "Panels/IEditorPanel.hpp"
 #include "EditorContext.hpp"
+#include "AssetBrowserModel.hpp"
+#include <map>
 #include "Mixture/Assets/IAsset.hpp"
 #include <array>
 #include <expected>
@@ -27,11 +29,20 @@ namespace Mixture
 		/** Sets the root assets path for the browser. */
 		void SetBaseDirectory(std::filesystem::path baseDirectory)
 		{
+			OnDetach();
 			m_BaseDirectory = std::move(baseDirectory);
-			m_CurrentDirectory = m_BaseDirectory;
+			m_CurrentDirectory.clear();
 		}
 
 	private:
+		void Refresh(float dt);
+		AssetBrowserModel m_Model;
+		std::future<AssetBrowserModel::Changes> m_Scan;
+		std::map<std::filesystem::path, AssetBrowserModel::Row> m_Rows;
+		std::array<char, 128> m_Filter{};
+		AssetType m_Type = AssetType::None;
+		float m_UntilScan = 0;
+		std::string m_ScanError;
 		Ref<EditorContext> m_Context;
 		std::array<char, 1024> m_Source{};
 		std::future<std::expected<AssetMetadata, std::string>> m_Import;
