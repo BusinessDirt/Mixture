@@ -1,5 +1,6 @@
 #include "mxpch.hpp"
 #include "Mixture/Core/LayerStack.hpp"
+#include "Mixture/Core/FrameClock.hpp"
 
 #include <algorithm>
 #include <ranges>
@@ -7,6 +8,13 @@
 
 namespace Mixture
 {
+    void LayerStack::DispatchFixedUpdate(TickInput& input) const
+    {
+        for (const auto& layer : m_Layers)
+            layer->OnFixedUpdate(static_cast<float>(FrameClock::TickSeconds), input);
+        input.EndTick();
+    }
+
 	LayerStack::~LayerStack()
 	{
 		Shutdown();

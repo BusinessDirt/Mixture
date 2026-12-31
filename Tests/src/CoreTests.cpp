@@ -43,19 +43,29 @@ namespace Mixture::Tests
         FrameClock clock;
         TickInput input;
         input.Press(Key::Space);
-        unsigned held = 0, presses = 0;
+        struct Listener final : Layer
+        {
+            unsigned Held = 0, Presses = 0;
+            void OnFixedUpdate(float, const TickInput& state) override
+            {
+                Held += state.Held(Key::Space);
+                Presses += state.Presses(Key::Space);
+            }
+        };
+        LayerStack stack;
+        auto& first = stack.PushLayer<Listener>();
+        auto& second = stack.PushLayer<Listener>();
         for (double elapsed : {0.25 / 60, 4.0 / 60})
         {
             const auto batch = clock.Advance(elapsed);
             for (unsigned i = 0; i < batch.count; ++i)
-            {
-                held += input.Held(Key::Space);
-                presses += input.Presses(Key::Space);
-                input.EndTick();
-            }
+                stack.DispatchFixedUpdate(input);
         }
-        EXPECT_EQ(held, 4u);
-        EXPECT_EQ(presses, 1u);
+        for (auto* listener : {&first, &second})
+        {
+            EXPECT_EQ(listener->Held, 4u);
+            EXPECT_EQ(listener->Presses, 1u);
+        }
         input.Release(Key::Space);
         EXPECT_FALSE(input.Held(Key::Space));
         EXPECT_EQ(input.Releases(Key::Space), 1u);

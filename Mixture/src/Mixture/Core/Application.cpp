@@ -181,12 +181,7 @@ namespace Mixture
                 OPAL_WARN("Application", "Dropped {} simulation ticks", batch.dropped);
             m_Alpha = batch.alpha;
             for (uint32_t tick = 0; tick < batch.count; ++tick)
-            {
-                for (const auto& layer : m_LayerStack)
-                    layer->OnFixedUpdate(static_cast<float>(FrameClock::TickSeconds), m_Input);
-                // Each synchronous Flecs progression has merged and all layers have read the edges.
-                m_Input.EndTick();
-            }
+                m_LayerStack.DispatchFixedUpdate(m_Input);
 
 			for (const auto& layer : m_LayerStack)
 				layer->OnUpdate(timestep);

@@ -89,6 +89,9 @@ namespace Mixture
 		 */
 		Scope<Layer> PopLayer(Layer* layer);
 
+        /** Dispatch one simulation tick to all layers before clearing its input edges. */
+        void DispatchFixedUpdate(TickInput& input) const;
+
 		/** Reverse-order delivery. New or reattached layers start on the next event. */
 		void Dispatch(Event& event);
 

@@ -396,7 +396,12 @@ namespace Mixture::Tests
             requested.wait();
             finished = true;
         });
-        second.system().run([&](flecs::iter&) { EXPECT_TRUE(finished.load()); });
+        bool secondRan = false;
+        second.system().run([&](flecs::iter&)
+        {
+            EXPECT_TRUE(finished.load());
+            secondRan = true;
+        });
         auto other = std::async(std::launch::async, [&]
         {
             entered.wait();
@@ -405,6 +410,8 @@ namespace Mixture::Tests
         });
         FlecsTasks::Progress(first, 0.01f);
         other.get();
+        EXPECT_TRUE(finished.load());
+        EXPECT_TRUE(secondRan);
     }
 
     TEST_F(TaskSystemTests, Teardown)
