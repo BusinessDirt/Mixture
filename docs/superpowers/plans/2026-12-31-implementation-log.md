@@ -11,3 +11,7 @@ Local Apple M2, macOS 26.5, Xcode 26.0, Apple Clang 17, Vulkan SDK 1.4.335.0 and
 - Premake compdb exported 84 Mixture, 12 Tests, 9 Editor and 2 Opal commands. LLVM 23.1.8 clang-tidy processed MainLayer.cpp, AssetTests.cpp, AssetRegistry.cpp and Opal/Log.cpp. Three pre-existing AssetTests style and copy diagnostics. No C++ edits in this batch.
 - Python 49 passed, native XML 279 passed, zero failures, errors or skips. Editor built. actionlint 1.7.12 passed on .github/workflows/build.yml.
 - Pending native Windows and Ubuntu, hosted macOS and final PR evidence. No automatic trigger changes. The historical plan stays at its current location pending reconciliation of native graphics and latency evidence.
+
+## A1 asset identity
+
+Reapplied the explicit 1–5 wire values from bc7c631 without its documentation history. Added a nested catalog regression for repeat discovery, mismatched type, orphan metadata and absent metadata. Existing duplicate, failed-reload and malformed records tests remain enabled. clang-format passed on IAsset.hpp and AssetDiscoveryTests.cpp. clang-tidy passed on the new unit and AssetSerializer.cpp with the changed header selected. Both Release targets built. Python 49 passed, native 280 passed with validation and no skips.
