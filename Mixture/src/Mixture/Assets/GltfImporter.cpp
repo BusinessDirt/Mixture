@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <filesystem>
 #include <memory>
 #include <string_view>
 
@@ -121,5 +123,65 @@ namespace Mixture
 			elements[i] = static_cast<uint32_t>(value);
 		}
 		return mesh;
+	}
+} // namespace Mixture
+
+namespace Mixture
+{
+	auto ImportMeshFile(const std::filesystem::path& source, const std::filesystem::path& root)
+		-> std::expected<AssetMetadata, std::string>
+	{
+		namespace fs = std::filesystem;
+		try
+		{
+			if (root.empty() || source.extension() != ".glb" || !fs::is_regular_file(fs::symlink_status(source)))
+				return std::unexpected("Choose a regular .glb file");
+			const auto folder = root / "Mesh";
+			const auto destination = folder / source.filename();
+			const auto sidecar = fs::path(destination.string() + ".meta");
+			if (fs::is_symlink(folder) || fs::is_symlink(destination) || fs::is_symlink(sidecar))
+				return std::unexpected("Cannot import through a symbolic link");
+			const bool inPlace = fs::exists(destination) && fs::equivalent(source, destination);
+			if (!inPlace && (fs::exists(destination) || fs::exists(sidecar)))
+				return std::unexpected("A mesh or sidecar with that name already exists");
+
+			std::ifstream input(source, std::ios::binary | std::ios::ate);
+			const auto length = input.tellg();
+			if (length <= 0 || length > static_cast<std::streamoff>(GlbInputLimit))
+				return std::unexpected("Mesh is empty, inaccessible or over 16 MiB");
+			Vector<char> bytes(static_cast<size_t>(length));
+			if (!input.seekg(0).read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+				return std::unexpected("Incomplete mesh read");
+			const auto decoded = ImportGlb(std::as_bytes(std::span(bytes)), {UUID(), AssetType::Mesh, source.filename()});
+			if (!decoded)
+				return std::unexpected(decoded.error());
+			if (!inPlace)
+			{
+				fs::create_directories(folder);
+				std::ofstream output(destination, std::ios::binary | std::ios::noreplace);
+				if (!output)
+					return std::unexpected("Could not create the project mesh");
+				output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+				output.close();
+				if (!output)
+				{
+					fs::remove(destination);
+					return std::unexpected("Could not finish writing the project mesh");
+				}
+			}
+			AssetMetadata metadata;
+			if (!AssetSerializer::ResolveMetadata(destination, AssetType::Mesh, metadata))
+			{
+				if (!inPlace)
+					fs::remove(destination);
+				return std::unexpected("Could not create or read the mesh sidecar");
+			}
+			metadata.FilePath = source.filename();
+			return metadata;
+		}
+		catch (const fs::filesystem_error& error)
+		{
+			return std::unexpected(error.what());
+		}
 	}
 } // namespace Mixture

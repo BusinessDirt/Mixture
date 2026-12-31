@@ -1,3 +1,4 @@
+#include "Mixture/Assets/GltfImporter.hpp"
 #include "Mixture/Assets/RuntimeAssets.hpp"
 #include "RuntimeFixtures.hpp"
 #include <algorithm>
@@ -90,5 +91,31 @@ namespace Mixture
 		EXPECT_FALSE(serializer.Load(bytes, metadata));
 		bytes.resize(12);
 		EXPECT_FALSE(serializer.Load(bytes, metadata));
+	}
+} // namespace Mixture
+
+namespace Mixture
+{
+	TEST(GltfTests, ImportProtectsExistingPayloadAndIdentity)
+	{
+		namespace fs = std::filesystem;
+		const auto root = fs::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+		const auto source = root / "triangle.glb";
+		fs::create_directories(root);
+		fs::copy_file("Tests/Fixtures/Playable/triangle.glb", source);
+		auto imported = ImportMeshFile(source, root);
+		ASSERT_TRUE(imported) << imported.error();
+		EXPECT_EQ(imported->FilePath, "triangle.glb");
+		const auto destination = root / "Mesh/triangle.glb";
+		EXPECT_FALSE(ImportMeshFile(source, root));
+		const auto reimport = ImportMeshFile(destination, root);
+		ASSERT_TRUE(reimport);
+		EXPECT_EQ(reimport->ID, imported->ID);
+		std::ofstream(root / "broken.glb") << "bad data";
+		EXPECT_FALSE(ImportMeshFile(root / "broken.glb", root));
+		EXPECT_FALSE(fs::exists(root / "Mesh/broken.glb"));
+		EXPECT_FALSE(fs::exists(root / "Mesh/broken.glb.meta"));
+		EXPECT_EQ(fs::file_size(destination), fs::file_size(source));
+		fs::remove_all(root);
 	}
 } // namespace Mixture

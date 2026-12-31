@@ -18,3 +18,13 @@ namespace Mixture
 	auto ImportGlb(std::span<const std::byte> bytes, const AssetMetadata& metadata)
 		-> std::expected<Ref<MeshAsset>, std::string>;
 } // namespace Mixture
+
+namespace Mixture
+{
+	/** Validate and copy a local GLB into the project Mesh directory on an I/O worker.
+	 * A source already in that directory keeps its sidecar. Never overwrite an
+	 * unrelated destination. Publish the returned relative metadata on the owner thread.
+	 */
+	auto ImportMeshFile(const std::filesystem::path& source, const std::filesystem::path& root)
+		-> std::expected<AssetMetadata, std::string>;
+} // namespace Mixture
