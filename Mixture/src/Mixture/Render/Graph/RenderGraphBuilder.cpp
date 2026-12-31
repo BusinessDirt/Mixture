@@ -20,86 +20,109 @@ namespace Mixture
 		if (!handle.IsValid())
 			throw std::out_of_range("RenderGraphBuilder::Read received an invalid handle");
 
-        const auto type = m_Graph.GetResourceNode(handle).Type;
-        if (type == RGResourceType::Texture || type == RGResourceType::ImportedTexture)
-            m_Graph.AddTextureUsage(handle, RHI::TextureUsage::Sampled);
-        m_PassNode.Reads.push_back(handle);
+		const auto type = m_Graph.GetResourceNode(handle).Type;
+		if (type == RGResourceType::Texture || type == RGResourceType::ImportedTexture)
+			m_Graph.AddTextureUsage(handle, RHI::TextureUsage::Sampled);
+		m_PassNode.Reads.push_back(handle);
 		return handle;
 	}
 
-    ResourceVersion RenderGraphBuilder::WriteVersion(RGResourceHandle handle, UseRange range)
-    {
-        Write(handle);
-        const ResourceVersion version{handle, m_Graph.m_Plan.Passes.size() - 1};
-        m_PassNode.Versions.push_back({version, range, true});
-        return version;
-    }
+	ResourceVersion RenderGraphBuilder::WriteVersion(RGResourceHandle handle, UseRange range)
+	{
+		Write(handle);
+		const ResourceVersion version{handle, m_Graph.m_Plan.Passes.size() - 1};
+		m_PassNode.Versions.push_back({version, range, true});
+		return version;
+	}
 
-    void RenderGraphBuilder::ReadVersion(ResourceVersion version, UseRange range)
-    {
-        Read(version.Resource);
-        m_PassNode.Versions.push_back({version, range, false});
-    }
+	void RenderGraphBuilder::ReadVersion(ResourceVersion version, UseRange range)
+	{
+		Read(version.Resource);
+		m_PassNode.Versions.push_back({version, range, false});
+	}
 
-    void RenderGraphBuilder::ReadSampled(RHI::ITexture& texture)
-    {
-        auto& resources = m_Graph.m_Plan.Resources;
-        auto existing = std::ranges::find_if(resources, [&](const auto& node)
-        {
-            return node.ExternalTexture == &texture;
-        });
-        if (existing != resources.end())
-        {
-            Read(existing->Handle);
-            return;
-        }
-        auto handle = m_Graph.ImportResource("SceneMaterial" + std::to_string(resources.size()), &texture);
-        resources.at(handle.ID).TextureDesc.InitialState = RHI::ResourceState::ShaderResource;
-        Read(handle);
-    }
+	void RenderGraphBuilder::ReadSampled(RHI::ITexture& texture)
+	{
+		auto& resources = m_Graph.m_Plan.Resources;
+		auto existing = std::ranges::find_if(resources, [&](const auto& node)
+											 { return node.ExternalTexture == &texture; });
+		if (existing != resources.end())
+		{
+			Read(existing->Handle);
+			return;
+		}
+		auto handle = m_Graph.ImportResource("SceneMaterial" + std::to_string(resources.size()), &texture);
+		resources.at(handle.ID).TextureDesc.InitialState = RHI::ResourceState::ShaderResource;
+		Read(handle);
+	}
 
-    void RenderGraphBuilder::ReadSampled(const Ref<RHI::ITexture>& texture)
-    {
-        if (!texture)
-            throw std::invalid_argument("Cannot sample a null texture");
-        auto& resources = m_Graph.m_Plan.Resources;
-        for (auto& node : resources)
-        {
-            if (node.ExternalTexture != texture.get())
-                continue;
-            if (!m_Graph.m_Imports.contains(node.Handle.ID))
-            {
-                node.TextureDesc.InitialState = RHI::ResourceState::Undefined;
-                m_Graph.m_Imports.emplace(node.Handle.ID, RenderGraph::PersistentImport{texture->History(), RHI::ExternalState::HostReady()});
-                m_Graph.Retain(texture);
-            }
-            Read(node.Handle);
-            return;
-        }
-        Read(m_Graph.ImportResource("SceneMaterial" + std::to_string(resources.size()), texture,
-                                     RHI::ExternalState::HostReady()));
-    }
+	void RenderGraphBuilder::ReadSampled(const Ref<RHI::ITexture>& texture)
+	{
+		if (!texture)
+			throw std::invalid_argument("Cannot sample a null texture");
+		auto& resources = m_Graph.m_Plan.Resources;
+		for (auto& node : resources)
+		{
+			if (node.ExternalTexture != texture.get())
+				continue;
+			if (!m_Graph.m_Imports.contains(node.Handle.ID))
+			{
+				node.TextureDesc.InitialState = RHI::ResourceState::Undefined;
+				m_Graph.m_Imports.emplace(node.Handle.ID, RenderGraph::PersistentImport{texture->History(), RHI::ExternalState::HostReady()});
+				m_Graph.Retain(texture);
+			}
+			Read(node.Handle);
+			return;
+		}
+		Read(m_Graph.ImportResource("SceneMaterial" + std::to_string(resources.size()), texture,
+									RHI::ExternalState::HostReady()));
+	}
 
-    void RenderGraphBuilder::Use(RGResourceHandle handle, RGStage stages, RGAccess access, RHI::ResourceState state)
-    {
-        const auto type = m_Graph.GetResourceNode(handle).Type;
-        if (type == RGResourceType::Texture || type == RGResourceType::ImportedTexture)
-        {
-            auto usage = RHI::TextureUsage::Sampled;
-            if (state == RHI::ResourceState::CopySource)
-                usage = RHI::TextureUsage::TransferSource;
-            else if (state == RHI::ResourceState::CopyDest)
-                usage = RHI::TextureUsage::TransferDestination;
-            else if (state == RHI::ResourceState::UnorderedAccess)
-                usage = RHI::TextureUsage::Storage;
-            m_Graph.AddTextureUsage(handle, usage);
-        }
-        m_PassNode.ExplicitUses.push_back({handle, stages, access, state});
-        if (access == RGAccess::Read || access == RGAccess::ReadWrite)
-            m_PassNode.Reads.push_back(handle);
-        if (access == RGAccess::Write || access == RGAccess::ReadWrite)
-            m_PassNode.BufferWrites.push_back(handle);
-    }
+	void RenderGraphBuilder::ReadGeometry(const Ref<RHI::IBuffer>& buffer)
+	{
+		if (!buffer || (buffer->GetUsage() != RHI::BufferUsage::Vertex && buffer->GetUsage() != RHI::BufferUsage::Index))
+			throw std::invalid_argument("Expected a vertex or index buffer");
+		auto& resources = m_Graph.m_Plan.Resources;
+		RGResourceHandle handle;
+		for (const auto& node : resources)
+		{
+			if (node.ExternalBuffer == buffer.get())
+			{
+				handle = node.Handle;
+				break;
+			}
+		}
+		if (!handle.IsValid())
+			handle = m_Graph.ImportResource("SceneGeometry" + std::to_string(resources.size()), buffer, RHI::ExternalState::HostReady());
+		else if (!m_Graph.m_Imports.contains(handle.ID))
+		{
+			m_Graph.m_Imports.emplace(handle.ID, RenderGraph::PersistentImport{buffer->History(), RHI::ExternalState::HostReady()});
+			m_Graph.Retain(buffer);
+		}
+		const auto state = buffer->GetUsage() == RHI::BufferUsage::Vertex ? RHI::ResourceState::VertexAndConstantBuffer : RHI::ResourceState::IndexBuffer;
+		Use(handle, RGStage::VertexInput, RGAccess::Read, state);
+	}
+
+	void RenderGraphBuilder::Use(RGResourceHandle handle, RGStage stages, RGAccess access, RHI::ResourceState state)
+	{
+		const auto type = m_Graph.GetResourceNode(handle).Type;
+		if (type == RGResourceType::Texture || type == RGResourceType::ImportedTexture)
+		{
+			auto usage = RHI::TextureUsage::Sampled;
+			if (state == RHI::ResourceState::CopySource)
+				usage = RHI::TextureUsage::TransferSource;
+			else if (state == RHI::ResourceState::CopyDest)
+				usage = RHI::TextureUsage::TransferDestination;
+			else if (state == RHI::ResourceState::UnorderedAccess)
+				usage = RHI::TextureUsage::Storage;
+			m_Graph.AddTextureUsage(handle, usage);
+		}
+		m_PassNode.ExplicitUses.push_back({handle, stages, access, state});
+		if (access == RGAccess::Read || access == RGAccess::ReadWrite)
+			m_PassNode.Reads.push_back(handle);
+		if (access == RGAccess::Write || access == RGAccess::ReadWrite)
+			m_PassNode.BufferWrites.push_back(handle);
+	}
 
 	auto RenderGraphBuilder::Write(RGResourceHandle handle) -> RGResourceHandle
 	{

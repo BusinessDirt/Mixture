@@ -18,6 +18,7 @@ namespace Mixture
 	{
 		glm::vec3 Position;
 		glm::vec3 Normal;
+		glm::vec2 UV{Position.x + 0.5f, Position.y + 0.5f};
 	};
 
 	/**
@@ -29,7 +30,7 @@ namespace Mixture
 		OPAL_NON_COPIABLE(MainLayer);
 
 		explicit MainLayer(bool smokeTest = false, BenchmarkWorkload workload = BenchmarkWorkload::Small())
-            : Layer("MainLayer"), m_Workload(workload), m_SmokeTest(smokeTest) {}
+			: Layer("MainLayer"), m_Workload(workload), m_SmokeTest(smokeTest) {}
 
 		~MainLayer() override = default;
 
@@ -44,7 +45,7 @@ namespace Mixture
 		void OnEvent(Event& event) override;
 
 		void OnFixedUpdate(float dt, const TickInput&) override;
-        void OnUpdate(float dt) override;
+		void OnUpdate(float dt) override;
 		void OnRender(RenderGraph& graph) override;
 
 		/** Gets reference to active scene instance. */
@@ -54,14 +55,14 @@ namespace Mixture
 		}
 
 	private:
-        BenchmarkWorkload m_Workload;
+		BenchmarkWorkload m_Workload;
 		bool m_SmokeTest = false;
 		bool m_SmokeTestFinished = false;
 		float m_SmokeSeconds = 0.0f;
 		bool m_DrewScene = false;
 		Ref<Scene> m_Scene;
-        SceneView m_View;
-        ResidencyManager::Subscription m_MeshDemand;
+		SceneView m_View;
+		ResidencyManager::Subscription m_MeshDemand;
 		Ref<RHI::IBuffer> m_VertexBuffer;
 		uint32_t m_VertexCount = 0;
 		Scope<SceneRenderer> m_Renderer;

@@ -31,8 +31,10 @@ project "Tests"
     filter "system:linux"
         linux_settings()
 
-    filter "action:xcode4"
+    filter "system:macosx"
         externalincludedirs { "%{IncludeDir.metal}" }
+
+    filter "action:xcode4"
         xcode_settings()
 
     filter {}
