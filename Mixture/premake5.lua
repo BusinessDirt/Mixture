@@ -19,6 +19,7 @@ project "Mixture"
     }
 
     externalincludedirs {
+        "../vendor/cgltf",
         "../Opal/include",
 
         "%{IncludeDir.spdlog}",

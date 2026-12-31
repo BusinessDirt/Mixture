@@ -15,3 +15,9 @@ Local Apple M2, macOS 26.5, Xcode 26.0, Apple Clang 17, Vulkan SDK 1.4.335.0 and
 ## A1 asset identity
 
 Reapplied the explicit 1–5 wire values from bc7c631 without its documentation history. Added a nested catalog regression for repeat discovery, mismatched type, orphan metadata and absent metadata. Existing duplicate, failed-reload and malformed records tests remain enabled. clang-format passed on IAsset.hpp and AssetDiscoveryTests.cpp. clang-tidy passed on the new unit and AssetSerializer.cpp with the changed header selected. Both Release targets built. Python 49 passed, native 280 passed with validation and no skips.
+
+## A2 CPU import and upload sizing
+
+GltfTests.MatchesLegacyTriangle failed before implementing the GLB path. The 832-byte generated fixture now matches every legacy attribute. Interleaved four-vertex geometry, six indices, malformed accessors, invalid indices and truncated files are covered. The pinned MIT cgltf dependency has no external loading path in the importer. Limit source to 16 MiB, parser allocations to 8 MiB and decoded geometry to four times the file size. Preserve the old 4096-byte text limit.
+
+Ran the common validation and format gates. LLVM modernization produced invalid range calls in the test, corrected before verification. Excluded unrelated automatic modernization in existing files. AssetManager::Decode intentionally takes ownership so the moved compressed buffer dies before the reservation is released. The local suppression documents that lifetime. clang-tidy passed on GltfImporter.cpp, RuntimeAssets.cpp, AssetManager.cpp and GltfTests.cpp. Both Release builds passed. Python 49 passed, native XML 283 passed without skips. These checks do not establish native GLB draw parity.
