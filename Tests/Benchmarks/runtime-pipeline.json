@@ -1,0 +1,238 @@
+[
+  {
+    "backend": "Metal",
+    "scene": "default",
+    "native_state_calls": {
+      "median": 16.0,
+      "p95": 16
+    },
+    "worker_passes": 0,
+    "recording_ms": {
+      "median": 0.032083,
+      "p95": 0.042583
+    },
+    "submission_ms": {
+      "median": 0.008708500000000001,
+      "p95": 0.012541
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.000167,
+      "p95": 0.000209
+    },
+    "startup_ms": 167.606,
+    "first_draw_ms": 271.525,
+    "frame_ms": {
+      "median": 16.668211,
+      "p95": 17.363171
+    },
+    "compile_ms": {
+      "median": 0.000708,
+      "p95": 0.001041
+    },
+    "render_cpu_ms": {
+      "median": 4.1114584999999995,
+      "p95": 4.473334
+    },
+    "gpu_ms": {
+      "median": 0.6420414999999999,
+      "p95": 0.684792
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 190.844,
+    "median_draws": 9.0,
+    "base": true,
+    "disabled": false,
+    "p99": 17.826754,
+    "over60": 301,
+    "over120": 600
+  },
+  {
+    "backend": "Metal",
+    "scene": "default",
+    "native_state_calls": {
+      "median": 16.0,
+      "p95": 16
+    },
+    "worker_passes": 0,
+    "recording_ms": {
+      "median": 0.0348335,
+      "p95": 0.059333
+    },
+    "submission_ms": {
+      "median": 0.009542,
+      "p95": 0.014792
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.001709,
+      "p95": 0.003208
+    },
+    "startup_ms": 145.2,
+    "first_draw_ms": 265.317,
+    "frame_ms": {
+      "median": 16.6641255,
+      "p95": 17.599583
+    },
+    "compile_ms": {
+      "median": 0.001417,
+      "p95": 0.002917
+    },
+    "render_cpu_ms": {
+      "median": 4.1032505,
+      "p95": 4.631168
+    },
+    "gpu_ms": {
+      "median": 0.6405,
+      "p95": 0.997125
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 190.609,
+    "median_draws": 9.0,
+    "base": false,
+    "disabled": false,
+    "p99": 18.356457,
+    "over60": 300,
+    "over120": 600
+  },
+  {
+    "backend": "Metal",
+    "scene": "default",
+    "native_state_calls": {
+      "median": 16.0,
+      "p95": 16
+    },
+    "worker_passes": 0,
+    "recording_ms": {
+      "median": 0.0329375,
+      "p95": 0.155125
+    },
+    "submission_ms": {
+      "median": 0.0093335,
+      "p95": 0.021166
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.001625,
+      "p95": 0.007791
+    },
+    "startup_ms": 150.799,
+    "first_draw_ms": 274.467,
+    "frame_ms": {
+      "median": 16.663415999999998,
+      "p95": 17.490959
+    },
+    "compile_ms": {
+      "median": 0.004875,
+      "p95": 0.024083
+    },
+    "render_cpu_ms": {
+      "median": 4.1419795,
+      "p95": 5.313418
+    },
+    "gpu_ms": {
+      "median": 0.6410210000000001,
+      "p95": 0.706208
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 191.297,
+    "median_draws": 9.0,
+    "base": false,
+    "disabled": true,
+    "p99": 17.99254,
+    "over60": 298,
+    "over120": 600
+  },
+  {
+    "backend": "Metal",
+    "scene": "many-pass",
+    "native_state_calls": {
+      "median": 896.0,
+      "p95": 896
+    },
+    "worker_passes": 64,
+    "recording_ms": {
+      "median": 0.42445849999999996,
+      "p95": 0.487791
+    },
+    "submission_ms": {
+      "median": 0.0199795,
+      "p95": 0.03275
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.009334,
+      "p95": 0.011292
+    },
+    "startup_ms": 141.817,
+    "first_draw_ms": 258.746,
+    "frame_ms": {
+      "median": 16.6396865,
+      "p95": 17.260334
+    },
+    "compile_ms": {
+      "median": 0.023875,
+      "p95": 0.026167
+    },
+    "render_cpu_ms": {
+      "median": 4.3793334999999995,
+      "p95": 4.895625
+    },
+    "gpu_ms": {
+      "median": 5.132187500000001,
+      "p95": 5.34825
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 195.109,
+    "median_draws": 4096.0,
+    "base": false,
+    "disabled": false,
+    "p99": 17.441166,
+    "over60": 283,
+    "over120": 600
+  }
+]
