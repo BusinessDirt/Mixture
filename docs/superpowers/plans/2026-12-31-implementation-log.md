@@ -37,3 +37,11 @@ Content Browser accepts a local .glb source path. One async import validates the
 Branch codex/playable-browser. Moved directory traversal off the draw thread. A single background scan per second observes registry and metadata changes and sends changed and removed rows to the panel. It reads no asset payloads. Name and type filters search under the current folder. Hidden sidecars, nested folders, unchanged scans, lost metadata and deletion are covered by AssetBrowserTests. This still polls the directory tree. It does not add a second engine subscription. Detach joins the scan before resetting the model.
 
 Initial smoke found duplicate registration when applying a scan. Browsing is now read-only. Both normal and shader recovery smoke passed after this change. Release builds passed, Python 49 passed, validated native 287 passed, zero skips. Format and tidy passed for the model, panel and regression test. Interactive filter and large-tree performance checks remain pending.
+
+## A3 material documents
+
+Branch codex/playable-materials. NamedFieldsRoundTripAndFailedSaveRetainsFile initially failed on the old loader. Version 2 now supports named albedo texture and six typed PBR properties. Version 1 reads and writes remain available. The writer validates before publishing through a same-directory temporary. Slang reflection provides field names, widths and byte offsets. Validate before publishing replacement shaders and repack the frozen surface on draw. Use a frame-retained pipeline table indexed by shader identity and material mode. Keep the pass arena trivially destructible.
+
+The shared fixture stages IDs 71, 72, 101 and 102 in a new root only. Fresh tests cover reordered fields, missing, nonfinite and malformed values, invalid widths, failed saves and all three Default.slang Vulkan compiler variants. The normal and recovery editor smoke runs passed. No Windows or native Linux GPU evidence yet.
+
+Both Release builds, clang-format, clang-tidy on all five changed units, 50 Python and 291 validated native cases passed without skips.

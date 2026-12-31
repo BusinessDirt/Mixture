@@ -39,6 +39,24 @@ def triangle_glb() -> bytes:
     return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
 
 
+def stage_assets(root: Path, *, include_mesh: bool = True) -> None:
+    """Populate a fresh test root. Never replace an existing project."""
+    root.mkdir(parents=True, exist_ok=False)
+
+    def write(relative: str, payload: bytes, identity: int, kind: int) -> None:
+        path = root / relative
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(payload)
+        (root / (relative + ".meta")).write_text(f"GUID={identity}\nType={kind}\n", encoding="ascii")
+
+    if include_mesh:
+        write("Mesh/triangle.glb", TRIANGLE.read_bytes(), 71, 2)
+    write("Material/surface", b"Material 2 Shader 101 Texture albedo 102 Parameters 3 "
+          b"metallic float 0.25 roughness float 0.375 tiling float2 1 1\n", 72, 4)
+    write("Shader/Default.slang", (ROOT / "Assets/Shader/Default.slang").read_bytes(), 101, 3)
+    write("Texture/white.tga", bytes([0, 0, 2] + [0] * 9 + [1, 0, 1, 0, 24, 0, 255, 255, 255]), 102, 1)
+
+
 if __name__ == "__main__":
     TRIANGLE.parent.mkdir(parents=True, exist_ok=True)
     TRIANGLE.write_bytes(triangle_glb())

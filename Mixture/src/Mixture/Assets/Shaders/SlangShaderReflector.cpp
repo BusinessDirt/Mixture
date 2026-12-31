@@ -148,67 +148,72 @@ namespace Mixture
 		resource.Set = variable.getBindingSpace();
 		resource.Count = std::max(1u, static_cast<uint32_t>(type->getElementCount()));
 
-        using Kind = slang::TypeReflection::Kind;
-        if (resource.Name == "u_MaterialMaps" && type->getKind() == Kind::ParameterBlock)
-        {
-            auto* fields = type->getElementType();
-            if (!fields || fields->getFieldCount() != 2)
-                return;
-            auto* textures = fields->getFieldByIndex(0)->getType();
-            auto* samplers = fields->getFieldByIndex(1)->getType();
-            if (textures->getKind() != Kind::Array || samplers->getKind() != Kind::Array ||
-                textures->getElementCount() != RHI::MaterialPageSize ||
-                samplers->getElementCount() != RHI::MaterialPageSize ||
-                textures->getElementType()->getKind() != Kind::Resource ||
-                textures->getElementType()->getResourceShape() != SLANG_TEXTURE_2D ||
-                textures->getElementType()->getResourceAccess() != SLANG_RESOURCE_ACCESS_READ ||
-                samplers->getElementType()->getKind() != Kind::SamplerState)
-                return;
+		using Kind = slang::TypeReflection::Kind;
+		if (resource.Name == "u_MaterialMaps" && type->getKind() == Kind::ParameterBlock)
+		{
+			auto* fields = type->getElementType();
+			if (!fields || fields->getFieldCount() != 2)
+				return;
+			auto* textures = fields->getFieldByIndex(0)->getType();
+			auto* samplers = fields->getFieldByIndex(1)->getType();
+			if (textures->getKind() != Kind::Array || samplers->getKind() != Kind::Array ||
+				textures->getElementCount() != RHI::MaterialPageSize ||
+				samplers->getElementCount() != RHI::MaterialPageSize ||
+				textures->getElementType()->getKind() != Kind::Resource ||
+				textures->getElementType()->getResourceShape() != SLANG_TEXTURE_2D ||
+				textures->getElementType()->getResourceAccess() != SLANG_RESOURCE_ACCESS_READ ||
+				samplers->getElementType()->getKind() != Kind::SamplerState)
+				return;
 
-            // Metal exposes the argument buffer index. The logical SPIR-V
-            // reflection exposes its descriptor set and the two array bindings.
-            const bool logical = variable.getCategory() == slang::ParameterCategory::SubElementRegisterSpace;
-            if (logical && resource.Binding != 3)
-                return;
-            data.Material = {RHI::MaterialMode::Indexed, resource.Binding};
-            resource.Set = 3;
-            resource.Binding = 0;
-            resource.Count = RHI::MaterialPageSize;
-            resource.Type = ShaderReflectionData::ResourceType::SampledImage;
-            data.Textures.push_back(resource);
-            resource.Binding = 1;
-            resource.Type = ShaderReflectionData::ResourceType::Sampler;
-            data.Samplers.push_back(resource);
-            return;
-        }
-        if (resource.Name == "u_MaterialMap" && type->getKind() == Kind::Resource &&
-            type->getResourceShape() == SLANG_TEXTURE_2D && type->getResourceAccess() == SLANG_RESOURCE_ACCESS_READ)
-        {
-            data.Material.Mode = RHI::MaterialMode::Conventional;
-            data.Material.NativeSlot = resource.Binding;
-        }
-        if (resource.Name == "u_MaterialSampler" && type->getKind() == Kind::SamplerState)
-            data.Material.SamplerSlot = resource.Binding;
+			// Metal exposes the argument buffer index. The logical SPIR-V
+			// reflection exposes its descriptor set and the two array bindings.
+			const bool logical = variable.getCategory() == slang::ParameterCategory::SubElementRegisterSpace;
+			if (logical && resource.Binding != 3)
+				return;
+			data.Material = {RHI::MaterialMode::Indexed, resource.Binding};
+			resource.Set = 3;
+			resource.Binding = 0;
+			resource.Count = RHI::MaterialPageSize;
+			resource.Type = ShaderReflectionData::ResourceType::SampledImage;
+			data.Textures.push_back(resource);
+			resource.Binding = 1;
+			resource.Type = ShaderReflectionData::ResourceType::Sampler;
+			data.Samplers.push_back(resource);
+			return;
+		}
+		if (resource.Name == "u_MaterialMap" && type->getKind() == Kind::Resource &&
+			type->getResourceShape() == SLANG_TEXTURE_2D && type->getResourceAccess() == SLANG_RESOURCE_ACCESS_READ)
+		{
+			data.Material.Mode = RHI::MaterialMode::Conventional;
+			data.Material.NativeSlot = resource.Binding;
+		}
+		if (resource.Name == "u_MaterialSampler" && type->getKind() == Kind::SamplerState)
+			data.Material.SamplerSlot = resource.Binding;
 
-        if (type->getKind() == slang::TypeReflection::Kind::ConstantBuffer)
+		if (type->getKind() == slang::TypeReflection::Kind::ConstantBuffer)
 		{
 			resource.Type = ShaderReflectionData::ResourceType::UniformBuffer;
 
 			if (auto* elementLayout = typeLayout->getElementTypeLayout())
-            {
-                resource.Size = static_cast<uint32_t>(elementLayout->getSize());
-                if (resource.Name == "u_Material")
-                {
-                    for (unsigned i = 0; i < elementLayout->getFieldCount(); ++i)
-                    {
-                        auto* field = elementLayout->getFieldByIndex(i);
-                        if (field && field->getName() && std::string_view(field->getName()) == "roughness" &&
-                            field->getType()->getKind() == Kind::Scalar &&
-                            field->getType()->getScalarType() == slang::TypeReflection::ScalarType::Float32)
-                            data.RoughnessFloatOffset = field->getOffset();
-                    }
-                }
-            }
+			{
+				resource.Size = static_cast<uint32_t>(elementLayout->getSize());
+				if (resource.Name == "u_Material")
+				{
+					for (unsigned i = 0; i < elementLayout->getFieldCount(); ++i)
+					{
+						auto* field = elementLayout->getFieldByIndex(i);
+						if (!field || !field->getName() || !field->getType())
+							continue;
+						const auto element = GetVertexElementType(*field->getType());
+						if (element && element->ScalarType->getScalarType() == slang::TypeReflection::ScalarType::Float32)
+							data.SurfaceMembers.push_back({field->getName(), field->getOffset(), element->ComponentCount});
+						if (std::string_view(field->getName()) == "roughness" &&
+							field->getType()->getKind() == Kind::Scalar &&
+							field->getType()->getScalarType() == slang::TypeReflection::ScalarType::Float32)
+							data.RoughnessFloatOffset = field->getOffset();
+					}
+				}
+			}
 
 			data.UniformBuffers.push_back(std::move(resource));
 		}

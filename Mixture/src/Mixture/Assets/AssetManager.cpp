@@ -860,6 +860,32 @@ namespace Mixture
 				it->second->Priority = priority;
 	}
 
+	namespace
+	{
+		bool SupportsOverrides(const RuntimeMaterial& material, const ShaderAsset& shader)
+		{
+			if (!material.AuthoredFields)
+				return ShaderLibrary::SupportsSurface(shader);
+			for (auto mode : {RHI::MaterialMode::None, RHI::MaterialMode::Conventional, RHI::MaterialMode::Indexed})
+			{
+				const auto* variant = shader.Variant(mode);
+				if (!variant)
+					continue;
+				const auto& reflection = variant->GetReflectionData();
+				if (!variant->IsValid() || !reflection.EntryPoints.contains(RHI::ShaderStage::Fragment) ||
+					reflection.Material.Mode != mode || !reflection.ValidMaterialLayout())
+					return false;
+				const auto packed = PackSurface(material.GetData(), material.AuthoredFields, reflection);
+				if (!packed)
+				{
+					OPAL_WARN("AssetManager", "Material '{}': {}", material.GetName(), packed.error());
+					return false;
+				}
+			}
+			return true;
+		}
+	} // namespace
+
 	bool AssetManager::PrepareBindings(const Ref<IAsset>& asset,
 									   std::vector<std::pair<Ref<Material>, MaterialBindings>>& changes)
 	{
@@ -868,7 +894,7 @@ namespace Mixture
 			const auto& [required, optional] = surface->Dependencies;
 			auto shader = std::dynamic_pointer_cast<ShaderAsset>(m_AssetCache.Get(required.ID));
 			if (!shader || !AssetRegistry::Get().Matches(required.ID, required.Type) ||
-				!ShaderLibrary::SupportsSurface(*shader))
+				!SupportsOverrides(*surface, *shader))
 				return false;
 			auto texture = AssetRegistry::Get().Matches(optional.ID, optional.Type)
 							   ? std::dynamic_pointer_cast<TextureAsset>(m_AssetCache.Get(optional.ID))
@@ -886,7 +912,7 @@ namespace Mixture
 			if (surface->Dependencies[0].ID == asset->GetID())
 			{
 				auto shader = std::dynamic_pointer_cast<ShaderAsset>(asset);
-				if (!shader || !ShaderLibrary::SupportsSurface(*shader))
+				if (!shader || !SupportsOverrides(*surface, *shader))
 					return false;
 				bindings.Shader = shader;
 			}
