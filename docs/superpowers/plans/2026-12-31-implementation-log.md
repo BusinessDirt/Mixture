@@ -45,3 +45,9 @@ Branch codex/playable-materials. NamedFieldsRoundTripAndFailedSaveRetainsFile in
 The shared fixture stages IDs 71, 72, 101 and 102 in a new root only. Fresh tests cover reordered fields, missing, nonfinite and malformed values, invalid widths, failed saves and all three Default.slang Vulkan compiler variants. The normal and recovery editor smoke runs passed. No Windows or native Linux GPU evidence yet.
 
 Both Release builds, clang-format, clang-tidy on all five changed units, 50 Python and 291 validated native cases passed without skips.
+
+## B2 editing
+
+Branch codex/playable-editing. Typed drops resolve IDs at the edit boundary. Undo and redo retain at most 128 changes and reset on scene replacement. Visible texture tickets are limited to 32. The LRU retains 64 12×12 RGBA previews in CPU storage, avoiding native descriptor lifetimes. The browser confirms recovery-folder moves and displays current scene references. Moves check type roots, UUIDs and collisions and roll back if the second rename fails.
+
+The assignment and preview batch passed 293 native tests. The subsequent paired-move batch passed 294. Each built Release Tests and Editor and passed 50 Python cases. clang-format and clang-tidy ran on touched files. The existing TagComponent const-reference constructor is kept for public API compatibility despite modernize-pass-by-value. No global suppression. Collision, identity, traversal and recovery covered. An injected second-rename failure and fresh-process persistence still need evidence.

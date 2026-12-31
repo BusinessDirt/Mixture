@@ -95,16 +95,17 @@ namespace Mixture
 				return;
 			}
 			m_UntilScan = 0;
+			const auto importedID = result->ID;
 			m_ImportMessage = "Queued " + result->FilePath.string();
 			if (m_Context)
-				m_Context->Defer([path = result->FilePath](EditorContext& editor)
+				m_Context->Defer([path = result->FilePath, importedID](EditorContext& editor)
 									 -> void
 								 {
                     if (auto scene = editor.GetScene())
                     {
                         auto entity = scene->CreateEntity(path.stem().string());
                         entity.AddComponent<MeshRendererComponent>();
-                        entity.GetComponent<MeshRendererComponent>().MeshPath = path.generic_string();
+                        entity.GetComponent<MeshRendererComponent>().MeshID = importedID;
                         editor.Select(entity);
                     } });
 		}
@@ -112,6 +113,44 @@ namespace Mixture
 		{
 			m_ImportMessage = error.what();
 		}
+	}
+
+	void ContentBrowserPanel::MoveSelection(bool trash)
+	{
+		auto& registry = AssetRegistry::Get();
+		const auto existing = registry.GetMetadata(m_Target.ID);
+		if (existing.Type != m_Target.Type || existing.FilePath != m_Target.FilePath)
+		{
+			m_ImportMessage = "Asset changed since selection";
+			return;
+		}
+		const auto target = trash ? std::filesystem::path{} : std::filesystem::path(m_Destination.data());
+		if (!trash && (target.empty() || registry.FindByPath(existing.Type, target).ID.IsValid()))
+		{
+			m_ImportMessage = "Choose an unused destination";
+			return;
+		}
+		const auto moved = AssetSerializer::MovePair(m_BaseDirectory, existing, target);
+		if (!moved)
+		{
+			m_ImportMessage = moved.error();
+			return;
+		}
+		AssetManager::Get().CancelLoad(existing.ID);
+		registry.UnregisterAsset(existing.ID);
+		m_ImportMessage = "Moved to .Trash";
+		if (!trash)
+		{
+			m_Target.FilePath = target;
+			if (registry.RegisterAsset(m_Target))
+			{
+				registry.AddRedirector(existing.Type, existing.FilePath, target);
+				m_ImportMessage = "Moved to " + target.generic_string();
+			}
+			else
+				m_ImportMessage = "Moved on disk but catalog registration failed";
+		}
+		m_UntilScan = 0;
 	}
 
 	void ContentBrowserPanel::OnDrawImGui()
@@ -171,6 +210,7 @@ namespace Mixture
 		ImGui::Columns(columnCount, nullptr, false);
 
 		std::unordered_set<UUID> visible;
+		bool showMove = false, showTrash = false;
 		const auto search = AssetBrowserModel::Fold(m_Filter.data());
 		for (const auto& [path, row] : m_Rows)
 		{
@@ -213,6 +253,17 @@ namespace Mixture
 				ImGui::TextUnformatted(path.filename().string().c_str());
 				ImGui::EndDragDropSource();
 			}
+			if (!row.Folder && row.Metadata.ID.IsValid() && ImGui::BeginPopupContextItem())
+			{
+				showMove = ImGui::MenuItem("Move...");
+				showTrash = ImGui::MenuItem("Move to Trash...");
+				if (showMove || showTrash)
+				{
+					m_Target = row.Metadata;
+					m_Destination.front() = 0;
+				}
+				ImGui::EndPopup();
+			}
 			if (row.Folder && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 			{
 				m_CurrentDirectory = path;
@@ -228,6 +279,44 @@ namespace Mixture
 		std::erase_if(m_VisibleTextures, [&](const auto& pair)
 					  { return !visible.contains(pair.first); });
 		ImGui::Columns(1);
+		if (showMove)
+			ImGui::OpenPopup("Move asset");
+		if (showTrash)
+			ImGui::OpenPopup("Move to Trash");
+		if (ImGui::BeginPopupModal("Move asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			ImGui::Text("Destination inside %s", Utils::AssetTypeToString(m_Target.Type));
+			ImGui::InputText("Path", m_Destination.data(), m_Destination.size());
+			if (ImGui::Button("Move"))
+			{
+				MoveSelection(false);
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel"))
+				ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
+		if (ImGui::BeginPopupModal("Move to Trash", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			unsigned references = 0;
+			if (m_Context && m_Context->GetScene())
+				m_Context->GetScene()->Each([&](const MeshRendererComponent& mesh)
+											{
+                    if (mesh.MeshID==m_Target.ID || mesh.MaterialID==m_Target.ID)
+                        ++references; });
+			ImGui::Text("Move %s and its sidecar to .Trash?", m_Target.FilePath.string().c_str());
+			ImGui::Text("Current scene references: %u. Other files may also reference this asset.", references);
+			if (ImGui::Button("Move to Trash"))
+			{
+				MoveSelection(true);
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel"))
+				ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
 
 		ImGui::End();
 	}

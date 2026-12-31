@@ -39,6 +39,9 @@ namespace Mixture
 
 	private:
 		void Refresh(float dt);
+		void MoveSelection(bool trash);
+		AssetMetadata m_Target;
+		std::array<char, 512> m_Destination{};
 		ThumbnailCache m_Previews;
 		std::unordered_map<UUID, ResidencyManager::Ticket> m_VisibleTextures;
 		AssetBrowserModel m_Model;
