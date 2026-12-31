@@ -111,13 +111,16 @@ namespace Mixture
 		bool CancelLoad(UUID id);
 
 		/**
-		 * @brief Sets the root directory for asset lookups.
+		 * @brief Bind the root on the application thread before requesting assets.
+         * Repeating the same canonical root is harmless. Switching roots or replacing
+         * a custom resolver throws std::logic_error until Shutdown and Init.
 		 *
 		 * @param rootPath The root directory path.
 		 */
 		void SetAssetRoot(const std::filesystem::path& rootPath);
 
-		/** Selects the resolver used for logical asset paths. */
+		/** Bind a shared resolver during application-thread setup. Replacing a
+         * bound resolver or root throws std::logic_error until Shutdown and Init. */
 		void SetAssetFileResolver(Ref<IAssetFileResolver> resolver);
 
 		/**

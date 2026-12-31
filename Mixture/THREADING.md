@@ -125,8 +125,9 @@ themselves.
 Shutdown waits for GPU work before detaching layers. A consumer must remove
 its subscriptions on detach. The asset manager stops the watcher, cancels
 requests, drains the reader and scheduled decodes, then discards undelivered notifications. It never
-calls a detached renderer during teardown. Start, stop and root changes are
-lifecycle operations on the application thread.
+calls a detached renderer during teardown. Bind one root or resolver on
+the application thread after startup. Switching requires Shutdown and Init to
+drain the watcher, reads and decodes and clear the old UUID index and cache.
 
 Workers decode version 1 mesh and material fixtures into owned CPU data.
 The mesh format contains exactly three position/normal/UV vertices and three

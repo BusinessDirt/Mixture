@@ -113,15 +113,16 @@ namespace Mixture
 
 	void AssetManager::SetAssetRoot(const std::filesystem::path& rootPath)
 	{
-		std::error_code error;
-		m_RootDirectory = std::filesystem::weakly_canonical(std::filesystem::absolute(rootPath), error);
-		if (error)
-		{
-			OPAL_ERROR("AssetManager", "Failed to resolve asset directory '{}': {}", rootPath.string(), error.message());
-			m_RootDirectory.clear();
-			return;
-		}
-		m_AssetFileResolver = IAssetFileResolver::Create(m_RootDirectory);
+        const auto root = std::filesystem::weakly_canonical(std::filesystem::absolute(rootPath));
+        if (m_AssetFileResolver)
+        {
+            if (root == m_RootDirectory)
+                return;
+            throw std::logic_error("Restart AssetManager before changing the asset root");
+        }
+        auto resolver = IAssetFileResolver::Create(root);
+        m_RootDirectory = root;
+        m_AssetFileResolver = std::move(resolver);
 		OPAL_INFO("AssetManager", "Asset Directory set to: {}", m_RootDirectory.string());
 
 		if (!std::filesystem::exists(m_RootDirectory))
@@ -132,9 +133,6 @@ namespace Mixture
 		// Initialize File Watcher
 		if (std::filesystem::exists(m_RootDirectory))
 		{
-			if (m_FileWatcher)
-				m_FileWatcher->Stop();
-
 			// Index persisted IDs at the startup boundary. Ticket collection only
             // consults the registry and never probes the filesystem.
             if (m_Executor)
@@ -157,8 +155,14 @@ namespace Mixture
 	{
 		if (!resolver)
 			throw std::invalid_argument("Asset file resolver must not be null");
-		m_AssetFileResolver = std::move(resolver);
-	}
+        if (m_AssetFileResolver)
+        {
+            if (m_AssetFileResolver == resolver)
+                return;
+            throw std::logic_error("Restart AssetManager before changing the asset resolver");
+        }
+        m_AssetFileResolver = std::move(resolver);
+    }
 
 	void AssetManager::SetCacheSize(size_t sizeInBytes)
 	{

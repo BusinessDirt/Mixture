@@ -1314,3 +1314,46 @@ TEST(AssetExecutorTests, CancelRead)
     assets.Shutdown();
     std::filesystem::remove_all(root);
 }
+
+TEST_F(AssetManagerTests, RootChangeRequiresRestart)
+{
+    auto& assets = AssetManager::Get();
+    const UUID first, second;
+    const auto base = std::filesystem::temp_directory_path() / std::to_string(uint64_t(first));
+    const auto makeRoot = [&](const char* name, UUID id)
+    {
+        const auto root = base / name;
+        std::filesystem::create_directories(root / "Shader");
+        const auto file = root / "Shader/same.spv";
+        std::ofstream(file, std::ios::binary) << name;
+        EXPECT_TRUE(AssetSerializer::WriteMetadata({id, AssetType::Shader, file}));
+        return root;
+    };
+    const auto a = makeRoot("a", first);
+    const auto b = makeRoot("bb", second);
+    const auto verify = [&](UUID id, size_t size)
+    {
+        auto ticket = assets.RequestAsset(id);
+        assets.WaitForIdle();
+        EXPECT_EQ(ticket.Status(), ResidencyStatus::Published);
+        const auto handle = assets.GetAsset(AssetType::Shader, "same.spv");
+        EXPECT_EQ(handle.ID, id);
+        const auto shader = assets.GetResource<ShaderAsset>(handle);
+        ASSERT_TRUE(shader);
+        EXPECT_EQ(shader->GetBufferSize(), size);
+    };
+
+    assets.SetAssetRoot(a);
+    EXPECT_NO_THROW(assets.SetAssetRoot(a));
+    EXPECT_THROW(assets.SetAssetRoot(b), std::logic_error);
+    EXPECT_THROW(assets.SetAssetFileResolver(IAssetFileResolver::Create(b)), std::logic_error);
+    verify(first, 1);
+    assets.Shutdown();
+    assets.Init();
+    assets.SetAssetRoot(b);
+    EXPECT_FALSE(AssetRegistry::Get().Contains(first));
+    EXPECT_FALSE(assets.IsAssetLoaded(first));
+    verify(second, 2);
+    assets.Shutdown();
+    std::filesystem::remove_all(base);
+}
