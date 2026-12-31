@@ -5,6 +5,7 @@
 #include "Mixture/Assets/AssetRegistry.hpp"
 #include "Mixture/Scene/Components.hpp"
 #include <chrono>
+#include <unordered_set>
 #include <imgui.h>
 
 namespace Mixture
@@ -25,6 +26,8 @@ namespace Mixture
 			m_Scan.wait();
 			m_Scan = {};
 		}
+		m_VisibleTextures.clear();
+		m_Previews = ThumbnailCache();
 		m_Model = {};
 		m_Rows.clear();
 		m_UntilScan = 0;
@@ -167,6 +170,7 @@ namespace Mixture
 
 		ImGui::Columns(columnCount, nullptr, false);
 
+		std::unordered_set<UUID> visible;
 		const auto search = AssetBrowserModel::Fold(m_Filter.data());
 		for (const auto& [path, row] : m_Rows)
 		{
@@ -176,6 +180,39 @@ namespace Mixture
 			const char* label = row.Folder ? "Folder" : row.Metadata.Type == AssetType::None ? "File"
 																							 : Utils::AssetTypeToString(row.Metadata.Type);
 			ImGui::Button(label, ImVec2(m_ThumbnailSize, m_ThumbnailSize));
+			if (row.Metadata.Type == AssetType::Texture && row.Metadata.ID.IsValid() && ImGui::IsItemVisible() && visible.size() < 32)
+			{
+				const auto id = row.Metadata.ID;
+				visible.insert(id);
+				auto& manager = AssetManager::Get();
+				if (!m_VisibleTextures.contains(id))
+					m_VisibleTextures.emplace(id, manager.RequestAsset(id));
+				const auto pin = manager.PinResident(id);
+				if (const auto texture = std::dynamic_pointer_cast<const TextureAsset>(pin.Asset))
+				{
+					if (const auto* image = m_Previews.Preview(*texture, pin.Revision))
+					{
+						const auto origin = ImGui::GetItemRectMin();
+						const auto step = m_ThumbnailSize / ThumbnailCache::Side;
+						auto* draw = ImGui::GetWindowDrawList();
+						for (size_t i = 0; i < image->size(); ++i)
+						{
+							const auto& c = (*image)[i];
+							const auto x = origin.x + static_cast<float>(i % ThumbnailCache::Side) * step;
+							const auto y = origin.y + static_cast<float>(i / ThumbnailCache::Side) * step;
+							draw->AddRectFilled({x, y}, {x + step, y + step}, IM_COL32(c[0], c[1], c[2], c[3]));
+						}
+					}
+				}
+			}
+			if (!row.Folder && row.Error.empty() && row.Metadata.ID.IsValid() &&
+				(row.Metadata.Type == AssetType::Mesh || row.Metadata.Type == AssetType::Material) && ImGui::BeginDragDropSource())
+			{
+				const AssetDrag payload{row.Metadata.ID, row.Metadata.Type};
+				ImGui::SetDragDropPayload("MIXTURE_ASSET", &payload, sizeof(payload));
+				ImGui::TextUnformatted(path.filename().string().c_str());
+				ImGui::EndDragDropSource();
+			}
 			if (row.Folder && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 			{
 				m_CurrentDirectory = path;
@@ -188,6 +225,8 @@ namespace Mixture
 			ImGui::PopID();
 		}
 
+		std::erase_if(m_VisibleTextures, [&](const auto& pair)
+					  { return !visible.contains(pair.first); });
 		ImGui::Columns(1);
 
 		ImGui::End();

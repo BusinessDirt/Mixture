@@ -72,12 +72,12 @@ namespace Mixture
 		std::unordered_map<RHI::ITexture*, RHI::MaterialSnapshot> sampled;
 		scene.Each([&](flecs::entity e, const MeshRendererComponent& mesh, const TransformComponent& transform) -> void
 				   {
-            if (!mesh.Enabled || !mesh.MaterialAsset)
+            if (!mesh.Enabled || (!mesh.MaterialAsset && !mesh.MaterialID.IsValid()))
                 return;
             Ref<const MeshAsset> geometry;
-            if (!mesh.MeshPath.empty())
+            if (mesh.MeshID.IsValid() || !mesh.MeshPath.empty())
             {
-                const auto id = AssetRegistry::Get().FindByPath(AssetType::Mesh,mesh.MeshPath).ID;
+                const auto id = mesh.MeshID.IsValid() ? mesh.MeshID : AssetRegistry::Get().FindByPath(AssetType::Mesh,mesh.MeshPath).ID;
                 if (!id.IsValid())
                     return;
                 geometry = std::dynamic_pointer_cast<const MeshAsset>(AssetManager::Get().PinResident(id).Asset);
@@ -85,11 +85,20 @@ namespace Mixture
                     geometry->IndexData().size() > UINT32_MAX)
                     return;
             }
-            const auto* fileMaterial = dynamic_cast<const RuntimeMaterial*>(mesh.MaterialAsset.get());
-            auto bindings = mesh.MaterialAsset->Bindings();
+            const auto pin = mesh.MaterialID.IsValid() ? AssetManager::Get().PinResident(mesh.MaterialID) : RevisionPin{};
+            const auto* surface = dynamic_cast<const Material*>(pin.Asset.get());
+            auto bindings = pin.Bindings;
+            if (!surface)
+            {
+                surface=mesh.MaterialAsset.get();
+                if (!surface)
+                    return;
+                bindings=surface->Bindings();
+            }
+            const auto* fileMaterial = dynamic_cast<const RuntimeMaterial*>(surface);
             if (!bindings.Texture)
                 bindings.Texture = Material::DefaultTexture();
-            auto maps = mesh.MaterialAsset->GetAlbedoMaps();
+            auto maps = surface->GetAlbedoMaps();
             if (const auto& image = bindings.Texture->Texture; image && !maps)
             {
                 auto [it, first] = sampled.try_emplace(image.get());
@@ -101,7 +110,7 @@ namespace Mixture
                 maps = it->second;
             }
             view.Draws.push_back({.Model = scene.Sample(e.id(), transform, alpha).GetTransform(),
-                                  .Surface = mesh.MaterialAsset->GetData(),
+                                  .Surface = surface->GetData(),
                                   .AlbedoMaps = std::move(maps), .Bindings = std::move(bindings),
                                   .Vertices = geometry ? geometry->VertexBuffer : nullptr,
                                   .Indices = geometry ? geometry->IndexBuffer : nullptr,

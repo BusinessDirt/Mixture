@@ -56,14 +56,14 @@ namespace Mixture
 		cubeMaterial->SetAlbedoColor({0.18f, 0.48f, 0.92f, 1.0f});
 		cubeMaterial->SetMetallic(0.2f);
 		cubeMaterial->SetRoughness(0.32f);
-        if (m_SmokeTest)
-        {
-            // Exercise the scene's material shader across reload without tinting the cube.
-            const uint32_t white = 0xffffffffu;
-            auto image = Application::Get().GetContext().GetDevice().CreateTexture({}, std::as_bytes(std::span(&white, 1)));
-            RHI::MaterialTable maps(1);
-            cubeMaterial->SetAlbedoMaps(maps.Pin(maps.Publish({image}, 0)));
-        }
+		if (m_SmokeTest)
+		{
+			// Exercise the scene's material shader across reload without tinting the cube.
+			const uint32_t white = 0xffffffffu;
+			auto image = Application::Get().GetContext().GetDevice().CreateTexture({}, std::as_bytes(std::span(&white, 1)));
+			RHI::MaterialTable maps(1);
+			cubeMaterial->SetAlbedoMaps(maps.Pin(maps.Publish({image}, 0)));
+		}
 
 		// Create 3D Cube primitive vertex buffer (36 vertices - 6 faces)
 		Vertex cubeVertices[] = {
@@ -127,8 +127,8 @@ namespace Mixture
 		m_VertexBuffer = device.CreateBuffer(desc, std::as_bytes(std::span(cubeVertices)));
 
 		m_Renderer = CreateScope<SceneRenderer>(device);
-        m_MeshDemand = AssetManager::Get().RegisterDemandProvider([this]
-        {
+		m_MeshDemand = AssetManager::Get().RegisterDemandProvider([this]
+																  {
             std::vector<Demand> demands;
             glm::vec3 eye(0, 0, 5);
             bool found = false;
@@ -143,23 +143,29 @@ namespace Mixture
             // Match SceneView visibility. Procedural geometry has no catalog entry.
             m_Scene->Each([&](const MeshRendererComponent& mesh, const TransformComponent& pose)
             {
-                if (!mesh.Enabled || !mesh.MaterialAsset || mesh.MeshPath.empty())
+                if (!mesh.Enabled || (!mesh.MaterialAsset && !mesh.MaterialID.IsValid()))
                     return;
-                const auto id = AssetRegistry::Get().FindByPath(AssetType::Mesh, mesh.MeshPath).ID;
                 const auto distance = glm::distance(eye, pose.Position);
-                if (id.IsValid() && std::isfinite(distance))
-                    demands.push_back({id, {}, static_cast<uint32_t>(65535.f / (1.f + distance))});
+                if (!std::isfinite(distance))
+                    return;
+                const auto priority=static_cast<uint32_t>(65535.f/(1.f+distance));
+                auto id=mesh.MeshID;
+                if (!id.IsValid() && !mesh.MeshPath.empty())
+                    id=AssetRegistry::Get().FindByPath(AssetType::Mesh,mesh.MeshPath).ID;
+                if (id.IsValid())
+                    demands.push_back({id,{},priority});
+                if (mesh.MaterialID.IsValid())
+                    demands.push_back({mesh.MaterialID,{},priority});
             });
-            return demands;
-        });
+            return demands; });
 	}
 
 	void MainLayer::OnDetach()
 	{
 		OPAL_INFO("Client", "MainLayer::OnDetach()");
-        m_MeshDemand.reset();
+		m_MeshDemand.reset();
 		m_View = {};
-        m_Renderer.reset();
+		m_Renderer.reset();
 		m_VertexBuffer.reset();
 		m_Scene.reset();
 	}
@@ -184,21 +190,21 @@ namespace Mixture
 			Application::Get().Close();
 		}
 		if (m_Scene)
-        {
-            auto& app = Application::Get();
-            int width = 0, height = 0;
-            app.GetWindow().GetFramebufferSize(&width, &height);
-            if (width > 0 && height > 0)
-                m_View = m_Scene->Freeze(app.PresentationAlpha(), static_cast<float>(width) / height);
-            else
-                m_View = {};
-        }
-    }
+		{
+			auto& app = Application::Get();
+			int width = 0, height = 0;
+			app.GetWindow().GetFramebufferSize(&width, &height);
+			if (width > 0 && height > 0)
+				m_View = m_Scene->Freeze(app.PresentationAlpha(), static_cast<float>(width) / height);
+			else
+				m_View = {};
+		}
+	}
 
-    void MainLayer::OnFixedUpdate(float dt, const TickInput&)
-    {
-        if (m_Scene)
-            m_Scene->OnUpdate(dt);
+	void MainLayer::OnFixedUpdate(float dt, const TickInput&)
+	{
+		if (m_Scene)
+			m_Scene->OnUpdate(dt);
 	}
 
 	void MainLayer::OnRender(RenderGraph& graph)
@@ -210,35 +216,35 @@ namespace Mixture
 		if (!target.Width || !target.Height)
 			return;
 		auto view = std::move(m_View);
-        if (m_Workload.Parallel)
-            graph.SetParallelRecording(true);
-        const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
-        // Expand the same scene template for the primary view and any dynamic tiles.
-        // The graph consumes the combined declarations after all layers contribute.
-        const auto declareView = [&](RGResourceHandle destination, bool keepAlive = false)
-        {
-            m_Renderer->AddPass(graph, destination, view, m_VertexBuffer, m_VertexCount, slot, keepAlive);
-        };
-        if (m_Workload.Draws == 1 || view.Draws.empty())
-        {
-            declareView(output);
-            return;
-        }
+		if (m_Workload.Parallel)
+			graph.SetParallelRecording(true);
+		const auto slot = Application::Get().GetContext().GetCurrentFrameIndex();
+		// Expand the same scene template for the primary view and any dynamic tiles.
+		// The graph consumes the combined declarations after all layers contribute.
+		const auto declareView = [&](RGResourceHandle destination, bool keepAlive = false)
+		{
+			m_Renderer->AddPass(graph, destination, view, m_VertexBuffer, m_VertexCount, slot, keepAlive);
+		};
+		if (m_Workload.Draws == 1 || view.Draws.empty())
+		{
+			declareView(output);
+			return;
+		}
 
-        // Reuse the same small mesh and material to stress encoding without full-screen overdraw.
-        auto cube = view.Draws.front();
-        cube.Model = glm::scale(cube.Model, glm::vec3(0.025f));
-        view.Draws.assign(m_Workload.Draws, cube);
-        RHI::TextureDesc tile;
-        tile.Width = target.Width / 8 + (target.Width % 8 != 0);
-        tile.Height = target.Height / 8 + (target.Height % 8 != 0);
-        tile.PixelFormat = target.PixelFormat;
-        tile.Usage = RHI::TextureUsage::ColorAttachment;
-        declareView(output);
-        for (uint32_t i = 1; i < m_Workload.Passes; ++i)
-        {
-            const auto color = graph.CreateResource("BenchmarkColor" + std::to_string(i), tile);
-            declareView(color, true);
-        }
+		// Reuse the same small mesh and material to stress encoding without full-screen overdraw.
+		auto cube = view.Draws.front();
+		cube.Model = glm::scale(cube.Model, glm::vec3(0.025f));
+		view.Draws.assign(m_Workload.Draws, cube);
+		RHI::TextureDesc tile;
+		tile.Width = target.Width / 8 + (target.Width % 8 != 0);
+		tile.Height = target.Height / 8 + (target.Height % 8 != 0);
+		tile.PixelFormat = target.PixelFormat;
+		tile.Usage = RHI::TextureUsage::ColorAttachment;
+		declareView(output);
+		for (uint32_t i = 1; i < m_Workload.Passes; ++i)
+		{
+			const auto color = graph.CreateResource("BenchmarkColor" + std::to_string(i), tile);
+			declareView(color, true);
+		}
 	}
 } // namespace Mixture

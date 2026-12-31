@@ -98,6 +98,9 @@ namespace Mixture
 	{
 		Ref<Material> MaterialAsset;
 		std::string MeshPath = "";
+		/** Persistent identities take precedence over the legacy path and inline material. */
+		UUID MeshID = 0;
+		UUID MaterialID = 0;
 		bool Enabled = true;
 
 		MeshRendererComponent()

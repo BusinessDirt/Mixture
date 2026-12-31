@@ -3,6 +3,9 @@
 #include "Panels/IEditorPanel.hpp"
 #include "EditorContext.hpp"
 #include "AssetBrowserModel.hpp"
+#include "ThumbnailCache.hpp"
+#include "Mixture/Assets/ResidencyManager.hpp"
+#include <unordered_map>
 #include <map>
 #include "Mixture/Assets/IAsset.hpp"
 #include <array>
@@ -36,6 +39,8 @@ namespace Mixture
 
 	private:
 		void Refresh(float dt);
+		ThumbnailCache m_Previews;
+		std::unordered_map<UUID, ResidencyManager::Ticket> m_VisibleTextures;
 		AssetBrowserModel m_Model;
 		std::future<AssetBrowserModel::Changes> m_Scan;
 		std::map<std::filesystem::path, AssetBrowserModel::Row> m_Rows;
