@@ -61,12 +61,12 @@ namespace Mixture
 		}
 
 		/**
-		 * @brief Initializes the AssetManager, registers loaders, and starts the I/O thread.
+		 * @brief On the application thread, initializes the AssetManager, registers loaders, and starts the I/O thread.
 		 */
 		void Init(Scope<IAssetExecutor> executor = {});
 
 		/**
-		 * @brief Shuts down the I/O thread and cleans up resources.
+		 * @brief On the application thread, drains reads and decodes before releasing resources.
 		 */
 		void Shutdown();
 
@@ -96,11 +96,13 @@ namespace Mixture
 
 		struct MemoryUsage
 		{
-			size_t Resident, Pending;
+			size_t Resident, Pending, Compressed, Scratch, Decoded;
 		};
 
 		MemoryUsage GetMemoryUsage();
 		void SetMemoryLimits(size_t resident, size_t pending);
+        /** Set input and decoder scratch budgets. Throws if outstanding reads exceed either limit. */
+        void SetReadLimits(size_t compressed, size_t scratch);
 
 		/** Application thread only. Finish decoding and publish all ready uploads. */
 		void WaitForIdle();
@@ -229,7 +231,12 @@ namespace Mixture
 		bool EnqueueLoad(LoadRequest request, bool replace = false);
 		bool IsCurrent(const Ref<LoadRequest>& request);
 		std::optional<std::filesystem::path> ResolveFullPath(AssetType type, const std::filesystem::path& relativePath) const;
-		Ref<IAsset> Decode(const Ref<LoadRequest>& request);
+		using OwnedBytes = Vector<char>;
+        using ReadCallback = std::function<bool(OwnedBytes)>;
+        bool ReadAsync(IAssetExecutor& executor, const Ref<LoadRequest>& request, ReadCallback callback);
+        OwnedBytes Read(const Ref<LoadRequest>& request);
+        bool ReserveDecode(const Ref<LoadRequest>& request, const OwnedBytes& data);
+        Ref<IAsset> Decode(OwnedBytes data, const AssetMetadata& metadata);
 		void Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset);
 		Ref<IAsset> GetAssetFromCache(UUID id);
 
@@ -240,13 +247,15 @@ namespace Mixture
 			std::filesystem::path Path;
 			UUID ID;
 			uint32_t Magic;
+            uint32_t Priority = 0;
+            bool DemandOnly = false; // Protected by m_CacheMutex after admission.
+            size_t Compressed = 0, Scratch = 0, Decoded = 0;
 		};
 
 		std::filesystem::path m_RootDirectory;
 		Ref<IAssetFileResolver> m_AssetFileResolver;
 		RHI::GraphicsAPI m_GraphicsAPI = RHI::GraphicsAPI::None;
 
-		std::mutex m_LifecycleMutex;
 		std::atomic<bool> m_Initialized = false;
 		std::atomic<uint64_t> m_MetadataFileAccessCount = 0;
 
@@ -260,6 +269,9 @@ namespace Mixture
 
 		std::deque<Candidate> m_Pending;
 		size_t m_PendingBytes = 0;
+        size_t m_Compressed = 0, m_Scratch = 0, m_Decoded = 0;
+        size_t m_CompressedLimit = 128 * 1024 * 1024;
+        size_t m_ScratchLimit = 512 * 1024 * 1024;
 		size_t m_PendingLimit = 512 * 1024 * 1024;
         std::function<void()> m_SubmitUploads;
         std::unordered_map<AssetType, PrepareUpload> m_Uploaders;

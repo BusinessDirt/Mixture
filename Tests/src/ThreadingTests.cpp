@@ -1,3 +1,4 @@
+#include "Mixture/Assets/AssetExecutor.hpp"
 #include "Mixture/Core/Threading/FlecsTasks.hpp"
 #include <flecs.h>
 
@@ -425,5 +426,28 @@ namespace Mixture::Tests
         }, &value);
         ecs_os_task_join(task);
         EXPECT_EQ(value, 1);
+    }
+}
+
+namespace Mixture::Tests
+{
+    TEST_F(TaskSystemTests, SlowDecode)
+    {
+        auto io = IAssetExecutor::Create();
+        std::promise<void> started, release, second;
+        ASSERT_TRUE(io->Submit([&]
+        {
+            EXPECT_TRUE(io->ScheduleDecode([&]
+            {
+                started.set_value();
+                release.get_future().wait();
+            }, 1));
+        }));
+        EXPECT_EQ(started.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+        EXPECT_TRUE(io->Submit([&] { second.set_value(); }));
+        EXPECT_EQ(second.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+        release.set_value();
+        io->Shutdown();
+        io->WaitForDecodes();
     }
 }

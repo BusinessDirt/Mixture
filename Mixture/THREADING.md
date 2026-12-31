@@ -105,8 +105,18 @@ failure invalidates the unsubmitted list and drops recording pins after the
 join. Native command storage remains slot-owned until completion. Legacy passes
 and explicit offscreen multi-queue batches continue to record serially.
 
-The watcher reports filesystem changes from its own thread. The asset executor
-reads files and decodes CPU data. Neither may call into layers or a graphics
+The watcher forwards filesystem changes to the bounded I/O queue. At root
+setup the application waits for the reader to index existing sidecars under
+the shared metadata lock. Tickets consult the in-memory catalog. Legacy
+GetAsset can still perform synchronous discovery on a miss.
+
+The reader reserves input bytes before chunked reads and scratch and pending
+capacity before transferring owned data to TaskSystem. Zero priority uses
+background work. Standalone tools without a scheduler decode inline on the
+reader. Scratch charges estimate private decoder allocations. Slang compilation
+reserves 64 MiB scratch and 16 MiB output, rejecting oversized results.
+Cancellation detaches demand-only work at collection. Active consumers keep
+their charges until they release the bytes. No worker calls layers or a graphics
 device. The application pumps reload notifications after window events and
 before updates. Removing a subscription also skips queued deliveries that
 have not yet started. Callbacks run outside the registry lock and may remove
@@ -114,7 +124,7 @@ themselves.
 
 Shutdown waits for GPU work before detaching layers. A consumer must remove
 its subscriptions on detach. The asset manager stops the watcher, cancels
-requests, joins the executor and discards undelivered notifications. It never
+requests, drains the reader and scheduled decodes, then discards undelivered notifications. It never
 calls a detached renderer during teardown. Start, stop and root changes are
 lifecycle operations on the application thread.
 

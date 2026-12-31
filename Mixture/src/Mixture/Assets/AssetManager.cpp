@@ -7,6 +7,7 @@
 #include "Mixture/Assets/Shaders/ShaderSerializer.hpp"
 #include "Mixture/Assets/Textures/TextureSerializer.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <limits>
 #include <mutex>
@@ -15,7 +16,6 @@ namespace Mixture
 {
 	void AssetManager::Init(Scope<IAssetExecutor> executor)
 	{
-		std::scoped_lock lifecycleLock(m_LifecycleMutex);
 		if (m_Initialized)
 		{
 			OPAL_LOG_DEBUG("AssetManager", "Init ignored because the service is already running.");
@@ -48,7 +48,6 @@ namespace Mixture
 
 	void AssetManager::Shutdown()
 	{
-		std::scoped_lock lifecycleLock(m_LifecycleMutex);
 		if (!m_Initialized)
 			return;
 
@@ -70,6 +69,7 @@ namespace Mixture
 		}
         m_SubmitUploads = {};
 		executor->Shutdown();
+        executor->WaitForDecodes();
 		{
 			std::scoped_lock lock(m_CacheMutex);
 			m_AssetCache.Clear();
@@ -97,7 +97,10 @@ namespace Mixture
 			executor = m_Executor;
 		}
 		if (executor)
-			executor->WaitForIdle();
+        {
+            executor->WaitForIdle();
+            executor->WaitForDecodes();
+        }
 		PublishReady(SIZE_MAX);
 	}
 
@@ -132,8 +135,20 @@ namespace Mixture
 			if (m_FileWatcher)
 				m_FileWatcher->Stop();
 
-			m_FileWatcher = CreateScope<FileSystemWatcher>(m_RootDirectory, [this](const std::filesystem::path& path, FileAction action) -> void
-														   { this->OnAssetChange(path, action); });
+			// Index persisted IDs at the startup boundary. Ticket collection only
+            // consults the registry and never probes the filesystem.
+            if (m_Executor)
+            {
+                if (!m_Executor->Submit([root = m_RootDirectory] { AssetRegistry::Get().IndexSidecars(root); }))
+                    throw std::runtime_error("Cannot schedule asset catalog indexing");
+                m_Executor->WaitForIdle();
+            }
+
+            m_FileWatcher = CreateScope<FileSystemWatcher>(m_RootDirectory, [this](const std::filesystem::path& path, FileAction action) -> void
+														   {
+                if (!m_Executor || !m_Executor->Submit([this, path, action] { OnAssetChange(path, action); }))
+                    OPAL_WARN("AssetManager", "Watcher queue full: {}", path.string());
+            });
 			m_FileWatcher->Start();
 		}
 	}
@@ -186,8 +201,18 @@ namespace Mixture
 				DropPending(pending->ID);
 				m_LoadingAssets.insert_or_assign(pending->ID, pending);
 			}
-			else if (m_AssetCache.Contains(pending->ID) || !m_LoadingAssets.try_emplace(pending->ID, pending).second)
-				return true;
+			else
+            {
+                if (m_AssetCache.Contains(pending->ID))
+                    return true;
+                auto [it, inserted] = m_LoadingAssets.try_emplace(pending->ID, pending);
+                if (!inserted)
+                {
+                    if (!pending->DemandOnly)
+                        it->second->DemandOnly = false;
+                    return true;
+                }
+            }
 
 			if (stableMagic)
 			{
@@ -203,25 +228,59 @@ namespace Mixture
 			}
 		}
 
-		try
-		{
-			if (executor->Submit([this, pending]() -> void
-								 {
-                if (!IsCurrent(pending)) return;
+        // Shutdown drains the reader before destroying the executor.
+        return ReadAsync(*executor, pending, [this, pending, reader = executor.get()](OwnedBytes bytes)
+        {
+            return reader->ScheduleDecode([this, pending, data = std::move(bytes)]() mutable
+            {
                 Ref<IAsset> asset;
-                try { asset = Decode(pending); }
-                catch (...) { OPAL_ERROR("AssetManager", "Decode failed for {}", pending->Path.string()); }
-                Complete(pending, std::move(asset)); }))
-				return true;
-		}
-		catch (...)
-		{
-			Complete(pending, nullptr);
-			throw;
-		}
-		Complete(pending, nullptr);
-		return false;
-	}
+                try
+                {
+                    if (IsCurrent(pending))
+                        asset = Decode(std::move(data), {pending->ID, pending->Type, pending->Path});
+                    else
+                        OwnedBytes{}.swap(data);
+                }
+                catch (...)
+                {
+                    OwnedBytes{}.swap(data);
+                    OPAL_ERROR("AssetManager", "Decode failed for {}", pending->Path.string());
+                }
+                Complete(pending, std::move(asset));
+            }, pending->Priority);
+        });
+    }
+
+    bool AssetManager::ReadAsync(IAssetExecutor& executor, const Ref<LoadRequest>& request, ReadCallback callback)
+    {
+        try
+        {
+            if (executor.Submit([this, request, callback = std::move(callback)]
+            {
+                try
+                {
+                    if (!IsCurrent(request))
+                        return;
+                    auto bytes = Read(request);
+                    if (!bytes.empty() && IsCurrent(request) && ReserveDecode(request, bytes) && callback(std::move(bytes)))
+                        return;
+                }
+                catch (...)
+                {
+                    OPAL_ERROR("AssetManager", "Read failed for {}", request->Path.string());
+                }
+                Complete(request, nullptr);
+            }))
+                return true;
+        }
+        catch (...)
+        {
+            Complete(request, nullptr);
+            throw;
+        }
+        Complete(request, nullptr);
+        return false;
+    }
 
 	auto AssetManager::IsCurrent(const Ref<LoadRequest>& request) -> bool
 	{
@@ -331,7 +390,10 @@ namespace Mixture
 			// Check if already loading
 			auto it = m_LoadingAssets.find(metadata.ID);
 			if (it != m_LoadingAssets.end())
-				return AssetHandle{.ID = metadata.ID, .Magic = 0};
+            {
+                it->second->DemandOnly = false;
+                return AssetHandle{.ID = metadata.ID, .Magic = 0};
+            }
 		}
 
 		if (!EnqueueLoad({.Type = type, .Path = resolvedPath, .ID = metadata.ID, .Magic = 0}))
@@ -344,36 +406,29 @@ namespace Mixture
 		return AssetHandle{.ID = metadata.ID, .Magic = 0};
 	}
 
-	auto AssetManager::Decode(const Ref<LoadRequest>& request) -> Ref<IAsset>
-	{
-		const auto& [type, path, id, magic] = *request;
-		const char* typeString = Utils::AssetTypeToString(type);
-		auto serializerIt = m_Serializers.find(type);
-		if (serializerIt == m_Serializers.end())
-		{
-			OPAL_ERROR("AssetManager", "No serializer registered for AssetType='{}'", typeString);
-			return nullptr;
-		}
-
+    auto AssetManager::Read(const Ref<LoadRequest>& request) -> OwnedBytes
+    {
+        const auto type = request->Type;
+        const auto& path = request->Path;
 		const auto fullPath = ResolveFullPath(type, path);
 		if (!fullPath)
 		{
 			OPAL_ERROR("AssetManager", "Rejected asset load outside its type root: {}", path.string());
-			return nullptr;
+			return {};
 		}
 
 		std::ifstream stream(*fullPath, std::ios::binary | std::ios::ate);
 		if (!stream)
 		{
 			OPAL_ERROR("AssetManager", "Failed to open file {}", fullPath->string());
-			return nullptr;
+			return {};
 		}
 
 		const std::streampos end = stream.tellg();
 		if (end <= 0)
 		{
 			OPAL_ERROR("AssetManager", "Read empty data or failed from file: {}", path.string());
-			return nullptr;
+			return {};
 		}
 
 		const auto endOffset = static_cast<std::streamoff>(end);
@@ -381,10 +436,21 @@ namespace Mixture
 		if (fileSize > std::numeric_limits<size_t>::max() || fileSize > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()))
 		{
 			OPAL_ERROR("AssetManager", "Asset file is too large to read safely: {}", fullPath->string());
-			return nullptr;
+			return {};
 		}
 
-		Vector<char> data(static_cast<size_t>(endOffset));
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            if (fileSize > m_CompressedLimit - m_Compressed ||
+                ((type == AssetType::Material || type == AssetType::Mesh) && fileSize > 4096))
+            {
+                OPAL_WARN("AssetManager", "Input exceeds read budget: {}", path.string());
+                return {};
+            }
+            request->Compressed = static_cast<size_t>(fileSize);
+            m_Compressed += request->Compressed;
+        }
+        OwnedBytes data(request->Compressed);
 		stream.seekg(0, std::ios::beg);
 
 		constexpr size_t ReadChunkSize = 1024 * 1024;
@@ -393,7 +459,7 @@ namespace Mixture
 		{
 			if (!IsCurrent(request))
 			{
-				return nullptr;
+				return {};
 			}
 
 			const size_t bytesToRead = std::min(ReadChunkSize, data.size() - offset);
@@ -401,32 +467,90 @@ namespace Mixture
 			if (stream.gcount() != static_cast<std::streamsize>(bytesToRead))
 			{
 				OPAL_ERROR("AssetManager", "Failed while reading file: {}", fullPath->string());
-				return nullptr;
+				return {};
 			}
 			offset += bytesToRead;
 		}
 
 		if (!IsCurrent(request))
 		{
-			return nullptr;
+			return {};
 		}
 
-		AssetMetadata metadata;
-		metadata.ID = id;
-		metadata.Type = type;
-		metadata.FilePath = path;
+        return data;
+    }
 
-		return serializerIt->second->Load(data, metadata);
-	}
+    bool AssetManager::ReserveDecode(const Ref<LoadRequest>& request, const OwnedBytes& data)
+    {
+        // Account for the asset object and filename capacity in addition to payload.
+        const auto name = request->Path.filename().string();
+        if (name.size() > 4096)
+            return false;
+        const size_t overhead = 1024 + 2 * name.size();
+        size_t payload = 0, scratch = 0;
+        switch (request->Type)
+        {
+            case AssetType::Texture:
+                payload = TextureSerializer::DecodedBytes(data);
+                if (!payload || payload > SIZE_MAX / 4)
+                    return false;
+                scratch = payload * 4;
+                break;
+            case AssetType::Shader:
+                if (request->Path.extension() == ".slang")
+                {
+                    // Compiler output and transient storage are unknown until compilation.
+                    payload = 16 * 1024 * 1024;
+                    scratch = 64 * 1024 * 1024;
+                    if (data.size() > scratch / 4)
+                        return false;
+                }
+                else
+                    payload = data.size();
+                break;
+            case AssetType::Material:
+            case AssetType::Mesh:
+                scratch = 4 * 4096;
+                break;
+            default:
+                return false;
+        }
+        if (payload > SIZE_MAX - overhead)
+            return false;
+        const auto decoded = payload + overhead;
+        std::scoped_lock lock(m_CacheMutex);
+        auto it = m_LoadingAssets.find(request->ID);
+        if (it == m_LoadingAssets.end() || it->second != request)
+            return false;
+        if (scratch > m_ScratchLimit - m_Scratch || decoded > m_AssetCache.GetMaxMemory() ||
+            decoded > m_PendingLimit - m_PendingBytes - m_Decoded)
+        {
+            OPAL_WARN("AssetManager", "Decode exceeds memory budget: {}", request->Path.string());
+            return false;
+        }
+        request->Scratch = scratch;
+        request->Decoded = decoded;
+        m_Scratch += scratch;
+        m_Decoded += decoded;
+        return true;
+    }
+
+    Ref<IAsset> AssetManager::Decode(OwnedBytes data, const AssetMetadata& metadata)
+    {
+        return m_Serializers.at(metadata.Type)->Load(data, metadata);
+    }
 
 	void AssetManager::Complete(const Ref<LoadRequest>& request, Ref<IAsset> asset)
 	{
 		std::scoped_lock lock(m_CacheMutex);
-		auto it = m_LoadingAssets.find(request->ID);
+		m_Compressed -= request->Compressed;
+        m_Scratch -= request->Scratch;
+        m_Decoded -= request->Decoded;
+        auto it = m_LoadingAssets.find(request->ID);
 		if (it == m_LoadingAssets.end() || it->second != request)
 			return;
 		const auto bytes = asset ? asset->GetMemoryUsage() : 0;
-		if (!asset || bytes > m_AssetCache.GetMaxMemory() || bytes > m_PendingLimit - m_PendingBytes)
+		if (!asset || bytes > m_AssetCache.GetMaxMemory() || bytes > request->Decoded)
 		{
 			if (asset)
 				OPAL_WARN("AssetManager", "Asset exceeds available memory budget: {}", request->Path.string());
@@ -434,7 +558,16 @@ namespace Mixture
 			return;
 		}
 		asset->SetMagic(request->Magic);
-		m_Pending.push_back({.Request = request, .Asset = std::move(asset), .Bytes = bytes});
+        try
+        {
+            m_Pending.push_back({.Request = request, .Asset = std::move(asset), .Bytes = bytes});
+        }
+        catch (...)
+        {
+            m_LoadingAssets.erase(it);
+            OPAL_ERROR("AssetManager", "Failed to queue decoded asset: {}", request->Path.string());
+            return;
+        }
 		m_PendingBytes += bytes;
 	}
 
@@ -462,13 +595,14 @@ namespace Mixture
 	auto AssetManager::GetMemoryUsage() -> AssetManager::MemoryUsage
 	{
 		std::scoped_lock lock(m_CacheMutex);
-		return {.Resident = m_AssetCache.GetUsage(), .Pending = m_PendingBytes};
+		return {.Resident = m_AssetCache.GetUsage(), .Pending = m_PendingBytes,
+                .Compressed = m_Compressed, .Scratch = m_Scratch, .Decoded = m_Decoded};
 	}
 
 	void AssetManager::SetMemoryLimits(size_t resident, size_t pending)
 	{
 		std::scoped_lock lock(m_CacheMutex);
-		if (pending < m_PendingBytes)
+		if (pending < m_PendingBytes + m_Decoded)
 			throw std::invalid_argument("Pending uploads exceed new limit");
 		m_PendingLimit = pending;
 		m_AssetCache.SetMaxMemory(resident);
@@ -490,9 +624,18 @@ namespace Mixture
         return snapshot;
     }
 
+    void AssetManager::SetReadLimits(size_t compressed, size_t scratch)
+    {
+        std::scoped_lock lock(m_CacheMutex);
+        if (compressed < m_Compressed || scratch < m_Scratch)
+            throw std::invalid_argument("Read reservations exceed new limits");
+        m_CompressedLimit = compressed;
+        m_ScratchLimit = scratch;
+    }
+
     void AssetManager::CollectResidency()
     {
-        CollectDemand([this](UUID id)
+        CollectDemand([this](UUID id, uint32_t priority)
         {
             {
                 std::scoped_lock lock(m_CacheMutex);
@@ -500,9 +643,18 @@ namespace Mixture
                     return Admission::Existing;
             }
             const auto metadata = AssetRegistry::Get().GetMetadata(id);
-            if (metadata.ID.IsValid() && EnqueueLoad({metadata.Type, metadata.FilePath, id, 0}))
+            if (metadata.ID.IsValid() && EnqueueLoad({metadata.Type, metadata.FilePath, id, 0, priority, true}))
                 return Admission::Started;
             return Admission::Failed;
+        }, [this](UUID id)
+        {
+            std::scoped_lock lock(m_CacheMutex);
+            auto it = m_LoadingAssets.find(id);
+            if (it != m_LoadingAssets.end() && it->second->DemandOnly)
+            {
+                DropPending(id);
+                m_LoadingAssets.erase(it);
+            }
         });
     }
 

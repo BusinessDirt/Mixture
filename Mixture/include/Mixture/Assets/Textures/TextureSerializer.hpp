@@ -18,6 +18,9 @@ namespace Mixture
 	public:
 		virtual ~TextureSerializer() = default;
 
+        /** Probe the borrowed image header before allocating RGBA pixels. Zero means invalid. */
+        static size_t DecodedBytes(const Vector<char>& data);
+
 		/**
 		 * @brief Loads a texture asset from raw data (e.g. PNG/JPG) using stb_image.
 		 *

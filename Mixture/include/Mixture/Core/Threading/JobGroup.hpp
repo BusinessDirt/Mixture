@@ -35,6 +35,11 @@ namespace Mixture
      */
     class JobToken
     {
+    public:
+        /** True when the scheduler took responsibility for this job. */
+        bool Accepted() const noexcept { return bool(m_Group); }
+
+    private:
         friend class TaskSystem;
         friend struct Detail::JobGroup;
         Ref<Detail::JobGroup> m_Group;

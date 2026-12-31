@@ -134,7 +134,8 @@ namespace Mixture
         m_Demand.clear();
     }
 
-    void ResidencyManager::CollectDemand(const std::function<Admission(UUID)>& start)
+    void ResidencyManager::CollectDemand(const std::function<Admission(UUID, uint32_t)>& start,
+                           const std::function<void(UUID)>& release)
     {
         decltype(m_Demand) next;
         std::unordered_set<UUID> fresh;
@@ -179,6 +180,10 @@ namespace Mixture
             });
         }
 
+        for (const auto& [id, previous] : m_Demand)
+            if (!next.contains(id))
+                release(id);
+
         std::vector<UUID> order;
         for (const auto& [id, entry] : next)
             order.push_back(id);
@@ -192,7 +197,7 @@ namespace Mixture
             if (!fresh.contains(id) && prior != m_Demand.end() && (prior->second.Pending || prior->second.Failed))
                 continue;
 
-            const auto admission = start(id);
+            const auto admission = start(id, next.at(id).Priority);
             next.at(id).Failed = admission == Admission::Failed;
             if (admission == Admission::Existing)
                 continue;

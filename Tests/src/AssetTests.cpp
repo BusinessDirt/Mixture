@@ -1,3 +1,5 @@
+#include "Mixture/Core/Threading/TaskSystem.hpp"
+#include <future>
 #include <gtest/gtest.h>
 #include "Mixture/Assets/RuntimeAssets.hpp"
 #include "RuntimeFixtures.hpp"
@@ -1222,4 +1224,93 @@ TEST_F(AssetManagerTests, Detach)
     subscription.reset();
     assets.PublishPending();
     EXPECT_EQ(calls, 0);
+}
+
+TEST_F(AssetManagerTests, MissingCatalog)
+{
+    struct UnexpectedResolver final : IAssetFileResolver
+    {
+        std::optional<std::filesystem::path> Resolve(AssetType, const std::filesystem::path&) const override
+        {
+            ADD_FAILURE();
+            return {};
+        }
+    };
+    auto& assets = AssetManager::Get();
+    assets.SetAssetFileResolver(CreateRef<UnexpectedResolver>());
+    auto ticket = assets.RequestAsset(UUID());
+    assets.PublishPending();
+    EXPECT_EQ(ticket.Status(), ResidencyStatus::Failed);
+    EXPECT_EQ(assets.GetMetadataFileAccessCount(), 0u);
+}
+
+TEST(AssetExecutorTests, Pressure)
+{
+    AssetManager assets;
+    assets.Init();
+    const UUID id;
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(id));
+    std::filesystem::create_directories(root / "Shader");
+    const auto file = root / "Shader/a.spv";
+    std::ofstream(file) << "data";
+    ASSERT_TRUE(AssetSerializer::WriteMetadata({id, AssetType::Shader, file}));
+    assets.SetAssetRoot(root);
+    ASSERT_TRUE(AssetRegistry::Get().Contains(id));
+    assets.SetReadLimits(3, 1024);
+    auto ticket = assets.RequestAsset(id);
+    assets.WaitForIdle();
+    EXPECT_EQ(ticket.Status(), ResidencyStatus::Failed);
+    EXPECT_EQ(assets.GetMemoryUsage().Compressed, 0u);
+    EXPECT_EQ(assets.GetMemoryUsage().Pending, 0u);
+    assets.SetReadLimits(4, 1024);
+    auto retry = assets.RequestAsset(id);
+    assets.WaitForIdle();
+    EXPECT_EQ(retry.Status(), ResidencyStatus::Published);
+    assets.Shutdown();
+    std::filesystem::remove_all(root);
+}
+
+TEST(AssetExecutorTests, CancelRead)
+{
+    const UUID id;
+    const auto root = std::filesystem::temp_directory_path() / std::to_string(uint64_t(id));
+    std::filesystem::create_directories(root / "Mesh");
+    std::ofstream(root / "Mesh/triangle", std::ios::binary) << Triangle;
+    auto executor = IAssetExecutor::Create();
+    auto* io = executor.get();
+    AssetManager assets;
+    assets.Init(std::move(executor));
+    assets.SetAssetRoot(root);
+    ASSERT_TRUE(AssetRegistry::Get().RegisterAsset({id, AssetType::Mesh, "triangle"}));
+    TaskSystem::Init(1);
+    std::promise<void> release;
+    auto blocker = TaskSystem::SubmitFuture([&] { release.get_future().wait(); });
+    auto ticket = assets.RequestAsset(id);
+    assets.PublishPending();
+    io->WaitForIdle();
+    EXPECT_EQ(assets.GetMemoryUsage().Compressed, Triangle.size());
+    EXPECT_GT(assets.GetMemoryUsage().Scratch, 0u);
+    EXPECT_GT(assets.GetMemoryUsage().Decoded, 0u);
+    EXPECT_THROW(assets.SetReadLimits(3, 1024), std::invalid_argument);
+    EXPECT_THROW(assets.SetMemoryLimits(1024, 1), std::invalid_argument);
+    assets.CancelRequest(ticket);
+    assets.PublishPending();
+    EXPECT_EQ(ticket.Status(), ResidencyStatus::Cancelled);
+    EXPECT_FALSE(assets.QueryResidency(id).Pending);
+    auto shared = assets.RequestAsset(id);
+    assets.PublishPending();
+    EXPECT_EQ(assets.GetAsset(AssetType::Mesh, "triangle").ID, id);
+    assets.CancelRequest(shared);
+    assets.PublishPending();
+    EXPECT_TRUE(assets.QueryResidency(id).Pending);
+    release.set_value();
+    assets.WaitForIdle();
+    TaskSystem::Shutdown();
+    EXPECT_EQ(assets.GetMemoryUsage().Compressed, 0u);
+    EXPECT_EQ(assets.GetMemoryUsage().Scratch, 0u);
+    EXPECT_EQ(assets.GetMemoryUsage().Decoded, 0u);
+    EXPECT_EQ(assets.GetMemoryUsage().Pending, 0u);
+    EXPECT_TRUE(assets.IsAssetLoaded(id));
+    assets.Shutdown();
+    std::filesystem::remove_all(root);
 }
