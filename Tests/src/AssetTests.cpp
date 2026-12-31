@@ -1,4 +1,8 @@
 #include "Mixture/Assets/UploadScheduler.hpp"
+#include "Mixture/Assets/Textures/TextureSerializer.hpp"
+#include "Opal/Log.hpp"
+#include <spdlog/sinks/ostream_sink.h>
+#include <sstream>
 #include "Mixture/Assets/AssetDependencies.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include <future>
@@ -1362,10 +1366,23 @@ TEST_F(AssetManagerTests, SharedDemand)
     std::filesystem::remove_all(root);
 }
 
+TEST_F(AssetManagerTests, MemoryUsageBindings)
+{
+    auto [resident, pending] = AssetManager::Get().GetMemoryUsage();
+    EXPECT_EQ(resident, 0u);
+    EXPECT_EQ(pending, 0u);
+    AssetManager::MemoryUsage usage{.Resident = 7, .Pending = 3, .Decoded = 5};
+    const auto& [live, waiting] = usage;
+    EXPECT_EQ(&live, &usage.Resident);
+    EXPECT_EQ(&waiting, &usage.Pending);
+    EXPECT_EQ(usage.Decoded, 5u);
+}
+
 TEST_F(AssetManagerTests, MockSpatialProvider)
 {
     auto& assets = AssetManager::Get();
     const UUID id;
+    EXPECT_EQ(assets.RequestAsset(id).Status(), ResidencyStatus::Pending);
     EXPECT_FALSE(assets.GetStreamingCapabilities().MipRanges);
     EXPECT_EQ(assets.RequestMipRange(id, 0, 0).Status(), ResidencyStatus::Invalid);
     EXPECT_EQ(assets.RequestMeshLOD(id, 2).Status(), ResidencyStatus::Unsupported);
@@ -1596,6 +1613,65 @@ TEST(UploadTests, BusyFrame)
     EXPECT_EQ(scheduler.Pump(budget).Deferred, 0u);
     EXPECT_TRUE(first->Ready && second->Ready);
     EXPECT_EQ(prepared, 3);
+}
+
+TEST(UploadTests, BusyOnlyChargesPreparedJobs)
+{
+    for (size_t prefix : {0u, 8u})
+    {
+        UploadScheduler scheduler;
+        uint64_t submissions = 0;
+        scheduler.SetBackend([] { return true; }, [&] { return RHI::QueueToken{0, ++submissions}; },
+                             [](const auto&) { return false; });
+        auto prepare = [] { return [] {}; };
+        auto first = prefix ? scheduler.Enqueue(prefix, prepare) : nullptr;
+        unsigned attempts = 0;
+        auto retry = scheduler.Enqueue(UploadBudget::Ring + 1, [&]
+        {
+            if (!attempts++)
+                throw RHI::UploadBusy();
+            return prepare();
+        });
+        UploadBudget budget;
+        budget.Dedicated = UploadBudget::Ring + 1;
+        budget.Outstanding = budget.Dedicated + prefix;
+        auto report = scheduler.Pump(budget);
+        EXPECT_EQ(report.Bytes, prefix);
+        EXPECT_EQ(report.Outstanding, prefix);
+        EXPECT_EQ(report.Deferred, 1u);
+        EXPECT_EQ(submissions, prefix ? 1u : 0u);
+        EXPECT_FALSE(retry->Ready);
+        EXPECT_EQ(scheduler.Pump(budget).Deferred, 0u);
+        EXPECT_EQ(attempts, 2u);
+    }
+}
+
+TEST(TextureSerializerTests, ReportsInvalidInputWithPath)
+{
+    std::ostringstream output;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+    auto& logs = Opal::LogRegistry::Get();
+    logs.AddObserver(sink);
+    TextureSerializer serializer;
+    EXPECT_FALSE(serializer.Load({}, {.FilePath = "empty.png"}));
+    EXPECT_FALSE(serializer.Load({'b', 'a', 'd'}, {.FilePath = "corrupt.png"}));
+    logs.RemoveObserver(sink);
+    EXPECT_NE(output.str().find("empty.png"), std::string::npos);
+    EXPECT_NE(output.str().find("corrupt.png"), std::string::npos);
+}
+
+TEST(UploadTests, BusyAfterPartialPreparationRetainsOnlyRecordedBytes)
+{
+    UploadScheduler scheduler;
+    scheduler.SetBackend([] { return true; }, [] { return RHI::QueueToken{0, 1}; },
+                         [](const auto&) { return false; });
+    auto retry = scheduler.Enqueue(12, []() -> UploadScheduler::Commit { throw RHI::UploadBusy(8); });
+    const auto report = scheduler.Pump({});
+    EXPECT_EQ(report.Bytes, 8u);
+    EXPECT_EQ(report.Outstanding, 8u);
+    EXPECT_EQ(report.Submissions, 1u);
+    EXPECT_EQ(report.Deferred, 1u);
+    EXPECT_FALSE(retry->Ready);
 }
 
 TEST(UploadTests, Oversized)

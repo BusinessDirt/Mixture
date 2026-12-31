@@ -567,7 +567,7 @@ namespace Mixture
         switch (request->Type)
         {
             case AssetType::Texture:
-                payload = TextureSerializer::DecodedBytes(data);
+                payload = TextureSerializer::DecodedBytes(data, request->Path);
                 if (!payload || payload > SIZE_MAX / 4)
                     return false;
                 scratch = payload * 4;
@@ -988,8 +988,19 @@ namespace Mixture
             const auto vertices = std::as_bytes(std::span(mesh->Vertices));
             const auto indices = std::as_bytes(std::span(mesh->Indices));
             auto vertex = device.CreateBuffer({vertices.size(), RHI::BufferUsage::Vertex}, vertices);
-            auto index = device.CreateBuffer({indices.size(), RHI::BufferUsage::Index}, indices);
-            if (!vertex || !index)
+            if (!vertex)
+                return {};
+            Ref<RHI::IBuffer> index;
+            try
+            {
+                index = device.CreateBuffer({indices.size(), RHI::BufferUsage::Index}, indices);
+            }
+            catch (const RHI::UploadBusy&)
+            {
+                // Vulkan already recorded the vertex copy. It must drain before the retry.
+                throw RHI::UploadBusy(vertices.size());
+            }
+            if (!index)
                 return {};
             mesh->VertexBuffer = std::move(vertex);
             mesh->IndexBuffer = std::move(index);

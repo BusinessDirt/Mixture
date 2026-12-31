@@ -26,6 +26,7 @@
 #include <vector>
 #include <functional>
 #include <utility>
+#include <tuple>
 #include <mutex>
 #include <thread>
 #include <queue>
@@ -125,11 +126,38 @@ namespace Mixture
 
 		struct MemoryUsage
 		{
-			size_t Resident, Pending, Compressed, Scratch, Decoded;
-            size_t Retiring, ReservedGPU;
+			size_t Resident, Pending, Compressed = 0, Scratch = 0, Decoded = 0;
+            size_t Retiring = 0, ReservedGPU = 0;
             /** Live CPU and GPU payloads, outstanding GPU reservations and retired pins.
              * Pending CPU candidates and decode work use separate budgets. */
             size_t Committed() const { return Resident + Retiring + ReservedGPU; }
+
+            /** Preserve the original resident/pending decomposition. Extra counters are named only. */
+            template<size_t I>
+            size_t& get() & noexcept
+            {
+                static_assert(I < 2);
+                return I == 0 ? Resident : Pending;
+            }
+
+            template<size_t I>
+            const size_t& get() const & noexcept
+            {
+                static_assert(I < 2);
+                return I == 0 ? Resident : Pending;
+            }
+
+            template<size_t I>
+            size_t&& get() && noexcept
+            {
+                return std::move(get<I>());
+            }
+
+            template<size_t I>
+            const size_t&& get() const && noexcept
+            {
+                return std::move(get<I>());
+            }
 		};
 
 		MemoryUsage GetMemoryUsage();
@@ -393,3 +421,13 @@ namespace Mixture
 		Scope<FileSystemWatcher> m_FileWatcher;
 	};
 } // namespace Mixture
+
+template<>
+struct std::tuple_size<Mixture::AssetManager::MemoryUsage> : std::tuple_size<std::tuple<size_t, size_t>>
+{
+};
+
+template<size_t I>
+struct std::tuple_element<I, Mixture::AssetManager::MemoryUsage> : std::tuple_element<I, std::tuple<size_t, size_t>>
+{
+};

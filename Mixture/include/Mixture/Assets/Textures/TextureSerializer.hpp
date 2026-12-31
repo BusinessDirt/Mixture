@@ -7,6 +7,7 @@
 
 #include "Mixture/Core/Base.hpp"
 #include "Mixture/Assets/AssetSerializer.hpp"
+#include <filesystem>
 
 namespace Mixture
 {
@@ -19,7 +20,7 @@ namespace Mixture
 		virtual ~TextureSerializer() = default;
 
         /** Probe the borrowed image header before allocating RGBA pixels. Zero means invalid. */
-        static size_t DecodedBytes(const Vector<char>& data);
+        static size_t DecodedBytes(const Vector<char>& data, const std::filesystem::path& path = {});
 
 		/**
 		 * @brief Loads a texture asset from raw data (e.g. PNG/JPG) using stb_image.

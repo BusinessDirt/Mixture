@@ -76,7 +76,13 @@ namespace Mixture::RHI
     /** Temporary pressure. Retry whole-asset preparation at a later boundary. */
     struct UploadBusy : std::runtime_error
     {
-        UploadBusy() : std::runtime_error("Dedicated staging capacity in use") {}
+        /** Bytes already recorded by this preparation, excluding earlier jobs. */
+        size_t StagedBytes;
+
+        explicit UploadBusy(size_t stagedBytes = 0)
+            : std::runtime_error("Dedicated staging capacity in use"), StagedBytes(stagedBytes)
+        {
+        }
     };
 
     /** FIFO staging ring for one upload stream. Only the application thread

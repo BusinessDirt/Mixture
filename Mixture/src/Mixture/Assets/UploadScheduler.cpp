@@ -55,6 +55,16 @@ namespace Mixture
         auto& batch = m_InFlight.emplace_back();
         const auto count = std::min(budget.Candidates, m_Queued.size());
         batch.Results.reserve(count);
+        const auto charge = [&](size_t bytes)
+        {
+            report.Bytes += bytes;
+            report.Outstanding += bytes;
+            if (bytes > UploadBudget::Ring)
+            {
+                dedicated += bytes;
+                batch.Dedicated += bytes;
+            }
+        };
         const auto start = std::chrono::steady_clock::now();
         for (size_t i = 0; i < count && std::chrono::steady_clock::now() - start < budget.Preparation; ++i)
         {
@@ -80,18 +90,14 @@ namespace Mixture
             auto work = std::move(job);
             m_Queued.pop_front();
             batch.Results.push_back(result);
-            report.Bytes += work.Bytes;
-            report.Outstanding += work.Bytes;
-            dedicated += spill;
-            batch.Dedicated += spill;
             try
             {
                 result->CommitReady = work.Prepare();
             }
-            catch (const RHI::UploadBusy&)
+            catch (const RHI::UploadBusy& busy)
             {
-                // A multi-buffer preparation may have already staged a prefix.
-                // Flush that prefix and charge it conservatively until it retires.
+                // Only a staged prefix needs submission. Keep earlier jobs intact.
+                charge(std::min(work.Bytes, busy.StagedBytes));
                 batch.Results.pop_back();
                 m_Queued.push_front(std::move(work));
                 break;
@@ -104,6 +110,8 @@ namespace Mixture
             {
                 OPAL_ERROR("AssetManager", "Unknown upload preparation failure");
             }
+            // Other failures may have recorded copies without reporting their size.
+            charge(work.Bytes);
             if (!result->CommitReady)
                 ++report.Rejected;
         }
