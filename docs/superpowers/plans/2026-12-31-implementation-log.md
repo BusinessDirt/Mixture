@@ -113,3 +113,7 @@ codex/playable-vulkan-probe. Vulkan reports physical limits, selected families, 
 ## metal-probe
 
 codex/playable-metal-probe. R1 Metal. Corrected a preprocessor guard and the expected V axis using the GLB apex V=1. XML explicitly includes MetalReferenceTests.PlayableUVAndDepth. Release builds, 316 native cases, 52 Python, format and tidy passed. Ran python3 Scripts/python/MetalReference.py bin/Release-macosx-AARCH64/Tests/Tests test-results/metal-848dabf. See Tests/Benchmarks/PlayableMetal for 1280×720 single-sample fixed projection PNG and 3×600 measured frames after 120 warmup each. Device allocations are snapshots, not process RAM. UV shader with depth-tested receiver, no raster shadow or ray path. Metal texture and binding maxima left unavailable.
+
+## d3d12-bootstrap
+
+codex/playable-d3d12-bootstrap. R2 partial. Windows-only hardware or WARP diagnostic with debug queue, bounded waits, per-buffer allocators and flip presentation. Does not advertise a usable D3D12 editor or replace the unsupported factory. Zig 0.14.1 c++ -target x86_64-windows-gnu -std=c++23 -IMixture/include -isystem vendor/googletest/googletest/include -c on Bootstrap.cpp and D3D12GraphicsTests.cpp succeeded. Windows-target clang-tidy with Zig libc++ and MinGW headers passed. Release builds, 317 native XML including UnsupportedPlatform, 52 Python, reopen, format and macOS tidy passed. Native Windows MSVC link, debug layer, actual readback, resize and live-object evidence pending. R3–R5 gated by platform checks.
