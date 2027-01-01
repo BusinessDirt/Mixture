@@ -69,3 +69,7 @@ codex/playable-sound. Mixer.hpp absent at baseline. Add AudioClip ID 6 and gener
 ## play
 
 codex/playable-play. Scene 2 reads version 1 and stores the trigger clip UUID. Assign exactly one active mesh a clip. Play clones the world and swaps contexts at frame boundaries. Stop joins audio and restores selection and undo. Release builds, 303 XML cases, 50 Python, format, clang-tidy, normal and recovery smoke passed. Ran python3 Scripts/python/SmokePlayable.py --editor bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --scenario play. Three sessions after reopen and paired moves each advanced 0.2 units in 12 ticks with one nonzero offline click. Original position, scene bytes and UUIDs unchanged. Physical controller and audible device remain open. No milestone checkbox advanced.
+
+## retirement
+
+codex/playable-retirement. PartialSubmitRetainsSlot injects a third submission failure after two accepted physical queues. Both completion orders held pins and prevented early reset. Existing TickSequence, RecordingThrows, FlushThenSkip, shutdown futures and missing drawable tests passed. Release builds, 304 validated XML cases, 51 Python, clang-format and clang-tidy passed. BenchmarkEditor.measure on the Release editor, Metal default UI, 120 warmup and 600 measured. Slot wait median/p95/p99 ms 0.01369/0.01988/0.02383, image acquisition 7.4245/7.6961/8.8552, publication 0.02635/0.041/0.05413. Serial queue and join zero. No event-to-present samples. Synthetic rejection does not verify native device loss.
