@@ -69,6 +69,7 @@ struct VS_Input
 {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
+    [[vk::location(2)]] float2 uv : TEXCOORD0;
 };
 
 struct VS_Output
@@ -76,6 +77,7 @@ struct VS_Output
     float4 position : SV_POSITION;
     [[vk::location(0)]] float3 worldPosition : TEXCOORD0;
     [[vk::location(1)]] float3 worldNormal : TEXCOORD1;
+    [[vk::location(2)]] float2 uv : TEXCOORD2;
 };
 
 [shader("vertex")]
@@ -86,6 +88,7 @@ VS_Output VS_Main(VS_Input input)
     float4 worldPos = mul(pushConstants.model, float4(input.position, 1.0f));
     output.position = mul(u_Camera.viewProjection, worldPos);
     output.worldPosition = worldPos.xyz;
+    output.uv = input.uv;
     output.worldNormal = normalize(mul((float3x3)pushConstants.model, input.normal));
 
     return output;
@@ -101,8 +104,7 @@ float4 PS_Main(VS_Output input) : SV_TARGET
 
     float3 albedo = u_Material.albedoColor.rgb;
 #if MX_MATERIAL_MODE
-    // The scene mesh stream currently has positions and normals only.
-    float2 uv = input.worldPosition.xy * u_Material.tiling;
+    float2 uv = input.uv * u_Material.tiling;
 #if MX_MATERIAL_MODE == 2
     uint index = min(u_Material.mapIndex, 3u);
     albedo *= u_MaterialMaps.textures[index].Sample(u_MaterialMaps.samplers[index], uv).rgb;

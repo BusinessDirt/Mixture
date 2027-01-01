@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import mmap
 import os
 from pathlib import Path
@@ -38,6 +39,8 @@ def measure(editor: Path, disable_reuse: bool = False, grid=None, force_bind=Fal
         if disable_reuse:
             env["MIXTURE_DISABLE_PLAN_REUSE"] = "1"
         args = [editor.resolve(), "--benchmark"]
+        if platform.system() == "Darwin":
+            args.extend(["-ApplePersistenceIgnoreState", "YES"])
         if vulkan:
             args.append("--vulkan")
         if parallel:
@@ -91,7 +94,24 @@ def summarize(output: str, workload=None, grid=None, parallel=False) -> dict:
     def summary(samples):
         return {"median": statistics.median(samples), "p95": sorted(samples)[569]}
 
-    return {"backend": backend, "scene": workload or grid or "default",
+    runtime = [list(map(float, line.split()[1:])) for line in output.splitlines()
+               if line.startswith("MIX_RUNTIME ")]
+    timing = {}
+    if runtime:
+        if len(runtime) != len(rows) or any(len(row) != 10 for row in runtime):
+            raise RuntimeError("Incomplete runtime counters")
+        for index, key in enumerate(("slot_wait", "acquire", "queue_delay", "join", "publication", "event_to_present")):
+            values = [row[index] for row in runtime if index != 5 or row[index] != -1]
+            if any(x < 0 or not math.isfinite(x) for x in values):
+                raise RuntimeError(f"Invalid runtime samples for {key}")
+            timing[key] = {"count": len(values)}
+            if values:
+                ordered = sorted(values)
+                timing[key].update(median=statistics.median(values),
+                                   p95=ordered[math.ceil(.95 * len(values)) - 1],
+                                   p99=ordered[math.ceil(.99 * len(values)) - 1])
+
+    return {"runtime_ms": timing, "backend": backend, "scene": workload or grid or "default",
             "native_state_calls": summary(calls) if calls else None,
             "worker_passes": workers[0] if workers else None,
             "recording_ms": summary(recording), "submission_ms": summary(submission),

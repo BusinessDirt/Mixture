@@ -2,6 +2,8 @@
 
 #include "Mixture/Core/Base.hpp"
 #include "Mixture/Assets/IAsset.hpp"
+#include <expected>
+#include <string>
 
 namespace Mixture
 {
@@ -54,6 +56,13 @@ namespace Mixture
 		 * @brief Checks if a metadata file exists for the given asset.
 		 */
 		static bool HasMetadata(const std::filesystem::path& assetPath);
+
+		/** Move a typed project file and sidecar together. An empty destination
+		 * moves the pair into the project's recovery folder. Both metadata paths
+		 * are relative to the type folder. The caller updates the catalog on success.
+		 */
+		static auto MovePair(const std::filesystem::path& root, const AssetMetadata& current,
+							 const std::filesystem::path& destination) -> std::expected<void, std::string>;
 
 	private:
 		static std::filesystem::path GetMetadataPath(const std::filesystem::path& assetPath);

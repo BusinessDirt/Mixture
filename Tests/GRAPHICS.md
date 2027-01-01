@@ -285,3 +285,26 @@ The extra activation call precedes the second layout transition.
 `VulkanGraphicsTests.PlacedImagesRetireAsOneRegion` checks pinning and slot
 isolation. The Metal `MetalFrameTests.Unsupported` case requires distinct
 images and identical green pixels with either setting.
+
+### Windows indexed draw diagnostic
+
+Install Graphics Tools and use an interactive Windows desktop. Set `MIXTURE_D3D12_TEST=warp` or `hardware` and run the Release Tests executable from the repository root with `--gtest_filter=D3D12GraphicsTests.*`. BootstrapResize checks the imported GLB center pixel, pipeline replacement with a frame in flight, invalid replacement, minimize and resize, and debug errors. Record the adapter and XML separately for each mode. Unset the variable after the check.
+
+### Directional shadow prototype
+
+Run from the checkout with the Release binary and a Metal device.
+
+```sh
+for n in 1 2 3; do
+  MTL_DEBUG_LAYER=1 bin/Release-macosx-AARCH64/Tests/Tests --gtest_filter=MetalReferenceTests.DirectionalShadowFallbackAndMotion --gtest_output=xml:/tmp/mask$n.xml
+done
+```
+
+The prototype uses a 1280×720 orthographic receiver at z=1 with the playable GLB at z=0. Raster coverage and any-hit visibility must agree at every pixel before and after translating the instance. Offscreen submission waits for completion. Each trial discards four warmups then reports the upper median of 20 GPU command durations with alternating translations. The timing excludes CPU readback and initial pipeline and triangle structure creation. The ray path rebuilds its instance structure per submission.
+
+| Apple M2, macOS 26.5, Release | Trial 1 ms | Trial 2 ms | Trial 3 ms | Path resource bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Raster | 0.087500 | 0.086875 | 0.087625 | 983088 |
+| Metal ray tracing | 1.095375 | 1.097500 | 1.096125 | 993136 |
+
+Bytes sum the allocated sizes of geometry, mask and applicable acceleration, instance and scratch resources. They exclude pipeline state and driver overhead. The mask retains ray resources when toggled back to raster. This measures a single triangle, not a scene-wide performance estimate.

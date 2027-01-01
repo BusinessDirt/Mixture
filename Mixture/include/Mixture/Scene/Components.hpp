@@ -17,6 +17,7 @@
 
 #include "Mixture/Render/Material.hpp"
 #include <string>
+#include <map>
 
 namespace Mixture
 {
@@ -98,6 +99,11 @@ namespace Mixture
 	{
 		Ref<Material> MaterialAsset;
 		std::string MeshPath = "";
+		/** Persistent identities take precedence over the legacy path and inline material. */
+		UUID MeshID = 0;
+		UUID MaterialID = 0;
+		UUID TriggerClip = 0, ScriptID = 0;
+		std::map<std::string, float> ScriptParameters;
 		bool Enabled = true;
 
 		MeshRendererComponent()

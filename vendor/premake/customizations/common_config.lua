@@ -87,7 +87,7 @@ function application_dist_settings()
 end
 
 function windows_settings()
-    links { "%{Library.vulkan}", "Psapi" }
+    links { "%{Library.vulkan}", "Psapi", "d3d12", "dxgi", "dxguid" }
     buildoptions { "/utf-8" }
 end
 
@@ -129,4 +129,10 @@ function xcode_settings()
         "ln -sf \"" .. rootdir .. "/Assets\" \"%{cfg.targetdir}/Assets\""
     }
 
+end
+
+function script_host()
+    prebuildcommands {
+        'dotnet build "%{wks.location}/Managed/ScriptHost.csproj" -c Release -o "%{cfg.targetdir}/Managed" --nologo'
+    }
 end

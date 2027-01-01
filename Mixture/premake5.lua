@@ -19,6 +19,8 @@ project "Mixture"
     }
 
     externalincludedirs {
+        "../vendor/cgltf",
+        "../vendor/miniaudio",
         "../Opal/include",
 
         "%{IncludeDir.spdlog}",
@@ -33,6 +35,9 @@ project "Mixture"
 
     targetdir ("%{wks.location}/bin/" .. outputdir .. "/%{prj.name}")
     objdir ("%{wks.location}/bin-int/" .. outputdir .. "/%{prj.name}")
+
+    filter "system:not windows"
+        removefiles { "src/Platform/D3D12/**" }
 
     filter "system:not macosx"
         removefiles { "src/Platform/Metal/**" }

@@ -1,9 +1,13 @@
+#include "Panels/ShaderEditorPanel.hpp"
 #include "UILayer.hpp"
+#include "Panels/ScriptEditorPanel.hpp"
+#include "SceneCommands.hpp"
 #include "Mixture/Render/ImGui/Context.hpp"
 #include "Panels/ViewportPanel.hpp"
 #include "Panels/SceneHierarchyPanel.hpp"
 #include "Panels/InspectorPanel.hpp"
 #include "Panels/ContentBrowserPanel.hpp"
+#include "Mixture/Assets/AssetFileResolver.hpp"
 #include "Panels/ConsolePanel.hpp"
 #include "Panels/StatsPanel.hpp"
 
@@ -22,8 +26,10 @@ namespace Mixture
 			RegisterPanel<InspectorPanel>(m_Context);
 			RegisterPanel<ViewportPanel>([this](uint32_t w, uint32_t h)
 										 { return PrepareViewport(w, h); });
-			RegisterPanel<ContentBrowserPanel>();
+			RegisterPanel<ContentBrowserPanel>(IAssetFileResolver::DefaultRoot(), m_Context);
 			RegisterPanel<ConsolePanel>();
+			RegisterPanel<ShaderEditorPanel>();
+			RegisterPanel<ScriptEditorPanel>();
 			RegisterPanel<StatsPanel>(Application::Get().GetRenderStats());
 		}
 
@@ -37,8 +43,34 @@ namespace Mixture
 		}
 	}
 
+	void UILayer::OnFixedUpdate(float dt, const TickInput&)
+	{
+		if (!m_Play.Active() || m_TogglePlay)
+			return;
+		if (!m_PlayTest)
+		{
+			m_Play.Tick(dt, m_ReadActions ? m_ReadActions() : ActionState{});
+			return;
+		}
+		if (!m_Play.Ready())
+			return;
+		m_Injected.Sample({0, true, 1, 0, m_TestTicks < 3}, false);
+		if (m_Play.Tick(dt, m_Injected.ConsumeTick()))
+			++m_Triggers;
+		if (++m_TestTicks == 12)
+		{
+			const float x = m_Context->GetScene()->GetEntityByUUID(202).GetComponent<TransformComponent>().Position.x;
+			if (std::abs(x - .45f) > .0001f || m_Triggers != 1)
+				throw std::runtime_error("Movement or mixed click mismatch");
+			m_TestTicks = 0;
+			m_Triggers = 0;
+			m_TogglePlay = true;
+		}
+	}
+
 	void UILayer::OnDetach()
 	{
+		m_Play.Stop();
 		OPAL_INFO("Client", "UILayer::OnDetach()");
 		for (auto& panel : m_Panels)
 		{
@@ -115,62 +147,62 @@ namespace Mixture
 		}
 	}
 
-    void* UILayer::PrepareViewport(uint32_t width, uint32_t height)
-    {
-        auto& app = Application::Get();
-        auto& context = app.GetContext();
-        const auto slot = context.CompletedFrameSlot();
-        if (!slot)
-            return nullptr;
+	void* UILayer::PrepareViewport(uint32_t width, uint32_t height)
+	{
+		auto& app = Application::Get();
+		auto& context = app.GetContext();
+		const auto slot = context.CompletedFrameSlot();
+		if (!slot)
+			return nullptr;
 
-        width = std::max(width, 1u);
-        height = std::max(height, 1u);
-        auto& target = m_ViewportTargets[*slot];
-        if (!target.Texture || target.Texture->GetWidth() != width || target.Texture->GetHeight() != height)
-        {
-            RHI::TextureDesc desc;
-            desc.Width = width;
-            desc.Height = height;
-            desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
-            desc.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::Sampled;
-            desc.DebugName = "ViewportTexture";
+		width = std::max(width, 1u);
+		height = std::max(height, 1u);
+		auto& target = m_ViewportTargets[*slot];
+		if (!target.Texture || target.Texture->GetWidth() != width || target.Texture->GetHeight() != height)
+		{
+			RHI::TextureDesc desc;
+			desc.Width = width;
+			desc.Height = height;
+			desc.PixelFormat = RHI::Format::R8G8B8A8_UNORM;
+			desc.Usage = RHI::TextureUsage::ColorAttachment | RHI::TextureUsage::Sampled;
+			desc.DebugName = "ViewportTexture";
 
-            // Acquire already waited for this slot, including its previous ImGui read.
-            auto texture = context.GetDevice().CreateTexture(desc);
-            if (target.TextureID)
-                app.GetImGuiContext()->RemoveTextureID(target.TextureID);
-            target = {std::move(texture), nullptr};
-        }
-        if (target.Texture && !target.TextureID)
-            target.TextureID = app.GetImGuiContext()->GetTextureID(target.Texture.get());
-        return target.TextureID;
-    }
+			// Acquire already waited for this slot, including its previous ImGui read.
+			auto texture = context.GetDevice().CreateTexture(desc);
+			if (target.TextureID)
+				app.GetImGuiContext()->RemoveTextureID(target.TextureID);
+			target = {std::move(texture), nullptr};
+		}
+		if (target.Texture && !target.TextureID)
+			target.TextureID = app.GetImGuiContext()->GetTextureID(target.Texture.get());
+		return target.TextureID;
+	}
 
-    void UILayer::ReleaseViewport()
-    {
-        if (!m_ViewportTargets.empty())
-        {
-            auto& app = Application::Get();
-            app.GetContext().GetDevice().WaitForIdle();
-            for (const auto& [slot, target] : m_ViewportTargets)
-                if (target.TextureID)
-                    app.GetImGuiContext()->RemoveTextureID(target.TextureID);
-            m_ViewportTargets.clear();
-        }
-        m_CurrentViewportTarget = {};
-    }
+	void UILayer::ReleaseViewport()
+	{
+		if (!m_ViewportTargets.empty())
+		{
+			auto& app = Application::Get();
+			app.GetContext().GetDevice().WaitForIdle();
+			for (const auto& [slot, target] : m_ViewportTargets)
+				if (target.TextureID)
+					app.GetImGuiContext()->RemoveTextureID(target.TextureID);
+			m_ViewportTargets.clear();
+		}
+		m_CurrentViewportTarget = {};
+	}
 
 	void UILayer::OnPreRender(RenderGraph& graph)
 	{
 		auto viewportPanel = GetPanel<ViewportPanel>();
 		if (viewportPanel && viewportPanel->IsOpen())
 		{
-            const auto slot = Application::Get().GetContext().CompletedFrameSlot();
-            const auto target = slot ? m_ViewportTargets.find(*slot) : m_ViewportTargets.end();
-            if (target != m_ViewportTargets.end() && target->second.TextureID)
-            {
-                m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", target->second.Texture,
-                                                               RHI::ExternalState::HostReady());
+			const auto slot = Application::Get().GetContext().CompletedFrameSlot();
+			const auto target = slot ? m_ViewportTargets.find(*slot) : m_ViewportTargets.end();
+			if (target != m_ViewportTargets.end() && target->second.TextureID)
+			{
+				m_CurrentViewportTarget = graph.ImportResource("ViewportTarget", target->second.Texture,
+															   RHI::ExternalState::HostReady());
 				graph.AddAlias("Backbuffer", "ViewportTarget");
 				return;
 			}
@@ -277,8 +309,31 @@ namespace Mixture
 		// Render main menu bar
 		if (ImGui::BeginMenuBar())
 		{
+			if (ImGui::MenuItem(m_Play.Active() ? "Stop" : "Play"))
+				m_TogglePlay = true;
 			if (ImGui::BeginMenu("File"))
 			{
+				ImGui::BeginDisabled(m_Play.Active() || m_TogglePlay);
+				ImGui::MenuItem("Trust project scripts for next Play", nullptr, &m_Trusted);
+				const bool save = ImGui::MenuItem("Save Main.mxscene");
+				const bool open = ImGui::MenuItem("Open Main.mxscene");
+				ImGui::EndDisabled();
+				if (save || open)
+					m_Context->Defer([save](EditorContext& editor)
+									 {
+                        try
+                        {
+                            const auto root=IAssetFileResolver::DefaultRoot();
+                            if (save)
+                                SaveProjectScene(editor,root);
+                            else
+                                OpenProjectScene(editor,root);
+                            OPAL_INFO("Scene","{} Main.mxscene",save?"Saved":"Opened");
+                        }
+                        catch (const std::exception& error)
+                        {
+                            OPAL_ERROR("Scene","{}",error.what());
+                        } });
 				if (ImGui::MenuItem("Exit"))
 				{
 					Application::Get().Close();

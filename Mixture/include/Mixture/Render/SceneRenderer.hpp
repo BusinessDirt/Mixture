@@ -38,8 +38,12 @@ namespace Mixture
 	{
 		glm::mat4 Model;
 		MaterialData Surface;
-        RHI::MaterialSnapshot AlbedoMaps{};
-        MaterialBindings Bindings{};
+		RHI::MaterialSnapshot AlbedoMaps{};
+		MaterialBindings Bindings{};
+		// A frozen draw pins its published allocation through graph declaration.
+		Ref<RHI::IBuffer> Vertices, Indices;
+		uint32_t IndexCount = 0;
+		uint32_t AuthoredFields = 0;
 	};
 
 	/** A frame-local snapshot. Recording never traverses or retains the ECS world. */
@@ -51,9 +55,9 @@ namespace Mixture
 
 		static SceneView Extract(Scene& scene, float aspect);
 
-    private:
-        friend class Scene;
-        static SceneView Interpolate(Scene& scene, float aspect, float alpha);
+	private:
+		friend class Scene;
+		static SceneView Interpolate(Scene& scene, float aspect, float alpha);
 	};
 
 	class SceneRenderer
@@ -61,7 +65,7 @@ namespace Mixture
 	public:
 		explicit SceneRenderer(RHI::IGraphicsDevice& device) : m_Device(device) {}
 
-        /** Retain unconsumed offscreen passes only when explicitly requested by the caller. */
+		/** Retain unconsumed offscreen passes only when explicitly requested by the caller. */
 		bool AddPass(RenderGraph& graph, RGResourceHandle output, const SceneView& view,
 					 const Ref<RHI::IBuffer>& vertices, uint32_t count, uint32_t frameIndex, bool keepAlive = false);
 

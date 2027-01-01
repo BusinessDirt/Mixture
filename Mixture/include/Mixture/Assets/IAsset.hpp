@@ -12,16 +12,22 @@
 namespace Mixture
 {
 	/**
-	 * @brief Enum representing supported asset types.
+	 * @brief Stable numeric type IDs persisted in .meta sidecars.
+	 *
+	 * Append new IDs immediately before Count. Keep IDs contiguous because
+	 * discovery visits every value between None and Count. Neither sentinel
+	 * is a valid persisted type. Never reuse or renumber an existing ID.
 	 */
 	enum class AssetType : uint8_t
 	{
 		None = 0,
-		Texture,
-		Mesh,
-		Shader,
-		Material,
-		Scene,
+		Texture = 1,
+		Mesh = 2,
+		Shader = 3,
+		Material = 4,
+		Scene = 5,
+		AudioClip = 6,
+		Script = 7,
 		Count // Helper for array sizing
 	};
 
@@ -135,6 +141,10 @@ namespace Mixture
 				return "Material";
 			case AssetType::Scene:
 				return "Scene";
+			case AssetType::AudioClip:
+				return "AudioClip";
+			case AssetType::Script:
+				return "Script";
 			case AssetType::Count:
 				return "Count";
 			}

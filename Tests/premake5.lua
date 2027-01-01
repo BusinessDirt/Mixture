@@ -2,6 +2,7 @@ project "Tests"
     kind "ConsoleApp"
     common_language_spec()
     common_target()
+    script_host()
     common_directories()
     includedirs { "../Opal/include", "../Mixture/include" }
 
@@ -31,8 +32,10 @@ project "Tests"
     filter "system:linux"
         linux_settings()
 
-    filter "action:xcode4"
+    filter "system:macosx"
         externalincludedirs { "%{IncludeDir.metal}" }
+
+    filter "action:xcode4"
         xcode_settings()
 
     filter {}
