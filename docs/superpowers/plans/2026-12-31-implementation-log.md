@@ -231,3 +231,7 @@ codex/playable-dxil-stages. ReflectsIndexedDrawStages initially had no per-stage
 ### D3D12 indexed diagnostic
 
 codex/playable-d3d12-indexed. Windows fixture failed compilation before SetMesh and PresentMesh existed. Immutable vertex and index upload, reflected tint constants, PSO replacement, per-slot retention and center readback extend the diagnostic. Both Windows objects and Windows-targeted clang-tidy passed with the Zig headers. clang-format passed. First macOS run timed out in the C# snapshot test after 225 seconds. Five isolated repetitions passed and the full rerun passed 323 native and 52 Python tests with Editor built. Cause of that timeout remains unconfirmed. Windows graphics execution, ImGui and general RHI integration remain open.
+
+### Metal directional shadows
+
+codex/playable-metal-shadows. DirectionalShadowFallbackAndMotion failed before the prototype existed. The Metal mask now caches a triangle acceleration structure, rebuilds a translated instance structure and falls back to indexed rasterization when disabled or unsupported. A separate opt-in prototype keeps general editor capabilities unchanged. Three validation trials and pixel comparison results are in Tests/GRAPHICS.md. Repeated Premake xcode4 and compdb generation, clang-format and clang-tidy on changed files, 324 native passes with zero skips, 52 Python passes and Release Editor built. No other device claimed.

@@ -7,6 +7,7 @@
 #include "Platform/Metal/Context.hpp"
 #include "Platform/Metal/Command/CommandList.hpp"
 #include "Platform/Metal/Device.hpp"
+#include "Platform/Metal/ShadowMask.hpp"
 #include "Platform/Metal/Resources/Texture.hpp"
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -19,6 +20,49 @@
 
 namespace Mixture::Tests
 {
+	TEST(MetalReferenceTests, DirectionalShadowFallbackAndMotion)
+	{
+		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+		auto probe = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+		if (!probe)
+			GTEST_SKIP() << "Metal unavailable";
+		Metal::Context context(ApplicationDescription{}, nullptr);
+		auto& device = context.GetMetalDevice();
+		std::ifstream file("Tests/Fixtures/Playable/triangle.glb", std::ios::binary);
+		std::vector<char> data(std::istreambuf_iterator<char>{file}, {});
+		auto mesh = ImportGlb(std::as_bytes(std::span(data)), {71, AssetType::Mesh, "triangle.glb"});
+		ASSERT_TRUE(mesh);
+		constexpr uint32_t width = 1280, height = 720;
+		Metal::ShadowMask mask(device, **mesh, width, height);
+		auto raster = mask.Render(0, false);
+		EXPECT_FALSE(raster.Traced);
+		EXPECT_EQ(raster.Pixels[width * height / 2 + width / 2], 255);
+		EXPECT_EQ(raster.Pixels[0], 0);
+		auto ray = mask.Render(0, true);
+		EXPECT_EQ(ray.Traced, probe->supportsRaytracing());
+		EXPECT_EQ(ray.Pixels, raster.Pixels);
+		auto moved = mask.Render(.65f, true);
+		EXPECT_EQ(moved.Pixels[width * height / 2 + width / 2], 0);
+		EXPECT_EQ(moved.Pixels, mask.Render(.65f, false).Pixels);
+		EXPECT_NE(moved.Pixels, raster.Pixels);
+		if (!ray.Traced)
+			return;
+		for (bool trace : {false, true})
+		{
+			std::vector<double> samples;
+			for (int i = 0; i < 24; ++i)
+			{
+				auto frame = mask.Render(i % 2 ? .25f : 0.f, trace);
+				if (i >= 4)
+					samples.push_back(frame.GpuMs);
+			}
+			std::ranges::sort(samples);
+			RecordProperty(trace ? "RayGpuMedianMs" : "RasterGpuMedianMs", std::to_string(samples[samples.size() / 2]));
+		}
+		RecordProperty("RasterBytes", std::to_string(raster.Bytes));
+		RecordProperty("RayBytes", std::to_string(ray.Bytes));
+	}
+
 	TEST(MetalReferenceTests, PlayableUVAndDepth)
 	{
 		auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
