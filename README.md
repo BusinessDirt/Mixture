@@ -12,6 +12,8 @@
 
 ## ✨ Key Features
 
+[Build and replay the playable editor fixture](Tests/PLAYABLE.md) to check mesh import, material assignment, scene persistence, controller movement and audio.
+
 ### 🎨 Rendering Core
 - **Vulkan Backend** – Modern bindless design (in progress) with dynamic state management.
 - **Render Graph Architecture** – Automatic resource lifetime analysis, dependency sorting, and barrier injection.
