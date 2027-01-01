@@ -117,3 +117,56 @@ codex/playable-metal-probe. R1 Metal. Corrected a preprocessor guard and the exp
 ## d3d12-bootstrap
 
 codex/playable-d3d12-bootstrap. R2 partial. Windows-only hardware or WARP diagnostic with debug queue, bounded waits, per-buffer allocators and flip presentation. Does not advertise a usable D3D12 editor or replace the unsupported factory. Zig 0.14.1 c++ -target x86_64-windows-gnu -std=c++23 -IMixture/include -isystem vendor/googletest/googletest/include -c on Bootstrap.cpp and D3D12GraphicsTests.cpp succeeded. Windows-target clang-tidy with Zig libc++ and MinGW headers passed. Release builds, 317 native XML including UnsupportedPlatform, 52 Python, reopen, format and macOS tidy passed. Native Windows MSVC link, debug layer, actual readback, resize and live-object evidence pending. R3–R5 gated by platform checks.
+
+## Integration review and current status
+
+The original [audit matrix](2026-12-31-roadmap.md) describes the starting revision. Branch codex/playable-review at 1e7c915 addresses two review findings. ParameterKeysCountAgainstResidentBudget failed before the fix with 404 reported bytes against a minimum of 3476. It now rejects admission below the lower bound and publishes with 64 KiB. TrashRetiresOldPinAndRestorationReadsFreshBytes originally returned the deleted pin after restoration. The application thread now processes watcher deletions, retires the previous allocation and preserves same-ID moves. An existing consumer retains its own pin. Both regressions passed.
+
+| Area | Implementation evidence | Remaining acceptance |
+| --- | --- | --- |
+| 0, 1 and source backlog | [Baseline audit](2026-12-31-roadmap.md), compiler database c468383 | Windows and Linux builds and XML on this revision |
+| 2 A1–A4, B1–B2 | 0d34274 through 5292ec1, 1e7c915. Fresh process, typed references and paired moves | Manual authoring, injected second rename failure, backend coverage |
+| Runtime phases 1 and 2 | 2ec5142, e331c24. Multi-queue rejection, Metal and MoltenVK transfer and compute tests | Physical family transfers, complete pixel and memory comparison |
+| S1–S3 | 26c5386, cb4790a, 0571fc7. Reversal, explicit fallback and standalone cooked replacements | GPU pressure, cold and warm distributions, partial residency beyond explicit cooked levels |
+| 3 Controllers, Sound, Play | 1b4aaa3, 8fdb882, 8b3fc32. Three sessions with offline click and simulated input | Physical controller, focus, unplug, speaker, stop during playback |
+| 4 Developer tools | 4fd06c1, 8a15280, e896e35. Shader diagnostics, isolated script execution, repair and scene persistence | Manual editor interactions, debugger and non-macOS validation |
+| 5 R1 | 24545db, b2732d5, 848dabf. Metal reference, Vulkan limits | Native discrete GPU reference and raster shadow comparison |
+| 5 R2 | b113bf9. Diagnostic source and Windows x64 cross-compile | Native MSVC, debug layer, WARP and hardware. General RHI integration remains open |
+| 5 R3–R5 | No implementation claimed | D3D12 rendering and ImGui, ray shadow prototype and per-family ports after prerequisites |
+| Docs | [Manual walkthrough](../../../Tests/PLAYABLE.md), capture manifest, runtime decisions | Record any native follow-up against its precise SHA |
+
+### Local gate
+
+Apple M2, macOS 26.5 build 25F71, Xcode 26.0 build 17A5305k, SDK 26.0. The final code batch passed both Release builds, 319 native tests with all 319 XML records completed and 52 Python tests. Normal and recovery watcher smoke and the three-session play run passed. actionlint 1.7.12 passed. All 74 modified first-party C-family files passed clang-format. clang-tidy processed 42 macOS translation units from the compilation database and repeated the modified units after review. The local .clang-tidy configuration remains untracked as found. Windows-specific diagnostic sources also used the MinGW cross target with Zig 0.14.1 libc++ headers. No global check suppressions added.
+
+Commands use the local SDK paths and the GRAPHICS.md fixture setup so a missing shader cannot silently count as a hardware pass.
+
+```sh
+export VULKAN_SDK="$HOME/VulkanSDK/1.4.335.0/macOS"
+export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/bin:$VULKAN_SDK/bin:$PATH"
+export VK_ICD_FILENAMES="$VULKAN_SDK/share/vulkan/icd.d/MoltenVK_icd.json"
+export VK_LAYER_PATH="$VULKAN_SDK/share/vulkan/explicit_layer.d"
+vendor/premake/bin/premake5 xcode4
+vendor/premake/bin/premake5 compdb
+python3 -m unittest discover -s Scripts/python/tests -v
+actionlint .github/workflows/build.yml
+python3 Scripts/python/BuildNative.py Tests
+sed -n '/^fixtures=$(mktemp -d)/,/^  python3 Scripts\/python\/RunTests.py/p' Tests/GRAPHICS.md | bash -e
+python3 Scripts/python/BuildNative.py Editor
+EDITOR=bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor
+python3 Scripts/python/SmokePlayable.py --editor "$EDITOR" --scenario play
+git diff --name-only de6b7c7 HEAD | grep -E '^(Editor|Mixture|Tests)/.*\.(cpp|hpp|mm|h)$' | xargs clang-format --dry-run --Werror
+git diff --name-only de6b7c7 HEAD | grep -E '^(Editor|Mixture|Tests)/.*\.(cpp|mm)$' | grep -v 'Platform/D3D12' | xargs -P 3 -n 4 clang-tidy -p build
+```
+
+### Remaining native cells
+
+| Environment | Required checks still open |
+| --- | --- |
+| ubuntu-24.04, Build on ubuntu-latest | GCC Release Tests XML, Editor build, Vulkan validation on native GPU and discrete transfer family |
+| windows-2022, Build on windows-latest | MSVC Release Tests XML, Editor build, native Vulkan, interactive WARP debug and physical D3D12 debug as separate runs |
+| macos-15, Build on macos-latest | Hosted Release Tests XML and Editor build. Local Apple M2 results cover one host only |
+| Physical input and sound | Gamepad models, focus capture, disconnect and reconnect, real audio output and shutdown |
+| Advanced GPU | Per-backend repeated reference, successful D3D12 fixture parity, hardware ray support and forced fallback. No ray capability enabled |
+
+Opening the PR requests quick checks and native tests. Editor builds and hardware checks require separate evidence. No manual CI dispatch or direct master push.

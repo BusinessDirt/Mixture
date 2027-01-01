@@ -186,6 +186,9 @@ namespace Mixture
 
 		/** @brief Cancels a queued or active asset load. */
 		bool CancelLoad(UUID id);
+		/** Application thread only. Forget a deleted catalog entry and retire its allocation.
+		 * Delayed events for a previous path cannot invalidate a moved asset. */
+		void ForgetDeleted(const AssetMetadata& expected);
 
 		/** Queue replacement of a known resident or loading asset. A rejected
 		 * request or incompatible candidate leaves the resident untouched. */
@@ -443,6 +446,7 @@ namespace Mixture
 		std::unordered_map<ReloadCallbackHandle, AssetReloadCallback> m_ReloadCallbacks;
 		ReloadCallbackHandle m_NextReloadCallbackHandle = 1;
 
+		std::unordered_map<UUID, AssetMetadata> m_Deleted;
 		Scope<FileSystemWatcher> m_FileWatcher;
 	};
 } // namespace Mixture

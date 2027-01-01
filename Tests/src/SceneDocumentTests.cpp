@@ -1,3 +1,4 @@
+#include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Scene/SceneDocument.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Entity.hpp"
@@ -50,5 +51,57 @@ namespace Mixture::Tests
 		auto scene = InstantiateScene(doc);
 		ASSERT_TRUE(scene);
 		EXPECT_FALSE((*scene)->GetEntityByUUID(1).HasParent());
+	}
+} // namespace Mixture::Tests
+
+namespace Mixture::Tests
+{
+	TEST(SceneDocumentTests, ParameterKeysCountAgainstResidentBudget)
+	{
+		SceneDocument document;
+		auto& record = document.Records.emplace_back();
+		record.HasRenderer = true;
+		record.ID = 77;
+		const size_t baseline = document.GetMemoryUsage();
+		for (int i = 0; i < 32; ++i)
+		{
+			auto key = std::to_string(i);
+			key.resize(64, 'x');
+			record.ScriptParameters.emplace(key, 1.f);
+		}
+		const size_t minimum = baseline + 32 * (64 + sizeof(decltype(record.ScriptParameters)::value_type));
+		EXPECT_GE(document.GetMemoryUsage(), minimum);
+		auto& assets = AssetManager::Get();
+		const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+
+		struct Cleanup
+		{
+			AssetManager& Manager;
+			std::filesystem::path Root;
+
+			~Cleanup()
+			{
+				Manager.Shutdown();
+				Manager.SetCacheSize(512 * 1024 * 1024);
+				std::error_code error;
+				std::filesystem::remove_all(Root, error);
+			}
+		} cleanup{assets, root};
+
+		assets.Init();
+		const auto path = root / "Scene/Main.mxscene";
+		std::filesystem::create_directories(path.parent_path());
+		SceneSerializer{}.Save(path, CreateRef<SceneDocument>(document));
+		ASSERT_TRUE(AssetSerializer::WriteMetadata({73, AssetType::Scene, path}));
+		assets.SetAssetRoot(root);
+		assets.SetCacheSize(minimum - 1);
+		auto small = assets.RequestAsset(73);
+		assets.WaitForIdle();
+		EXPECT_FALSE(assets.PinResident(73).Asset);
+		assets.SetCacheSize(65536);
+		auto large = assets.RequestAsset(73);
+		assets.WaitForIdle();
+		ASSERT_TRUE(assets.PinResident(73).Asset);
+		EXPECT_GE(assets.GetMemoryUsage().Resident, minimum);
 	}
 } // namespace Mixture::Tests

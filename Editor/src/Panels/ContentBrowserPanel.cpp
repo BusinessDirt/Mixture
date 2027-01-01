@@ -136,8 +136,13 @@ namespace Mixture
 			m_ImportMessage = moved.error();
 			return;
 		}
-		AssetManager::Get().CancelLoad(existing.ID);
-		registry.UnregisterAsset(existing.ID);
+		if (trash)
+			AssetManager::Get().ForgetDeleted(existing);
+		else
+		{
+			AssetManager::Get().CancelLoad(existing.ID);
+			registry.UnregisterAsset(existing.ID);
+		}
 		m_ImportMessage = "Moved to .Trash";
 		if (!trash)
 		{
