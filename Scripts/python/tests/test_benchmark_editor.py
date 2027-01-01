@@ -13,6 +13,18 @@ class BenchmarkTimestampTests(unittest.TestCase):
         self.assertEqual(peak_ram_mb([-1, 0]), 0)
         self.assertEqual(peak_ram_mb([48, -1, 56]), 56)
 
+    def test_runtime_samples_keep_missing_events_separate(self):
+        output = "MIX_BENCHMARK_V3 12\nMIX_FIRST_DRAW 10\nMIX_API Metal\n"
+        output += "MIX_FRAME 1 2 3 1 2 4 -1 0 5 6 7 8 9 10\n" * 600
+        row = "MIX_RUNTIME 1 2 3 4 5 -1 0 0 0 0\n"
+        with self.assertRaises(RuntimeError):
+            summarize(output + row)
+        metrics = summarize(output + row * 599 + row.replace("-1", "7"))["runtime_ms"]
+        self.assertEqual(metrics["event_to_present"]["count"], 1)
+        self.assertEqual(metrics["event_to_present"]["median"], 7)
+        self.assertEqual(metrics["acquire"]["p99"], 2)
+        self.assertEqual(summarize(output + row * 600)["runtime_ms"]["event_to_present"], {"count": 0})
+
     def test_workload_distributions(self):
         header = "MIX_BENCHMARK_V3 12\nMIX_FIRST_DRAW 10\nMIX_API Metal\n"
         for scene, draws, passes in (("small", 1, 1), ("single-pass", 4096, 1), ("many-pass", 4096, 64)):
