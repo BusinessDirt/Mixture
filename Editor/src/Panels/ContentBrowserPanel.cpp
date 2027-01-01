@@ -246,7 +246,7 @@ namespace Mixture
 				}
 			}
 			if (!row.Folder && row.Error.empty() && row.Metadata.ID.IsValid() &&
-				(row.Metadata.Type == AssetType::Mesh || row.Metadata.Type == AssetType::Material) && ImGui::BeginDragDropSource())
+				(row.Metadata.Type == AssetType::Mesh || row.Metadata.Type == AssetType::Material || row.Metadata.Type == AssetType::AudioClip) && ImGui::BeginDragDropSource())
 			{
 				const AssetDrag payload{row.Metadata.ID, row.Metadata.Type};
 				ImGui::SetDragDropPayload("MIXTURE_ASSET", &payload, sizeof(payload));
@@ -303,7 +303,7 @@ namespace Mixture
 			if (m_Context && m_Context->GetScene())
 				m_Context->GetScene()->Each([&](const MeshRendererComponent& mesh)
 											{
-                    if (mesh.MeshID==m_Target.ID || mesh.MaterialID==m_Target.ID)
+                    if (mesh.MeshID==m_Target.ID || mesh.MaterialID==m_Target.ID || mesh.TriggerClip==m_Target.ID)
                         ++references; });
 			ImGui::Text("Move %s and its sidecar to .Trash?", m_Target.FilePath.string().c_str());
 			ImGui::Text("Current scene references: %u. Other files may also reference this asset.", references);

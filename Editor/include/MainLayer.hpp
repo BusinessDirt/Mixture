@@ -52,6 +52,11 @@ namespace Mixture
 
 		void OnEvent(Event& event) override;
 
+		ActionState CurrentActions() const
+		{
+			return m_CurrentActions;
+		}
+
 		void OnFrameBoundary() override;
 		void OnFixedUpdate(float dt, const TickInput&) override;
 		void OnUpdate(float dt) override;
@@ -65,6 +70,7 @@ namespace Mixture
 
 	private:
 		Actions m_Actions;
+		ActionState m_CurrentActions;
 		BenchmarkWorkload m_Workload;
 		bool m_SmokeTest = false;
 		bool m_SmokeTestFinished = false;

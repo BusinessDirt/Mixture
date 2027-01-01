@@ -16,7 +16,7 @@ namespace Mixture
 	/** CPU-only snapshot. No entity handles, device objects or references to the originating world. */
 	struct SceneRecord
 	{
-		UUID ID = 0, Parent = 0, Mesh = 0, MaterialID = 0;
+		UUID ID = 0, Parent = 0, Mesh = 0, MaterialID = 0, TriggerClip = 0;
 		TagComponent Tag;
 		TransformComponent Transform;
 		bool HasRenderer = false, Enabled = true;
@@ -54,7 +54,7 @@ namespace Mixture
 	auto CaptureScene(Scene& scene) -> Ref<SceneDocument>;
 	auto InstantiateScene(const SceneDocument& document) -> std::expected<Ref<Scene>, std::string>;
 
-	/** Binary little-endian Scene 1. Worker-safe decode. Save uses same-directory replacement. */
+	/** Binary little-endian Scene 2 with Scene 1 read support. Worker-safe decode. Save uses same-directory replacement. */
 	class SceneSerializer final : public AssetSerializer
 	{
 	public:

@@ -65,3 +65,7 @@ codex/playable-controllers. Actions.hpp absent at baseline. Poll mapped GLFW dev
 ## sound
 
 codex/playable-sound. Mixer.hpp absent at baseline. Add AudioClip ID 6 and generated click 103. PCM16 mono or stereo at 48 kHz only, 2 MiB maximum. Sixteen atomic voice slots bound producer work and avoid callback locks and reference destruction. Pinned miniaudio 0.11.23 under MIT No Attribution with upstream hash and preserved vendor whitespace. Release builds, 302 native XML cases, 50 Python, reopen, format and clang-tidy passed. Exact offline samples, end, stop, loop, capacity and stale handle covered. Audible device, platform-specific teardown and non-macOS builds pending.
+
+## play
+
+codex/playable-play. Scene 2 reads version 1 and stores the trigger clip UUID. Assign exactly one active mesh a clip. Play clones the world and swaps contexts at frame boundaries. Stop joins audio and restores selection and undo. Release builds, 303 XML cases, 50 Python, format, clang-tidy, normal and recovery smoke passed. Ran python3 Scripts/python/SmokePlayable.py --editor bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --scenario play. Three sessions after reopen and paired moves each advanced 0.2 units in 12 ticks with one nonzero offline click. Original position, scene bytes and UUIDs unchanged. Physical controller and audible device remain open. No milestone checkbox advanced.

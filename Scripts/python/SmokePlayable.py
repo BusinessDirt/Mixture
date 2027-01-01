@@ -12,7 +12,7 @@ import tempfile
 from PlayableFixture import TRIANGLE, stage_assets
 
 
-def reopen(editor: Path) -> None:
+def reopen(editor: Path, scenario: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         assets = root / "Assets"
@@ -33,6 +33,9 @@ def reopen(editor: Path) -> None:
                     or "Editor smoke test passed" not in output or "Playable indexed material" not in output):
                 print(output)
                 raise RuntimeError(f"{mode} failed with exit code {result.returncode}")
+            if mode == "play" and re.findall(r"Play session restored (\d+)", output) != ["1", "2", "3"]:
+                print(output)
+                raise RuntimeError("Three play sessions did not complete")
             return match[1]
 
         identity = run("save")
@@ -44,7 +47,7 @@ def reopen(editor: Path) -> None:
             target.parent.mkdir()
             source.rename(target)
             Path(str(source) + ".meta").rename(str(target) + ".meta")
-        if run("open") != identity or scene.read_bytes() != before:
+        if run("play" if scenario == "play" else "open") != identity or scene.read_bytes() != before:
             raise RuntimeError("Scene or referenced mesh changed during reopen")
         print("Scene reopened with original mesh and material IDs")
 
@@ -52,5 +55,6 @@ def reopen(editor: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", type=Path, required=True)
-    parser.add_argument("--scenario", choices=["reopen"], default="reopen")
-    reopen(parser.parse_args().editor)
+    parser.add_argument("--scenario", choices=["reopen", "play"], default="reopen")
+    args = parser.parse_args()
+    reopen(args.editor, args.scenario)

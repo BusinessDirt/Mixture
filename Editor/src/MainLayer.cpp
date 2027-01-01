@@ -212,7 +212,7 @@ namespace Mixture
 
 	void MainLayer::OnFixedUpdate(float dt, const TickInput&)
 	{
-		m_Actions.ConsumeTick();
+		m_CurrentActions = m_Actions.ConsumeTick();
 		if (m_Scene)
 			m_Scene->OnUpdate(dt);
 	}

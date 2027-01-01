@@ -168,10 +168,10 @@ namespace Mixture
 
 			void Document(SceneDocument& document)
 			{
-				uint32_t magic = 0x4353584d, version = 1;
+				uint32_t magic = 0x4353584d, version = 2;
 				Number(magic);
 				Number(version);
-				if (magic != 0x4353584d || version != 1)
+				if (magic != 0x4353584d || (version != 1 && version != 2))
 					throw std::invalid_argument("Unknown scene format");
 				Text(document.Name);
 				if (document.Records.size() > MaxRecords)
@@ -183,7 +183,11 @@ namespace Mixture
 				if (!m_Output)
 					document.Records.resize(count);
 				for (auto& record : document.Records)
+				{
 					Record(record);
+					if (version >= 2)
+						Identity(record.TriggerClip);
+				}
 				if (!m_Input.empty())
 					throw std::invalid_argument("Trailing scene data");
 			}
@@ -245,6 +249,7 @@ namespace Mixture
 						throw std::invalid_argument("Unresolved mesh path: " + mesh->MeshPath);
 				}
 				r.MaterialID = mesh->MaterialID;
+				r.TriggerClip = mesh->TriggerClip;
 				if (mesh->MaterialAsset)
 					r.Surface = static_cast<const Material&>(*mesh->MaterialAsset).GetData();
 			}
@@ -275,6 +280,7 @@ namespace Mixture
 					auto& mesh = entity.AddComponent<MeshRendererComponent>();
 					mesh.MeshID = r.Mesh;
 					mesh.MaterialID = r.MaterialID;
+					mesh.TriggerClip = r.TriggerClip;
 					mesh.Enabled = r.Enabled;
 					mesh.MaterialAsset->GetData() = r.Surface;
 					for (const auto& [id, type] : {std::pair{r.Mesh, AssetType::Mesh}, std::pair{r.MaterialID, AssetType::Material}})
