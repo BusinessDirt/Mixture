@@ -166,6 +166,7 @@ namespace Mixture
             };
             slot("Mesh",AssetType::Mesh,meshRenderer.MeshID);
             slot("Material",AssetType::Material,meshRenderer.MaterialID);
+slot("Trigger clip",AssetType::AudioClip,meshRenderer.TriggerClip);
             ImGui::BeginDisabled(meshRenderer.MeshID.IsValid());
             char pathBuf[256];
             memset(pathBuf, 0, sizeof(pathBuf));

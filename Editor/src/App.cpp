@@ -101,7 +101,7 @@ namespace Mixture
 		{
 			bool smokeTest = false, benchmark = false, stress = false;
 			bool grid = false, distinct = false;
-			bool saveFixture = false, openFixture = false;
+			bool saveFixture = false, openFixture = false, playFixture = false;
 			auto workload = BenchmarkWorkload::Small();
 			bool parallel = false;
 			for (int i = 1; i < appDescription.Args.Count; ++i)
@@ -109,6 +109,11 @@ namespace Mixture
 				const std::string_view arg(appDescription.Args[i]);
 				if (arg == "--playable-save")
 					saveFixture = true;
+				if (arg == "--playable-play")
+				{
+					playFixture = true;
+					openFixture = true;
+				}
 				if (arg == "--playable-open")
 					openFixture = true;
 				if (arg == "--smoke-test")
@@ -137,6 +142,9 @@ namespace Mixture
 			if (ui)
 				ui->SetSceneChanged([&scene](Ref<Scene> next)
 									{ scene.SetScene(std::move(next)); });
+			if (ui)
+				ui->ConfigurePlay([&scene]
+								  { return scene.CurrentActions(); }, smokeTest && playFixture);
 			if (ui && smokeTest && (saveFixture || openFixture))
 			{
 				ui->Context().Defer([saveFixture](EditorContext& editor)
@@ -159,7 +167,7 @@ namespace Mixture
                         child.AddComponent<MeshRendererComponent>();
                         child.GetComponent<TransformComponent>().Position.x=0.25f;
                         if (!editor.Assign(202,{mesh->ID,AssetType::Mesh}) || !editor.Assign(202,{72,AssetType::Material}) ||
-                            !editor.UndoAssignment() || !editor.RedoAssignment())
+                            !editor.Assign(202,{103,AssetType::AudioClip}) || !editor.UndoAssignment() || !editor.RedoAssignment())
                             throw std::runtime_error("Fixture assignment failed");
                         SaveProjectScene(editor,root);
                     }

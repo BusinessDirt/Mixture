@@ -101,6 +101,7 @@ namespace Mixture
 		/** Persistent identities take precedence over the legacy path and inline material. */
 		UUID MeshID = 0;
 		UUID MaterialID = 0;
+		UUID TriggerClip = 0;
 		bool Enabled = true;
 
 		MeshRendererComponent()

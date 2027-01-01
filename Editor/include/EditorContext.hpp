@@ -70,7 +70,7 @@ namespace Mixture
 		/** Owner-thread operation. Invalid, stale and mismatched drops leave history unchanged. */
 		bool Assign(UUID id, AssetDrag drag)
 		{
-			if (!m_Scene || (drag.Type != AssetType::Mesh && drag.Type != AssetType::Material) ||
+			if (!m_Scene || (drag.Type != AssetType::Mesh && drag.Type != AssetType::Material && drag.Type != AssetType::AudioClip) ||
 				!AssetRegistry::Get().Matches(drag.ID, drag.Type))
 				return false;
 			auto entity = m_Scene->GetEntityByUUID(id);
@@ -78,7 +78,8 @@ namespace Mixture
 			if (!renderer)
 				return false;
 			const bool mesh = drag.Type == AssetType::Mesh;
-			auto& slot = mesh ? renderer->MeshID : renderer->MaterialID;
+			auto& slot = mesh ? renderer->MeshID : drag.Type == AssetType::AudioClip ? renderer->TriggerClip
+																					 : renderer->MaterialID;
 			if (slot == drag.ID)
 				return false;
 			m_Undo.push_back({id, drag.Type, slot, drag.ID});
@@ -119,7 +120,8 @@ namespace Mixture
 				auto* renderer = entity.IsValid() ? entity.TryGetComponent<MeshRendererComponent>() : nullptr;
 				if (!renderer)
 					continue;
-				auto& slot = edit.Type == AssetType::Mesh ? renderer->MeshID : renderer->MaterialID;
+				auto& slot = edit.Type == AssetType::Mesh ? renderer->MeshID : edit.Type == AssetType::AudioClip ? renderer->TriggerClip
+																												 : renderer->MaterialID;
 				if (slot != (undo ? edit.After : edit.Before))
 					continue;
 				slot = undo ? edit.Before : edit.After;

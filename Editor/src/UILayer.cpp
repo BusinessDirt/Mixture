@@ -39,8 +39,34 @@ namespace Mixture
 		}
 	}
 
+	void UILayer::OnFixedUpdate(float dt, const TickInput&)
+	{
+		if (!m_Play.Active() || m_TogglePlay)
+			return;
+		if (!m_PlayTest)
+		{
+			m_Play.Tick(dt, m_ReadActions ? m_ReadActions() : ActionState{});
+			return;
+		}
+		if (!m_Play.Ready())
+			return;
+		m_Injected.Sample({0, true, 1, 0, m_TestTicks < 3}, false);
+		if (m_Play.Tick(dt, m_Injected.ConsumeTick()))
+			++m_Triggers;
+		if (++m_TestTicks == 12)
+		{
+			const float x = m_Context->GetScene()->GetEntityByUUID(202).GetComponent<TransformComponent>().Position.x;
+			if (std::abs(x - .45f) > .0001f || m_Triggers != 1)
+				throw std::runtime_error("Movement or mixed click mismatch");
+			m_TestTicks = 0;
+			m_Triggers = 0;
+			m_TogglePlay = true;
+		}
+	}
+
 	void UILayer::OnDetach()
 	{
+		m_Play.Stop();
 		OPAL_INFO("Client", "UILayer::OnDetach()");
 		for (auto& panel : m_Panels)
 		{
@@ -279,10 +305,14 @@ namespace Mixture
 		// Render main menu bar
 		if (ImGui::BeginMenuBar())
 		{
+			if (ImGui::MenuItem(m_Play.Active() ? "Stop" : "Play"))
+				m_TogglePlay = true;
 			if (ImGui::BeginMenu("File"))
 			{
+				ImGui::BeginDisabled(m_Play.Active() || m_TogglePlay);
 				const bool save = ImGui::MenuItem("Save Main.mxscene");
 				const bool open = ImGui::MenuItem("Open Main.mxscene");
+				ImGui::EndDisabled();
 				if (save || open)
 					m_Context->Defer([save](EditorContext& editor)
 									 {
