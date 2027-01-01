@@ -2,6 +2,7 @@ project "Tests"
     kind "ConsoleApp"
     common_language_spec()
     common_target()
+    script_host()
     common_directories()
     includedirs { "../Opal/include", "../Mixture/include" }
 

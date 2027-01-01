@@ -37,7 +37,7 @@ namespace Mixture
 		std::string m_Name;
 	};
 
-	/** Loading never invokes Lua. Source can be inspected and repaired before trust. */
+	/** Loading never invokes C#. Source can be inspected and repaired before trust. */
 	class ScriptSerializer final : public AssetSerializer
 	{
 	public:

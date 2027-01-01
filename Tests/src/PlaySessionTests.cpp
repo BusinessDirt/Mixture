@@ -63,8 +63,8 @@ namespace Mixture::Tests
 
 		assets.Init();
 		std::filesystem::create_directories(root / "Script");
-		const auto path = root / "Script/player.lua";
-		std::ofstream(path) << "return function() end,function(dt,x,y,t,s) return x*s*dt,0,false end,function() end";
+		const auto path = root / "Script/player.cs";
+		std::ofstream(path) << "public sealed class Player : Script { public override (float X,float Y,bool Click) Update(float dt,float x,float y,bool t,float s) => (x*s*dt,y*s*dt,t); }";
 		ASSERT_TRUE(AssetSerializer::WriteMetadata({104, AssetType::Script, path}));
 		assets.SetAssetRoot(root);
 		auto& registry = AssetRegistry::Get();
@@ -97,7 +97,7 @@ namespace Mixture::Tests
 		assets.WaitForIdle();
 		session.Tick(.25f, {1, 0, false});
 		EXPECT_EQ(position(), 1.f);
-		std::ofstream(path) << "return function() end,function(dt,x,y,t,s) return 2*x*s*dt,0,false end,function() end";
+		std::ofstream(path) << "public sealed class Player : Script { public override (float X,float Y,bool Click) Update(float dt,float x,float y,bool t,float s) => (2*x*s*dt,y*s*dt,t); }";
 		ASSERT_TRUE(assets.ReloadAsset(104));
 		assets.WaitForIdle();
 		session.Tick(.25f, {1, 0, false});

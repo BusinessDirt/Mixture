@@ -33,7 +33,7 @@ PY
 4. Choose **Play**. Move with the left stick or WASD. Press the south button or Space to hear the click. Verify typing and losing focus suppress input. Disconnect while moving, reconnect, and check that movement stops and a held button does not trigger a second click.
 5. Stop and start twice more. Check the original transform, selection and assignment history. Record the OS, controller, audio output and observed result.
 
-For the Shader Editor, open Default.slang or drop a registered shader. A failed preview must leave the previous rendering intact. The Script Editor accepts registered Lua files under `Assets/Script`. The script sidecar type is 7. Sources return create, update and destroy functions. Inspection and syntax checking do not execute the source. Only for a project you trust, select **File → Trust project scripts for next Play**. A scene change clears this grant. The Inspector binds **Player script** and numeric speed. See the [runtime contract](../docs/superpowers/specs/scripting-runtime.md).
+For the Shader Editor, open Default.slang or drop a registered shader. A failed preview must leave the previous rendering intact. The Script Editor accepts registered C# (`.cs`) files under `Assets/Script`. The script sidecar type is 7. Define a Player class derived from Script. Trusted code runs with your user permissions. Inspection and syntax checking do not execute the source. Only for a project you trust, select **File → Trust project scripts for next Play**. A scene change clears this grant. The Inspector binds **Player script** and numeric speed. See the [runtime contract](../docs/superpowers/specs/scripting-runtime.md).
 
 ## Native rendering evidence
 
