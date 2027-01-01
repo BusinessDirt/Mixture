@@ -73,3 +73,7 @@ codex/playable-play. Scene 2 reads version 1 and stores the trigger clip UUID. A
 ## retirement
 
 codex/playable-retirement. PartialSubmitRetainsSlot injects a third submission failure after two accepted physical queues. Both completion orders held pins and prevented early reset. Existing TickSequence, RecordingThrows, FlushThenSkip, shutdown futures and missing drawable tests passed. Release builds, 304 validated XML cases, 51 Python, clang-format and clang-tidy passed. BenchmarkEditor.measure on the Release editor, Metal default UI, 120 warmup and 600 measured. Slot wait median/p95/p99 ms 0.01369/0.01988/0.02383, image acquisition 7.4245/7.6961/8.8552, publication 0.02635/0.041/0.05413. Serial queue and join zero. No event-to-present samples. Synthetic rejection does not verify native device loss.
+
+## handoffs
+
+codex/playable-handoffs. Replayed existing graph contracts on the same source revision as the 304 native and 51 Python tests. Four Metal benchmark modes passed workload assertions. See Tests/Benchmarks/playable-handoffs.md for commands, results and limitations. No C++ changed. Retain existing pooled fallback. Native distinct queue families, committed GPU bytes and all-mode pixel comparison remain open.

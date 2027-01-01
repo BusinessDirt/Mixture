@@ -1,0 +1,358 @@
+{
+  "reuse-serial": {
+    "runtime_ms": {
+      "slot_wait": {
+        "count": 600,
+        "median": 0.007166,
+        "p95": 0.008583,
+        "p99": 0.009208
+      },
+      "acquire": {
+        "count": 600,
+        "median": 3.81148,
+        "p95": 6.277918,
+        "p99": 6.334334
+      },
+      "queue_delay": {
+        "count": 600,
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0
+      },
+      "join": {
+        "count": 600,
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0
+      },
+      "publication": {
+        "count": 600,
+        "median": 0.005542,
+        "p95": 0.006625,
+        "p99": 0.008958
+      },
+      "event_to_present": {
+        "count": 0
+      }
+    },
+    "backend": "Metal",
+    "scene": "many-pass",
+    "native_state_calls": {
+      "median": 896.0,
+      "p95": 896
+    },
+    "worker_passes": 0,
+    "recording_ms": {
+      "median": 1.0843125,
+      "p95": 1.288333
+    },
+    "submission_ms": {
+      "median": 0.007667,
+      "p95": 0.014584
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.007166,
+      "p95": 0.008583
+    },
+    "startup_ms": 103.988,
+    "first_draw_ms": 410.922,
+    "frame_ms": {
+      "median": 8.3243535,
+      "p95": 9.158916
+    },
+    "compile_ms": {
+      "median": 0.019791,
+      "p95": 0.030417
+    },
+    "render_cpu_ms": {
+      "median": 4.4527915,
+      "p95": 5.232251
+    },
+    "gpu_ms": {
+      "median": 4.502125,
+      "p95": 4.677917
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 192.922,
+    "median_draws": 4096.0
+  },
+  "compiled-serial": {
+    "runtime_ms": {
+      "slot_wait": {
+        "count": 600,
+        "median": 0.0075,
+        "p95": 0.009125,
+        "p99": 0.010709
+      },
+      "acquire": {
+        "count": 600,
+        "median": 3.8121885,
+        "p95": 6.279126,
+        "p99": 6.305042
+      },
+      "queue_delay": {
+        "count": 600,
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0
+      },
+      "join": {
+        "count": 600,
+        "median": 0.0,
+        "p95": 0.0,
+        "p99": 0.0
+      },
+      "publication": {
+        "count": 600,
+        "median": 0.0055835,
+        "p95": 0.006667,
+        "p99": 0.008875
+      },
+      "event_to_present": {
+        "count": 0
+      }
+    },
+    "backend": "Metal",
+    "scene": "many-pass",
+    "native_state_calls": {
+      "median": 896.0,
+      "p95": 896
+    },
+    "worker_passes": 0,
+    "recording_ms": {
+      "median": 1.0863745,
+      "p95": 1.279083
+    },
+    "submission_ms": {
+      "median": 0.0079585,
+      "p95": 0.022709
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.0075,
+      "p95": 0.009125
+    },
+    "startup_ms": 108.176,
+    "first_draw_ms": 229.453,
+    "frame_ms": {
+      "median": 8.305646,
+      "p95": 9.121082
+    },
+    "compile_ms": {
+      "median": 0.0636245,
+      "p95": 0.086333
+    },
+    "render_cpu_ms": {
+      "median": 4.426271,
+      "p95": 5.196376
+    },
+    "gpu_ms": {
+      "median": 4.4740625,
+      "p95": 4.589625
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 191.188,
+    "median_draws": 4096.0
+  },
+  "compiled-workers": {
+    "runtime_ms": {
+      "slot_wait": {
+        "count": 600,
+        "median": 0.009208,
+        "p95": 0.012666,
+        "p99": 0.016042
+      },
+      "acquire": {
+        "count": 600,
+        "median": 3.8120005,
+        "p95": 5.093793,
+        "p99": 6.339376
+      },
+      "queue_delay": {
+        "count": 600,
+        "median": 0.0177705,
+        "p95": 0.035625,
+        "p99": 0.059875
+      },
+      "join": {
+        "count": 600,
+        "median": 0.398542,
+        "p95": 0.516375,
+        "p99": 0.571125
+      },
+      "publication": {
+        "count": 600,
+        "median": 0.006834,
+        "p95": 0.008917,
+        "p99": 0.012709
+      },
+      "event_to_present": {
+        "count": 0
+      }
+    },
+    "backend": "Metal",
+    "scene": "many-pass",
+    "native_state_calls": {
+      "median": 896.0,
+      "p95": 896
+    },
+    "worker_passes": 64,
+    "recording_ms": {
+      "median": 0.4647295,
+      "p95": 0.594917
+    },
+    "submission_ms": {
+      "median": 0.020771,
+      "p95": 0.033584
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.009208,
+      "p95": 0.012666
+    },
+    "startup_ms": 110.182,
+    "first_draw_ms": 245.802,
+    "frame_ms": {
+      "median": 8.265605,
+      "p95": 9.344001
+    },
+    "compile_ms": {
+      "median": 0.07797899999999999,
+      "p95": 0.107709
+    },
+    "render_cpu_ms": {
+      "median": 4.3820630000000005,
+      "p95": 5.387667
+    },
+    "gpu_ms": {
+      "median": 4.9668335,
+      "p95": 5.0915
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 195.094,
+    "median_draws": 4096.0
+  },
+  "reuse-workers": {
+    "runtime_ms": {
+      "slot_wait": {
+        "count": 600,
+        "median": 0.009125,
+        "p95": 0.012375,
+        "p99": 0.014583
+      },
+      "acquire": {
+        "count": 600,
+        "median": 3.813605,
+        "p95": 6.27946,
+        "p99": 6.350418
+      },
+      "queue_delay": {
+        "count": 600,
+        "median": 0.01725,
+        "p95": 0.034792,
+        "p99": 0.052458
+      },
+      "join": {
+        "count": 600,
+        "median": 0.401584,
+        "p95": 0.503041,
+        "p99": 0.579751
+      },
+      "publication": {
+        "count": 600,
+        "median": 0.006792,
+        "p95": 0.008417,
+        "p99": 0.009208
+      },
+      "event_to_present": {
+        "count": 0
+      }
+    },
+    "backend": "Metal",
+    "scene": "many-pass",
+    "native_state_calls": {
+      "median": 896.0,
+      "p95": 896
+    },
+    "worker_passes": 64,
+    "recording_ms": {
+      "median": 0.4661875,
+      "p95": 0.582209
+    },
+    "submission_ms": {
+      "median": 0.0195,
+      "p95": 0.031208
+    },
+    "descriptor_allocations": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "staging_bytes": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "barrier_calls": {
+      "median": 0.0,
+      "p95": 0.0
+    },
+    "frame_wait_ms": {
+      "median": 0.009125,
+      "p95": 0.012375
+    },
+    "startup_ms": 108.954,
+    "first_draw_ms": 228.457,
+    "frame_ms": {
+      "median": 8.285875,
+      "p95": 9.344957
+    },
+    "compile_ms": {
+      "median": 0.02275,
+      "p95": 0.030833
+    },
+    "render_cpu_ms": {
+      "median": 4.4004375,
+      "p95": 5.38346
+    },
+    "gpu_ms": {
+      "median": 5.0024584999999995,
+      "p95": 5.196667
+    },
+    "transient_allocations": 0.0,
+    "peak_ram_mb": 192.766,
+    "median_draws": 4096.0
+  }
+}
