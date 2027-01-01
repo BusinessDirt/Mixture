@@ -205,3 +205,9 @@ done
 Both objects compiled. Windows preprocessing with -E instead of -c shows DeviceCapabilities consistently. No native Windows link or execution claimed.
 
 Repeated the macOS verification prerequisites above with SDK 10.0.405. Python 52 passed, native Release XML 319 passed with no skips or failures, Editor built. clang-format -i and --dry-run --Werror passed on all three files. clang-tidy -p build passed on both translation units.
+
+### Checkout and managed bindings
+
+[Build 95](https://github.com/BusinessDirt/Mixture/actions/runs/53152374389) on 276d70b ran Windows Build Tests, Run Tests and Upload Test Results. Downloaded artifact 18407343187 reported 284 completed, 15 skipped and zero failures/errors. All three C# tests completed. macOS and Linux were excluded. PR review threads returned zero. A fresh git clone --depth 1 --branch codex/playable-integration --recurse-submodules --shallow-submodules --jobs 5 at 276d70b had 12 matching recursive pins and a clean status. dotnet build Managed -c Release passed there.
+
+codex/playable-script-bindings. BindsPlayerSnapshotBeforeCreateAndRefreshesPosition failed CS0103 before the change. EntityId, Position and Parameter now expose bounded snapshots with no scene pointers. LLVM format and tidy passed on ScriptRuntime.cpp and ScriptTests.cpp. Zig x64 Windows object compilation passed for ScriptRuntime.cpp. Repeated macOS prerequisites with .NET 10.0.405, 320 native cases, 52 Python tests, zero failures or skips, Editor built. Updated native runners pending.

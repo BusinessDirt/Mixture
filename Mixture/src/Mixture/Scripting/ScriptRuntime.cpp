@@ -199,24 +199,51 @@ namespace Mixture
 			return std::unexpected("C# host stopped responding or exited. Check .NET 10 and script callbacks.");
 		}
 
-		auto Load(std::string_view source, bool execute = false) -> std::expected<void, std::string>
+		static void AppendHex(std::string& request, std::string_view bytes)
 		{
-			if (source.empty() || source.size() > 65536)
-				return std::unexpected("Source empty or over script budget");
-			auto path = HostPath();
-			if (path.empty() || !Launch(path))
-				return std::unexpected("Cannot start Managed/ScriptHost. Rebuild with the .NET 10 SDK.");
-			std::string request = execute ? "start\n" : "check\n";
 			constexpr std::string_view digits = "0123456789ABCDEF";
-			for (unsigned char c : source)
+			for (unsigned char c : bytes)
 			{
 				request += digits[c >> 4];
 				request += digits[c & 15];
 			}
+		}
+
+		auto Load(std::string_view source, Entity* actor = nullptr) -> std::expected<void, std::string>
+		{
+			if (source.empty() || source.size() > 65536)
+				return std::unexpected("Source empty or over script budget");
+			std::string request = "check";
+			if (actor)
+			{
+				if (!actor->HasComponent<TransformComponent>())
+					return std::unexpected("Missing player transform");
+				const auto& pos = actor->GetComponent<TransformComponent>().Position;
+				request = std::format("start {} {} {} {}", static_cast<uint64_t>(actor->GetUUID()), pos.x, pos.y, pos.z);
+				if (actor->HasComponent<MeshRendererComponent>())
+				{
+					const auto& parameters = actor->GetComponent<MeshRendererComponent>().ScriptParameters;
+					if (parameters.size() > 32)
+						return std::unexpected("Too many script parameters");
+					for (const auto& [key, value] : parameters)
+					{
+						if (key.empty() || key.size() > 64 || !std::isfinite(value))
+							return std::unexpected("Invalid script parameter");
+						request += ' ';
+						AppendHex(request, key);
+						request += std::format(" {}", value);
+					}
+				}
+			}
+			request += '\n';
+			AppendHex(request, source);
+			auto path = HostPath();
+			if (path.empty() || !Launch(path))
+				return std::unexpected("Cannot start Managed/ScriptHost. Rebuild with the .NET 10 SDK.");
 			auto reply = Request(std::move(request), 15000);
 			if (!reply)
 				return std::unexpected(reply.error());
-			Created = execute;
+			Created = actor != nullptr;
 			return {};
 		}
 
@@ -283,7 +310,7 @@ namespace Mixture
 			return std::unexpected("Missing entity");
 		auto candidate = std::make_unique<Instance>();
 		candidate->Generation = entity.GetID();
-		auto loaded = candidate->Load(source, true);
+		auto loaded = candidate->Load(source, &entity);
 		if (!loaded)
 			return loaded;
 		m_Instances.insert_or_assign(id, std::move(candidate));
@@ -301,7 +328,8 @@ namespace Mixture
 		{Destroy(id);return std::unexpected(std::move(error)); };
 		if (!entity.IsValid() || entity.GetID() != instance.Generation || !entity.HasComponent<TransformComponent>())
 			return fail("Stale script entity");
-		auto reply = instance.Request(std::format("{} {} {} {} {}", dt, actions.MoveX, actions.MoveY, actions.TriggerPressed ? 1 : 0, speed), 1000);
+		const auto& pos = entity.GetComponent<TransformComponent>().Position;
+		auto reply = instance.Request(std::format("{} {} {} {} {} {} {} {}", dt, actions.MoveX, actions.MoveY, actions.TriggerPressed ? 1 : 0, speed, pos.x, pos.y, pos.z), 1000);
 		if (!reply)
 			return fail(reply.error());
 		std::istringstream fields(*reply);
