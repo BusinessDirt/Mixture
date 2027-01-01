@@ -38,6 +38,7 @@ function application_links()
     return {
         "Mixture",
         "Flecs",
+        "Lua",
         "ImGui",
         "SPIRV-Reflect",
         "GLFW",

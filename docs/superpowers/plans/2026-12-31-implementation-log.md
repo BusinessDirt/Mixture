@@ -93,3 +93,7 @@ codex/playable-chunks. S3 partial. python3 Scripts/python/CookPlayable.py Tests/
 ## shaders
 
 codex/playable-shaders. Preview coalesces a 250 ms burst and keeps last good reflection. Open registered Slang files by drag or Default.slang. The panel rejects conflicting saves, emits diagnostics to the console and supports jumping from its own diagnostic. Successful saves use normal watcher activation. Both builds, 311 XML, 52 Python, format and clang-tidy passed. ShaderBurst synthetic preview, reopen and watcher normal/recovery smoke passed. Full panel interaction, line selection against platform diagnostic formats and pixel validation after repair remain unverified.
+
+## scripts
+
+codex/playable-scripts. Lua 5.4.8 core plus lauxlib pinned by verified archive digest. Upstream whitespace preserved. See scripting-runtime.md for decision. Wren reviewed at API level only. No script libraries opened. Denied by default. Generation checks, protected callbacks, instruction and memory caps, candidate reload. Broken instance isolation, infinite loop, stale entity, failed reload and denied execution passed. 313 validated native XML cases, 52 Python, Release Editor, reopen and first-party formatting and tidy passed. No Windows/Linux runtime verification.

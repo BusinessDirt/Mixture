@@ -1,0 +1,2 @@
+*.c -whitespace
+*.h -whitespace
