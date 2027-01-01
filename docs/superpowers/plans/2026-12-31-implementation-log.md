@@ -89,3 +89,7 @@ codex/playable-residency. S2 regression only. Overflow, zero range, unsupported 
 ## chunks
 
 codex/playable-chunks. S3 partial. python3 Scripts/python/CookPlayable.py Tests/Fixtures/Playable/triangle.mxch generated two independent square RGBA levels and two triangle GLBs, versioned with backward-only dependencies. ReplaceCookedLevel uses worker reads and existing upload/pin publication. Up to two new spatial replacements per boundary, four-unit bounded prediction, nearest instance and 8–10 hysteresis. ObsoleteRange exercised 16 requests at 64 KiB resident and 64 MiB pending with CPU assets. Existing whole calls unchanged and generic sparse capabilities remain disabled. Release builds, 310 native XML cases, 52 Python, play smoke, format and clang-tidy passed. Hardware GPU budget, speculative bytes, latency distributions, arbitrary texture formats and sparse residency unverified. Header formatting follows .clang-format.
+
+## shaders
+
+codex/playable-shaders. Preview coalesces a 250 ms burst and keeps last good reflection. Open registered Slang files by drag or Default.slang. The panel rejects conflicting saves, emits diagnostics to the console and supports jumping from its own diagnostic. Successful saves use normal watcher activation. Both builds, 311 XML, 52 Python, format and clang-tidy passed. ShaderBurst synthetic preview, reopen and watcher normal/recovery smoke passed. Full panel interaction, line selection against platform diagnostic formats and pixel validation after repair remain unverified.

@@ -1,3 +1,4 @@
+#include "Panels/ShaderEditorPanel.hpp"
 #include "UILayer.hpp"
 #include "SceneCommands.hpp"
 #include "Mixture/Render/ImGui/Context.hpp"
@@ -26,6 +27,7 @@ namespace Mixture
 										 { return PrepareViewport(w, h); });
 			RegisterPanel<ContentBrowserPanel>(IAssetFileResolver::DefaultRoot(), m_Context);
 			RegisterPanel<ConsolePanel>();
+			RegisterPanel<ShaderEditorPanel>();
 			RegisterPanel<StatsPanel>(Application::Get().GetRenderStats());
 		}
 

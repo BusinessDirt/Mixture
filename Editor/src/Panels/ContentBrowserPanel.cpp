@@ -246,7 +246,7 @@ namespace Mixture
 				}
 			}
 			if (!row.Folder && row.Error.empty() && row.Metadata.ID.IsValid() &&
-				(row.Metadata.Type == AssetType::Mesh || row.Metadata.Type == AssetType::Material || row.Metadata.Type == AssetType::AudioClip) && ImGui::BeginDragDropSource())
+				(row.Metadata.Type == AssetType::Mesh || row.Metadata.Type == AssetType::Material || row.Metadata.Type == AssetType::AudioClip || row.Metadata.Type == AssetType::Shader) && ImGui::BeginDragDropSource())
 			{
 				const AssetDrag payload{row.Metadata.ID, row.Metadata.Type};
 				ImGui::SetDragDropPayload("MIXTURE_ASSET", &payload, sizeof(payload));
