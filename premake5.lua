@@ -70,6 +70,7 @@ group "Dependencies"
     include "vendor/premake/dependencies/googletest.lua"
     include "vendor/premake/dependencies/spirv_reflect.lua"
     include "vendor/premake/dependencies/flecs.lua"
+    include "vendor/premake/dependencies/lua.lua"
 group ""
 
 group "Core"
