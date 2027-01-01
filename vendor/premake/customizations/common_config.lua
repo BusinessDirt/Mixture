@@ -38,7 +38,6 @@ function application_links()
     return {
         "Mixture",
         "Flecs",
-        "Lua",
         "ImGui",
         "SPIRV-Reflect",
         "GLFW",
@@ -130,4 +129,10 @@ function xcode_settings()
         "ln -sf \"" .. rootdir .. "/Assets\" \"%{cfg.targetdir}/Assets\""
     }
 
+end
+
+function script_host()
+    prebuildcommands {
+        'dotnet build "%{wks.location}/Managed/ScriptHost.csproj" -c Release -o "%{cfg.targetdir}/Managed" --nologo'
+    }
 end

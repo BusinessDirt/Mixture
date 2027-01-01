@@ -17,9 +17,9 @@ namespace Mixture
 			auto root = IAssetFileResolver::DefaultRoot();
 			auto path = IAssetFileResolver::Create(root)->Resolve(AssetType::Script, AssetRegistry::Get().GetPath(id));
 			AssetMetadata disk;
-			if (!id.IsValid() || !path || path->extension() != ".lua" || std::filesystem::is_symlink(root / "Script") ||
+			if (!id.IsValid() || !path || path->extension() != ".cs" || std::filesystem::is_symlink(root / "Script") ||
 				!AssetSerializer::TryLoadMetadata(*path, disk) || disk.ID != id || disk.Type != AssetType::Script)
-				throw std::runtime_error("Drop a registered Lua script");
+				throw std::runtime_error("Drop a registered C# script");
 			return *path;
 		}
 
@@ -82,9 +82,9 @@ namespace Mixture
 		}
 		try
 		{
-			ImGui::TextWrapped("Inspect and check syntax without executing. Enable trusted scripts under File for one play session.");
+			ImGui::TextWrapped("Inspect and check syntax without executing. Scripts run with your user permissions. Enable trusted scripts under File for one play session.");
 			const bool dirty = !m_Buffer.empty() && m_Saved != m_Buffer.data();
-			ImGui::Button("Drop Lua script");
+			ImGui::Button("Drop C# script");
 			UUID requested = 0;
 			if (ImGui::BeginDragDropTarget())
 			{

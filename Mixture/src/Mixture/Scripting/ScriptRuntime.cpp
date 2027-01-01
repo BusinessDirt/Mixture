@@ -2,80 +2,258 @@
 #include "Mixture/Scripting/ScriptRuntime.hpp"
 #include "Mixture/Scene/Scene.hpp"
 #include "Mixture/Scene/Entity.hpp"
+#include <chrono>
 #include <cmath>
-#include <cstdlib>
-extern "C"
-{
-#include <lua.h>
-#include <lauxlib.h>
-}
+#include <filesystem>
+#include <format>
+#include <sstream>
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <signal.h>
+#include <cerrno>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <crt_externs.h>
+#endif
+#endif
 
 namespace Mixture
 {
+	namespace
+	{
+		std::filesystem::path HostPath()
+		{
+#ifdef _WIN32
+			std::wstring path(32768, L'\0');
+			auto count = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+			if (!count || count == path.size())
+				return {};
+			path.resize(count);
+			return std::filesystem::path(path).parent_path() / "Managed/ScriptHost.exe";
+#else
+			std::error_code error;
+#ifdef __APPLE__
+			uint32_t size = 0;
+			_NSGetExecutablePath(nullptr, &size);
+			std::string path(size, '\0');
+			if (_NSGetExecutablePath(path.data(), &size))
+				return {};
+			auto folder = std::filesystem::canonical(path.c_str(), error).parent_path();
+			if (folder.filename() == "MacOS" && folder.parent_path().filename() == "Contents")
+				folder = folder.parent_path().parent_path().parent_path();
+#else
+			auto folder = std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
+#endif
+			if (error)
+				return {};
+			return folder / "Managed/ScriptHost";
+#endif
+		}
+	} // namespace
+
+	// Each candidate owns its process. A blocked callback can be terminated without
+	// interrupting another entity or unloading code from the engine's address space.
 	struct ScriptRuntime::Instance
 	{
-		size_t Used = 0;
 		uint64_t Generation = 0;
 		bool Created = false;
+#ifdef _WIN32
+		HANDLE Process = nullptr, Input = nullptr, Output = nullptr;
 
-		static void* Allocate(void* owner, void* memory, size_t previous, size_t requested)
+		bool Launch(const std::filesystem::path& path)
 		{
-			auto& used = static_cast<Instance*>(owner)->Used;
-			if (!memory)
-				previous = 0;
-			if (!requested)
+			SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+			STARTUPINFOW info{};
+			info.cb = sizeof(info);
+			info.dwFlags = STARTF_USESTDHANDLES;
+			PROCESS_INFORMATION child{};
+			bool started = CreatePipe(&info.hStdInput, &Input, &security, 0) &&
+						   SetHandleInformation(Input, HANDLE_FLAG_INHERIT, 0) &&
+						   CreatePipe(&Output, &info.hStdOutput, &security, 0) &&
+						   SetHandleInformation(Output, HANDLE_FLAG_INHERIT, 0) &&
+						   CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &info, &child);
+			if (info.hStdInput)
+				CloseHandle(info.hStdInput);
+			if (info.hStdOutput)
+				CloseHandle(info.hStdOutput);
+			if (!started)
+				return false;
+			CloseHandle(child.hThread);
+			Process = child.hProcess;
+			return true;
+		}
+#else
+		pid_t Process = -1;
+		int Channel = -1;
+
+		bool Launch(const std::filesystem::path& path)
+		{
+			int sockets[2];
+			if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets))
+				return false;
+			Channel = sockets[0];
+			posix_spawn_file_actions_t actions;
+			if (posix_spawn_file_actions_init(&actions))
 			{
-				std::free(memory);
-				used -= previous;
-				return nullptr;
+				close(sockets[1]);
+				return false;
 			}
-			if (requested > 1024 * 1024 - (used - previous))
-				return nullptr;
-			auto* block = std::realloc(memory, requested);
-			if (block)
-				used = used - previous + requested;
-			return block;
+			auto name = path.string();
+			char* args[] = {name.data(), nullptr};
+#ifdef __APPLE__
+			auto env = *_NSGetEnviron();
+			int enabled = 1;
+			bool ready = setsockopt(Channel, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0;
+#else
+			auto env = environ;
+			bool ready = true;
+#endif
+			pid_t child = -1;
+			bool started = ready && fcntl(Channel, F_SETFD, FD_CLOEXEC) == 0 &&
+						   posix_spawn_file_actions_adddup2(&actions, sockets[1], STDIN_FILENO) == 0 &&
+						   posix_spawn_file_actions_adddup2(&actions, sockets[1], STDOUT_FILENO) == 0 &&
+						   posix_spawn_file_actions_addclose(&actions, sockets[1]) == 0 &&
+						   posix_spawn(&child, path.c_str(), &actions, nullptr, args, env) == 0;
+			posix_spawn_file_actions_destroy(&actions);
+			close(sockets[1]);
+			if (started)
+				Process = child;
+			return started;
+		}
+#endif
+
+		auto Request(std::string line, int milliseconds) -> std::expected<std::string, std::string>
+		{
+			line += '\n';
+			auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+			size_t sent = 0;
+			std::string response;
+			while (std::chrono::steady_clock::now() < deadline && response.size() < 4096)
+			{
+				char buffer[1024];
+#ifdef _WIN32
+				DWORD count = 0;
+				if (sent < line.size())
+				{
+					if (!WriteFile(Input, line.data() + sent, static_cast<DWORD>(line.size() - sent), &count, nullptr) || !count)
+						break;
+					sent += count;
+					continue;
+				}
+				DWORD available = 0;
+				if (!PeekNamedPipe(Output, nullptr, 0, nullptr, &available, nullptr))
+					break;
+				if (!available)
+				{
+					std::this_thread::yield();
+					continue;
+				}
+				if (!ReadFile(Output, buffer, sizeof(buffer), &count, nullptr) || !count)
+					break;
+#else
+				bool writing = sent < line.size();
+				pollfd descriptor{Channel, static_cast<short>(writing ? POLLOUT : POLLIN), 0};
+				auto status = poll(&descriptor, 1, 50);
+				if (status == 0 || (status < 0 && errno == EINTR))
+					continue;
+				if (status < 0)
+					break;
+				if (writing)
+				{
+					int flags = MSG_DONTWAIT;
+#ifndef __APPLE__
+					flags |= MSG_NOSIGNAL;
+#endif
+					auto bytes = send(Channel, line.data() + sent, line.size() - sent, flags);
+					if (bytes < 0 && (errno == EINTR || errno == EAGAIN))
+						continue;
+					if (bytes <= 0)
+						break;
+					sent += static_cast<size_t>(bytes);
+					continue;
+				}
+				auto count = recv(Channel, buffer, sizeof(buffer), 0);
+				if (count < 0 && errno == EINTR)
+					continue;
+				if (count <= 0)
+					break;
+#endif
+				response.append(buffer, static_cast<size_t>(count));
+				if (response.back() != '\n')
+					continue;
+				response.pop_back();
+				if (response.ends_with('\r'))
+					response.pop_back();
+				if (response == "OK" || response.starts_with("OK "))
+					return response;
+				return std::unexpected(response);
+			}
+			return std::unexpected("C# host stopped responding or exited. Check .NET 10 and script callbacks.");
 		}
 
-		lua_State* VM = lua_newstate(Allocate, this);
-
-		static void Limit(lua_State* vm, lua_Debug*)
+		auto Load(std::string_view source, bool execute = false) -> std::expected<void, std::string>
 		{
-			luaL_error(vm, "Instruction limit exceeded");
-		}
-
-		int Call(int args, int results)
-		{
-			lua_sethook(VM, Limit, LUA_MASKCOUNT, 50000);
-			return lua_pcall(VM, args, results, 0);
-		}
-
-		std::string Error() const
-		{
-			return lua_type(VM, -1) == LUA_TSTRING ? lua_tostring(VM, -1) : "Script error";
-		}
-
-		auto Load(std::string_view source) -> std::expected<void, std::string>
-		{
-			if (!VM || source.empty() || source.size() > 65536)
+			if (source.empty() || source.size() > 65536)
 				return std::unexpected("Source empty or over script budget");
-			if (luaL_loadbufferx(VM, source.data(), source.size(), "@player.lua", "t") != LUA_OK)
-				return std::unexpected(Error());
+			auto path = HostPath();
+			if (path.empty() || !Launch(path))
+				return std::unexpected("Cannot start Managed/ScriptHost. Rebuild with the .NET 10 SDK.");
+			std::string request = execute ? "start\n" : "check\n";
+			constexpr std::string_view digits = "0123456789ABCDEF";
+			for (unsigned char c : source)
+			{
+				request += digits[c >> 4];
+				request += digits[c & 15];
+			}
+			auto reply = Request(std::move(request), 15000);
+			if (!reply)
+				return std::unexpected(reply.error());
+			Created = execute;
 			return {};
 		}
 
 		~Instance()
 		{
-			if (!VM)
-				return;
-			if (Created)
+			if (Created && !Request("stop", 500))
+				OPAL_WARN("Script", "C# shutdown failed");
+#ifdef _WIN32
+			if (Input)
+				CloseHandle(Input);
+			if (Output)
+				CloseHandle(Output);
+			if (Process)
 			{
-				lua_settop(VM, 3);
-				lua_pushvalue(VM, 3);
-				if (Call(0, 0) != LUA_OK)
-					OPAL_WARN("Script", "Destroy failed");
+				if (WaitForSingleObject(Process, 200) == WAIT_TIMEOUT)
+					TerminateProcess(Process, 1);
+				CloseHandle(Process);
 			}
-			lua_close(VM);
+#else
+			if (Channel >= 0)
+				close(Channel);
+			if (Process > 0)
+			{
+				int status = 0;
+				for (int i = 0; i < 100; ++i)
+				{
+					auto result = waitpid(Process, &status, WNOHANG);
+					if (result == Process || (result < 0 && errno != EINTR))
+						return;
+					std::this_thread::sleep_for(std::chrono::milliseconds(2));
+				}
+				kill(Process, SIGKILL);
+				while (waitpid(Process, &status, 0) < 0 && errno == EINTR)
+				{
+				}
+			}
+#endif
 		}
 	};
 
@@ -105,19 +283,9 @@ namespace Mixture
 			return std::unexpected("Missing entity");
 		auto candidate = std::make_unique<Instance>();
 		candidate->Generation = entity.GetID();
-		auto loaded = candidate->Load(source);
+		auto loaded = candidate->Load(source, true);
 		if (!loaded)
 			return loaded;
-		auto* vm = candidate->VM;
-		if (candidate->Call(0, 3) != LUA_OK)
-			return std::unexpected(candidate->Error());
-		for (int i = 1; i <= 3; ++i)
-			if (!lua_isfunction(vm, i))
-				return std::unexpected("Return create, update and destroy functions");
-		lua_pushvalue(vm, 1);
-		if (candidate->Call(0, 0) != LUA_OK)
-			return std::unexpected(candidate->Error());
-		candidate->Created = true;
 		m_Instances.insert_or_assign(id, std::move(candidate));
 		return {};
 	}
@@ -133,26 +301,23 @@ namespace Mixture
 		{Destroy(id);return std::unexpected(std::move(error)); };
 		if (!entity.IsValid() || entity.GetID() != instance.Generation || !entity.HasComponent<TransformComponent>())
 			return fail("Stale script entity");
-		auto* vm = instance.VM;
-		lua_pushvalue(vm, 2);
-		lua_pushnumber(vm, dt);
-		lua_pushnumber(vm, actions.MoveX);
-		lua_pushnumber(vm, actions.MoveY);
-		lua_pushboolean(vm, actions.TriggerPressed);
-		lua_pushnumber(vm, speed);
-		if (instance.Call(5, 3) != LUA_OK)
-			return fail(instance.Error());
-		if (lua_type(vm, 4) != LUA_TNUMBER || lua_type(vm, 5) != LUA_TNUMBER || !lua_isboolean(vm, 6))
-			return fail("Expected numeric x/y and boolean click");
+		auto reply = instance.Request(std::format("{} {} {} {} {}", dt, actions.MoveX, actions.MoveY, actions.TriggerPressed ? 1 : 0, speed), 1000);
+		if (!reply)
+			return fail(reply.error());
+		std::istringstream fields(*reply);
+		fields.imbue(std::locale::classic());
+		std::string tag;
+		double dx = 0, dy = 0;
+		int click = 0;
+		if (!(fields >> tag >> dx >> dy >> click) || tag != "OK" || (click != 0 && click != 1))
+			return fail("Invalid C# movement response");
 		auto& pose = entity.GetComponent<TransformComponent>();
-		const double x = pose.Position.x + lua_tonumber(vm, 4), y = pose.Position.y + lua_tonumber(vm, 5);
+		const double x = pose.Position.x + dx, y = pose.Position.y + dy;
 		if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 1e7 || std::abs(y) > 1e7)
 			return fail("Invalid movement");
 		pose.Position.x = static_cast<float>(x);
 		pose.Position.y = static_cast<float>(y);
-		const bool click = lua_toboolean(vm, 6) != 0;
-		lua_settop(vm, 3);
-		return click;
+		return click != 0;
 	}
 
 	void ScriptRuntime::Destroy(UUID id)

@@ -96,7 +96,7 @@ codex/playable-shaders. Preview coalesces a 250 ms burst and keeps last good ref
 
 ## scripts
 
-codex/playable-scripts. Lua 5.4.8 core plus lauxlib pinned by verified archive digest. Upstream whitespace preserved. See scripting-runtime.md for decision. Wren reviewed at API level only. No script libraries opened. Denied by default. Generation checks, protected callbacks, instruction and memory caps, candidate reload. Broken instance isolation, infinite loop, stale entity, failed reload and denied execution passed. 313 validated native XML cases, 52 Python, Release Editor, reopen and first-party formatting and tidy passed. No Windows/Linux runtime verification.
+Historical result superseded by the C# migration below. codex/playable-scripts. Lua 5.4.8 core plus lauxlib pinned by verified archive digest. Upstream whitespace preserved. See scripting-runtime.md for decision. Wren reviewed at API level only. No script libraries opened. Denied by default. Generation checks, protected callbacks, instruction and memory caps, candidate reload. Broken instance isolation, infinite loop, stale entity, failed reload and denied execution passed. 313 validated native XML cases, 52 Python, Release Editor, reopen and first-party formatting and tidy passed. No Windows/Linux runtime verification.
 
 ## script-editor
 
@@ -175,3 +175,17 @@ Opening the PR requests quick checks and native tests. Editor builds and hardwar
 Windows run 53112585296 failed at Bootstrap.cpp C1020 on 7e3abed. Moved mxpch.hpp outside the conditional. Windows x64 Zig syntax and clang-tidy passed. Local macOS Release repeated the commands above with 319 native and 52 Python passes and Editor built. MSVC rerun pending.
 
 Submodules. Compared both upstream headers with diff -qw and checked git ls-files -s for mode 160000. Repeated macOS verification with 319 native and 52 Python passes and Editor built. No first-party C++ changed.
+
+### C# replacement
+
+codex/playable-csharp removes the previous script dependency, changes editor and serializer inputs to .cs, and builds Managed/ScriptHost.csproj with .NET SDK 10.0.405. See the [contract](../specs/scripting-runtime.md) for full trust, deadlines and synchronous compilation costs. Numeric ID 7 and the native API remain unchanged.
+
+Reproduced three script failures when Xcode exported the native target name to MSBuild. Explicit assembly and target names corrected the output. Repeated the verification prerequisites above after regenerating with `vendor/premake/bin/premake5 xcode4` and `vendor/premake/bin/premake5 compdb`. Ran clang-format -i and --dry-run --Werror on the six changed first-party files and clang-tidy -p build on the five translation units, zero diagnostics. Python 52 passed, actionlint passed, native Release XML 319 passed with zero failures, errors or skips. Editor built and `python3 Scripts/python/SmokePlayable.py --scenario play --editor bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor` passed. The native suite covers validation without execution, failed Create and reload, infinite Update, stale entity and play rollback. The smoke checks the scene separately.
+
+Windows bridge object compilation passed with Zig 0.14.1 using the Vulkan SDK include directory.
+
+```sh
+zig c++ -target x86_64-windows-gnu -std=c++23 -IMixture/include -IOpal/include -isystem vendor/glm -isystem vendor/spdlog/include -DOPAL_RELEASE -c -I"$VULKAN_SDK/include" -IMixture/src -Ivendor/flecs/include -Ivendor/glfw/include -Ivendor/imgui Mixture/src/Mixture/Scripting/ScriptRuntime.cpp -o cs.obj
+```
+
+[Run 53112585296](https://github.com/BusinessDirt/Mixture/actions/runs/53112585296) passed hosted macOS and Linux on 7e3abed only. All three hosted platforms remain pending for this change, including MSVC and the Windows process transport. No manual dispatch or hardware sign-off.

@@ -21,7 +21,6 @@ project "Mixture"
     externalincludedirs {
         "../vendor/cgltf",
         "../vendor/miniaudio",
-        "../vendor/lua",
         "../Opal/include",
 
         "%{IncludeDir.spdlog}",

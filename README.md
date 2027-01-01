@@ -35,6 +35,7 @@ Before building the engine, ensure you have the following installed:
     * *Note: Ensure `VULKAN_SDK` is in your environment variables.*
 2.  **C++ Compiler** – MSVC (Windows) or GCC/Clang (Linux/macOS) with C++23 support including std::expected and std::to_underlying.
 3.  **Git** – For cloning the repository.
+4.  **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)** – Put `dotnet` on PATH for Tests and Editor. Set `DOTNET_ROOT` for a nonstandard installation. Keep the generated `Managed` directory beside the executable or macOS app bundle.
 
 ---
 

@@ -1,17 +1,18 @@
-# Play-session scripting decision
+# C# play scripts
 
-The shared fixture needs one isolated update per player, a deterministic movement result and a one-shot click. Both [Wren](https://wren.io/embedding/) and [Lua](https://www.lua.org/manual/5.4/) offer embeddable C VMs. Compare Wren 0.4.0 with Lua 5.4.8 for this workload.
+Install the .NET 10 SDK and regenerate the Premake projects. Tests and Editor build the host with the SDK's Roslyn compiler. Keep the Managed folder with the build. The editor accepts a registered UTF-8 `.cs` source under Assets/Script (type 7, maximum 64 KiB). Existing scripts in other languages need a manual port. Keep UUIDs and scene properties when replacing their sidecars.
 
-| Criterion | Lua | Wren |
-| --- | --- | --- |
-| Packaging | C core and auxiliary API, [MIT](https://www.lua.org/license.html) | C VM with modules and foreign methods, [MIT](https://github.com/wren-lang/wren/blob/0.4.0/LICENSE) |
-| Diagnostics and limits | Protected calls, line and instruction hooks, custom allocator | Error callback, VM handles and allocator. No equivalent count hook identified in the public embedding API |
-| Reload | Stage a new state and invoke create before swap | Stage a VM and rebuild call handles |
-| Isolation | One state per actor, retain authored parameters outside the VM | One VM per actor with host-managed handles |
-| Platform evidence | Test locally on macOS and leave Linux and Windows open | API comparison only. No native fixture execution |
+```csharp
+public sealed class Player : Script
+{
+    public override (float X, float Y, bool Click) Update(
+        float dt, float x, float y, bool trigger, float speed)
+        => (dt * x * speed, dt * y * speed, trigger);
+}
+```
 
-Select [Lua 5.4.8](https://www.lua.org/ftp/) for the instruction hook. Archive SHA-256 4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae. Keep the upstream license in lua.h. Build the core and auxiliary library only. No interpreter, compiler executable or standard library modules.
+Define Player outside a namespace with a public parameterless constructor. Optional overrides `public override void Create()` and `public override void Destroy()` handle session state. Update returns relative movement and a click request. The engine checks entity generation and rejects nonfinite or out-of-bounds movement.
 
-Execution defaults to denied. A trusted editor session may create instances only for a disposable play world. Never persist trust. A text chunk returns three functions in order, create, update and destroy. Update receives dt, moveX, moveY, triggerPressed and speed. Return deltaX, deltaY and playClick. Apply finite results at a fixed tick after validating the entity generation. Source is limited to 64 KiB, allocations to 1 MiB per state, execution to 50,000 instructions per call. No engine pointer, filesystem, package, network or process API is exposed. Resource limits are defense in depth. Only execute projects you trust.
+Opening a scene grants no execution permission. Validation compiles in memory and checks the class contract without loading the resulting assembly. Grant trust under File for one Play only. **C# can access files, processes and the network with your permissions.** This is full-trust code with no memory sandbox.
 
-Reload validates a new state before disposing the previous one. Local Lua variables reset on success. Authoring properties and scene transforms survive the exchange. A failing update disables that instance. Destroy attempts are protected and occur once per successful create.
+Each player has a separate child process. Reload starts and initializes a candidate before replacing the active player. Failed compilation or initialization leaves the current player active. The engine exchanges invariant-culture values synchronously over standard streams. Startup and compilation can stall the editor. Response deadlines are 15 seconds for startup, one second per update and half a second for shutdown. A stuck worker can be terminated without completing Destroy. Use this implementation for small scenes.
