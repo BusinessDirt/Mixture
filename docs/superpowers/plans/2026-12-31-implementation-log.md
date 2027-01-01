@@ -227,3 +227,7 @@ Repeated local macOS prerequisites including clang-format -i and --dry-run --Wer
 ### DXIL stages
 
 codex/playable-dxil-stages. ReflectsIndexedDrawStages initially had no per-stage API. Slang now emits distinct vertex and fragment DXIL for a single module, reflects tint at b2 and rejects a missing stage. Existing whole-program entry points retained. Repeated macOS prerequisites with 323 native and 52 Python passes, Editor built. clang-format and clang-tidy passed. Zig x64 Windows objects compiled for ShaderCompiler.cpp and D3D12GraphicsTests.cpp. This validates shader generation only.
+
+### D3D12 indexed diagnostic
+
+codex/playable-d3d12-indexed. Windows fixture failed compilation before SetMesh and PresentMesh existed. Immutable vertex and index upload, reflected tint constants, PSO replacement, per-slot retention and center readback extend the diagnostic. Both Windows objects and Windows-targeted clang-tidy passed with the Zig headers. clang-format passed. First macOS run timed out in the C# snapshot test after 225 seconds. Five isolated repetitions passed and the full rerun passed 323 native and 52 Python tests with Editor built. Cause of that timeout remains unconfirmed. Windows graphics execution, ImGui and general RHI integration remain open.

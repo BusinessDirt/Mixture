@@ -8,6 +8,10 @@
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include "Mixture/Assets/RuntimeAssets.hpp"
+#include "Mixture/Assets/Shaders/ShaderCompiler.hpp"
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -35,6 +39,15 @@ namespace Mixture::D3D12
 			}
 		};
 
+		struct IndexedMesh
+		{
+			ComPtr<ID3D12RootSignature> Root;
+			ComPtr<ID3D12PipelineState> Pipeline;
+			ComPtr<ID3D12Resource> Geometry;
+			D3D12_VERTEX_BUFFER_VIEW Vertices{};
+			D3D12_INDEX_BUFFER_VIEW Indices{};
+		};
+
 		constexpr UINT Slots = 2;
 		constexpr auto Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	} // namespace
@@ -51,12 +64,16 @@ namespace Mixture::D3D12
 		ComPtr<ID3D12Fence> Fence;
 		Event Ready;
 
+		std::shared_ptr<IndexedMesh> Mesh;
+
 		struct Frame
 		{
 			ComPtr<ID3D12Resource> Color;
 			ComPtr<ID3D12CommandAllocator> Allocator;
 			ComPtr<ID3D12GraphicsCommandList> List;
 			D3D12_CPU_DESCRIPTOR_HANDLE Target{};
+			// Hold both pipeline and geometry until the slot fence completes.
+			std::shared_ptr<IndexedMesh> InFlight;
 			uint64_t Value = 0;
 		};
 
@@ -202,7 +219,89 @@ namespace Mixture::D3D12
 		s.Suspended = false;
 	}
 
+	void Bootstrap::SetMesh(const MeshAsset& mesh, const ShaderCompileResult& vertex, const ShaderCompileResult& fragment)
+	{
+		auto& s = *m_State;
+		auto vertices = mesh.VertexData();
+		auto indices = mesh.IndexData();
+		if (vertices.empty() || indices.empty() || indices.size() % 3 || vertices.size_bytes() > UINT_MAX || indices.size_bytes() > UINT_MAX ||
+			std::ranges::any_of(indices, [&](uint32_t index)
+								{ return index >= vertices.size(); }))
+			throw std::invalid_argument("D3D12 requires indexed triangles with valid vertex references");
+		const auto& buffers = fragment.Reflection.UniformBuffers;
+		if (!vertex.Succeeded() || !fragment.Succeeded() || buffers.size() != 1 || buffers.front().Size != 16 || buffers.front().Name != "tint")
+			throw std::invalid_argument("Expected DXIL stages with a single float4 tint buffer");
+		auto draw = std::make_shared<IndexedMesh>();
+		const auto& binding = buffers.front();
+		D3D12_ROOT_PARAMETER root{};
+		root.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+		root.Constants = {binding.Binding, binding.Set, 4};
+		root.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+		D3D12_ROOT_SIGNATURE_DESC signature{};
+		signature.NumParameters = 1;
+		signature.pParameters = &root;
+		signature.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+		ComPtr<ID3DBlob> blob, errors;
+		Check(D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors), "Serialize mesh root signature");
+		Check(s.Device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&draw->Root)), "Create mesh root signature");
+		const D3D12_INPUT_ELEMENT_DESC input{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(MeshAsset::Vertex, Position), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+		desc.pRootSignature = draw->Root.Get();
+		desc.InputLayout = {&input, 1};
+		desc.VS = {vertex.Bytecode.data(), vertex.Bytecode.size()};
+		desc.PS = {fragment.Bytecode.data(), fragment.Bytecode.size()};
+		desc.SampleMask = UINT_MAX;
+		desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+		desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+		desc.RasterizerState.DepthClipEnable = TRUE;
+		desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+		desc.DepthStencilState.FrontFace = desc.DepthStencilState.BackFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
+		auto& blend = desc.BlendState.RenderTarget[0];
+		blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+		blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_ZERO;
+		blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+		blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+		blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+		desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		desc.NumRenderTargets = 1;
+		desc.RTVFormats[0] = Format;
+		desc.SampleDesc.Count = 1;
+		Check(s.Device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&draw->Pipeline)), "Create indexed mesh PSO");
+
+		D3D12_HEAP_PROPERTIES heap{};
+		heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+		D3D12_RESOURCE_DESC buffer{};
+		buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		buffer.Width = static_cast<UINT64>(vertices.size_bytes()) + indices.size_bytes();
+		buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = 1;
+		buffer.SampleDesc.Count = 1;
+		buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		Check(s.Device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&draw->Geometry)), "Upload indexed mesh");
+		void* mapped = nullptr;
+		const D3D12_RANGE empty{0, 0};
+		Check(draw->Geometry->Map(0, &empty, &mapped), "Map indexed mesh");
+		std::memcpy(mapped, vertices.data(), vertices.size_bytes());
+		std::memcpy(static_cast<std::byte*>(mapped) + vertices.size_bytes(), indices.data(), indices.size_bytes());
+		draw->Geometry->Unmap(0, nullptr);
+		auto base = draw->Geometry->GetGPUVirtualAddress();
+		draw->Vertices = {base, static_cast<UINT>(vertices.size_bytes()), sizeof(MeshAsset::Vertex)};
+		draw->Indices = {base + vertices.size_bytes(), static_cast<UINT>(indices.size_bytes()), DXGI_FORMAT_R32_UINT};
+		s.Mesh = std::move(draw);
+	}
+
+	bool Bootstrap::PresentMesh(const std::array<float, 4>& tint)
+	{
+		if (!m_State->Mesh)
+			throw std::logic_error("SetMesh must succeed before PresentMesh");
+		return Present({0, 0, 0, 1}, &tint);
+	}
+
 	bool Bootstrap::PresentClear(const std::array<float, 4>& color)
+	{
+		return Present(color, nullptr);
+	}
+
+	bool Bootstrap::Present(const std::array<float, 4>& color, const std::array<float, 4>* tint)
 	{
 		auto& s = *m_State;
 		if (s.Suspended)
@@ -223,6 +322,26 @@ namespace Mixture::D3D12
 		};
 		transition(D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
 		frame.List->ClearRenderTargetView(frame.Target, color.data(), 0, nullptr);
+		const auto size = frame.Color->GetDesc();
+		const auto width = static_cast<UINT>(size.Width);
+		const auto height = size.Height;
+		frame.InFlight = tint ? s.Mesh : nullptr;
+		if (tint)
+		{
+			const auto& draw = *frame.InFlight;
+			D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width), static_cast<float>(height), 0, 1};
+			D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+			frame.List->RSSetViewports(1, &viewport);
+			frame.List->RSSetScissorRects(1, &scissor);
+			frame.List->OMSetRenderTargets(1, &frame.Target, FALSE, nullptr);
+			frame.List->SetGraphicsRootSignature(draw.Root.Get());
+			frame.List->SetPipelineState(draw.Pipeline.Get());
+			frame.List->SetGraphicsRoot32BitConstants(0, 4, tint->data(), 0);
+			frame.List->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			frame.List->IASetVertexBuffers(0, 1, &draw.Vertices);
+			frame.List->IASetIndexBuffer(&draw.Indices);
+			frame.List->DrawIndexedInstanced(draw.Indices.SizeInBytes / 4, 1, 0, 0, 0);
+		}
 		transition(D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
 		D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
 		dst.pResource = s.Readback.Get();
@@ -230,7 +349,7 @@ namespace Mixture::D3D12
 		dst.PlacedFootprint.Footprint = {Format, 1, 1, 1, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT};
 		src.pResource = frame.Color.Get();
 		src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-		const D3D12_BOX box{0, 0, 0, 1, 1, 1};
+		const D3D12_BOX box{width / 2, height / 2, 0, width / 2 + 1, height / 2 + 1, 1};
 		frame.List->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
 		transition(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
 		Check(frame.List->Close(), "Close list");
