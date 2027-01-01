@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include <slang/slang.h>
@@ -62,7 +63,7 @@ namespace Mixture
 		return CompileDetailed(source, AssetManager::Get().GetGraphicsAPI());
 	}
 
-	auto ShaderCompiler::CompileDetailed(const std::string& source, RHI::GraphicsAPI graphicsAPI) -> ShaderCompileResult
+	static auto CompileProgram(const std::string& source, RHI::GraphicsAPI graphicsAPI, std::optional<RHI::ShaderStage> stage) -> ShaderCompileResult
 	{
 		ShaderCompileResult result;
 		if (source.size() > std::numeric_limits<uint32_t>::max())
@@ -103,7 +104,8 @@ namespace Mixture
 
 		targetDesc.flags = 0;
 #ifdef OPAL_DEBUG
-		targetDesc.flags |= SLANG_TARGET_FLAG_GENERATE_WHOLE_PROGRAM;
+		if (!stage)
+			targetDesc.flags |= SLANG_TARGET_FLAG_GENERATE_WHOLE_PROGRAM;
 #endif
 
 		// Configure and Create the Compilation Session
@@ -175,10 +177,34 @@ namespace Mixture
 		Slang::ComPtr<slang::IBlob> codeBlob;
 		Slang::ComPtr<slang::IBlob> targetDiagnosticsBlob;
 
-		const SlangResult targetResult = linkedProgram->getTargetCode(
-			0,
-			codeBlob.writeRef(),
-			targetDiagnosticsBlob.writeRef());
+		std::optional<SlangInt> index;
+		if (stage)
+		{
+			auto* layout = linkedProgram->getLayout();
+			for (SlangInt i = 0; layout && i < definedEpCount; ++i)
+			{
+				auto* entry = layout->getEntryPointByIndex(static_cast<unsigned>(i));
+				if (!entry)
+					continue;
+				auto kind = entry->getStage();
+				if (!((*stage == RHI::ShaderStage::Vertex && kind == SLANG_STAGE_VERTEX) ||
+					  (*stage == RHI::ShaderStage::Fragment && kind == SLANG_STAGE_FRAGMENT) ||
+					  (*stage == RHI::ShaderStage::Compute && kind == SLANG_STAGE_COMPUTE)))
+					continue;
+				if (index)
+				{
+					result.Diagnostics = "Ambiguous DXIL stage";
+					return result;
+				}
+				index = i;
+			}
+			if (!index)
+			{
+				result.Diagnostics = "Missing DXIL stage";
+				return result;
+			}
+		}
+		const SlangResult targetResult = index ? linkedProgram->getEntryPointCode(*index, 0, codeBlob.writeRef(), targetDiagnosticsBlob.writeRef()) : linkedProgram->getTargetCode(0, codeBlob.writeRef(), targetDiagnosticsBlob.writeRef());
 
 		if (targetDiagnosticsBlob && targetDiagnosticsBlob->getBufferSize() > 0)
 		{
@@ -218,7 +244,8 @@ namespace Mixture
 					for (auto& resource : resources)
 					{
 						const auto it = std::ranges::find(declarations, resource.Name,
-                                                        [](const auto& decl) -> const auto& { return decl.Name; });
+														  [](const auto& decl) -> const auto&
+														  { return decl.Name; });
 						if (it == declarations.end())
 						{
 							result.Diagnostics += "Missing logical binding for " + resource.Name;
@@ -231,11 +258,11 @@ namespace Mixture
 					return true;
 				};
 				auto& native = result.Reflection;
-                if (native.Material.Mode != logical.Material.Mode)
-                {
-                    result.Diagnostics += "Material argument buffer does not match its logical layout";
-                    result.Bytecode.clear();
-                }
+				if (native.Material.Mode != logical.Material.Mode)
+				{
+					result.Diagnostics += "Material argument buffer does not match its logical layout";
+					result.Bytecode.clear();
+				}
 				if (!mapSlots(native.UniformBuffers, logical.UniformBuffers) || !mapSlots(native.Textures, logical.Textures) || !mapSlots(native.Samplers, logical.Samplers) || !mapSlots(native.StorageBuffers, logical.StorageBuffers) || !mapSlots(native.StorageImages, logical.StorageImages))
 					result.Bytecode.clear();
 			}
@@ -245,11 +272,21 @@ namespace Mixture
 			result.Diagnostics += result.Diagnostics.empty() ? "Shader reflection is unavailable" : "\nShader reflection is unavailable";
 		}
 
-        if (!result.Reflection.ValidMaterialLayout())
-        {
-            result.Diagnostics += "Material shader requires matched image and sampler bindings at set 3";
-            result.Bytecode.clear();
-        }
+		if (!result.Reflection.ValidMaterialLayout())
+		{
+			result.Diagnostics += "Material shader requires matched image and sampler bindings at set 3";
+			result.Bytecode.clear();
+		}
 		return result;
+	}
+
+	auto ShaderCompiler::CompileDetailed(const std::string& source, RHI::GraphicsAPI graphicsAPI) -> ShaderCompileResult
+	{
+		return CompileProgram(source, graphicsAPI, std::nullopt);
+	}
+
+	auto ShaderCompiler::CompileDxilStage(const std::string& source, RHI::ShaderStage stage) -> ShaderCompileResult
+	{
+		return CompileProgram(source, RHI::GraphicsAPI::D3D12, stage);
 	}
 } // namespace Mixture

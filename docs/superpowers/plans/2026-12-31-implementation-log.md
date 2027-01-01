@@ -223,3 +223,7 @@ Repeated the local macOS commands above. clang-format -i and --dry-run --Werror 
 codex/playable-async-scripts. PendingReloadKeepsPlayerAndRejectsStaleGeneration failed to compile before PollReload existed. Preparation now stops before assembly loading, with one pending job per player. The application thread compares revisions, rejects stale generations and binds the latest transform before Create. The existing synchronous API waits for the same path. Play polls each tick. Editor validation uses an owned source copy, suppresses superseded saves and joins on detach. Activation and teardown can still block. Manual editor interaction pending.
 
 Repeated local macOS prerequisites including clang-format -i and --dry-run --Werror on seven files, clang-tidy -p build on four changed translation units and Zig Windows x64 compilation of ScriptRuntime.cpp. Release XML 322 passed with no skips or failures, Python 52 passed, Editor built and SmokePlayable.py --scenario play passed. Hosted runners pending.
+
+### DXIL stages
+
+codex/playable-dxil-stages. ReflectsIndexedDrawStages initially had no per-stage API. Slang now emits distinct vertex and fragment DXIL for a single module, reflects tint at b2 and rejects a missing stage. Existing whole-program entry points retained. Repeated macOS prerequisites with 323 native and 52 Python passes, Editor built. clang-format and clang-tidy passed. Zig x64 Windows objects compiled for ShaderCompiler.cpp and D3D12GraphicsTests.cpp. This validates shader generation only.
