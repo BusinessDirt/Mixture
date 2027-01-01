@@ -2,6 +2,8 @@
 #include "Panels/IEditorPanel.hpp"
 #include "Mixture/Scripting/ScriptAsset.hpp"
 #include <vector>
+#include <expected>
+#include <future>
 
 namespace Mixture
 {
@@ -11,6 +13,8 @@ namespace Mixture
 		ScriptEditorPanel() : IEditorPanel("Script Editor", false) {}
 
 		void OnDrawImGui() override;
+		void OnUpdate(float dt) override;
+		void OnDetach() override;
 
 	private:
 		void Open(UUID id);
@@ -18,5 +22,8 @@ namespace Mixture
 		UUID m_ID = 0;
 		std::vector<char> m_Buffer;
 		std::string m_Saved, m_Message;
+		std::future<std::expected<void, std::string>> m_Check;
+		bool m_SaveAfterCheck = false;
+		bool m_Superseded = false;
 	};
 } // namespace Mixture

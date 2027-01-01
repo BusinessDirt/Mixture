@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <future>
 #include <sstream>
 #include <thread>
 #ifdef _WIN32
@@ -209,32 +210,11 @@ namespace Mixture
 			}
 		}
 
-		auto Load(std::string_view source, Entity* actor = nullptr) -> std::expected<void, std::string>
+		auto Compile(std::string_view source, bool prepare = false) -> std::expected<void, std::string>
 		{
 			if (source.empty() || source.size() > 65536)
 				return std::unexpected("Source empty or over script budget");
-			std::string request = "check";
-			if (actor)
-			{
-				if (!actor->HasComponent<TransformComponent>())
-					return std::unexpected("Missing player transform");
-				const auto& pos = actor->GetComponent<TransformComponent>().Position;
-				request = std::format("start {} {} {} {}", static_cast<uint64_t>(actor->GetUUID()), pos.x, pos.y, pos.z);
-				if (actor->HasComponent<MeshRendererComponent>())
-				{
-					const auto& parameters = actor->GetComponent<MeshRendererComponent>().ScriptParameters;
-					if (parameters.size() > 32)
-						return std::unexpected("Too many script parameters");
-					for (const auto& [key, value] : parameters)
-					{
-						if (key.empty() || key.size() > 64 || !std::isfinite(value))
-							return std::unexpected("Invalid script parameter");
-						request += ' ';
-						AppendHex(request, key);
-						request += std::format(" {}", value);
-					}
-				}
-			}
+			std::string request = prepare ? "prepare" : "check";
 			request += '\n';
 			AppendHex(request, source);
 			auto path = HostPath();
@@ -243,7 +223,34 @@ namespace Mixture
 			auto reply = Request(std::move(request), 15000);
 			if (!reply)
 				return std::unexpected(reply.error());
-			Created = actor != nullptr;
+			return {};
+		}
+
+		auto Activate(Entity& entity) -> std::expected<void, std::string>
+		{
+			if (!entity.HasComponent<TransformComponent>())
+				return std::unexpected("Missing player transform");
+			const auto& pos = entity.GetComponent<TransformComponent>().Position;
+			auto request = std::format("start {} {} {} {}", static_cast<uint64_t>(entity.GetUUID()), pos.x, pos.y, pos.z);
+			if (entity.HasComponent<MeshRendererComponent>())
+			{
+				const auto& parameters = entity.GetComponent<MeshRendererComponent>().ScriptParameters;
+				if (parameters.size() > 32)
+					return std::unexpected("Too many script parameters");
+				for (const auto& [key, value] : parameters)
+				{
+					if (key.empty() || key.size() > 64 || !std::isfinite(value))
+						return std::unexpected("Invalid script parameter");
+					request += ' ';
+					AppendHex(request, key);
+					request += std::format(" {}", value);
+				}
+			}
+
+			auto reply = Request(std::move(request), 1500);
+			if (!reply)
+				return std::unexpected(reply.error());
+			Created = true;
 			return {};
 		}
 
@@ -284,6 +291,12 @@ namespace Mixture
 		}
 	};
 
+	struct ScriptRuntime::Pending
+	{
+		uint64_t Revision = 0, Generation = 0;
+		std::future<std::expected<std::unique_ptr<Instance>, std::string>> Compilation;
+	};
+
 	ScriptRuntime::ScriptRuntime(Ref<Scene> scene, bool trusted) : m_Scene(std::move(scene)), m_Trusted(trusted) {}
 
 	ScriptRuntime::~ScriptRuntime() = default;
@@ -291,7 +304,7 @@ namespace Mixture
 	auto ScriptRuntime::Validate(std::string_view source) -> std::expected<void, std::string>
 	{
 		Instance check;
-		return check.Load(source);
+		return check.Compile(source);
 	}
 
 	auto ScriptRuntime::Start(UUID id, std::string_view source) -> std::expected<void, std::string>
@@ -303,18 +316,75 @@ namespace Mixture
 
 	auto ScriptRuntime::Reload(UUID id, std::string_view source) -> std::expected<void, std::string>
 	{
+		m_Pending.erase(id);
+		auto result = PollReload(id, 0, source, true);
+		if (!result)
+			return std::unexpected(result.error());
+		return {};
+	}
+
+	auto ScriptRuntime::PollReload(UUID id, uint64_t revision, std::string_view source, bool wait) -> std::expected<bool, std::string>
+	{
 		if (!m_Trusted || !m_Scene)
 			return std::unexpected("Script execution denied");
 		auto entity = m_Scene->GetEntityByUUID(id);
 		if (!entity.IsValid())
+		{
+			m_Pending.erase(id);
 			return std::unexpected("Missing entity");
-		auto candidate = std::make_unique<Instance>();
-		candidate->Generation = entity.GetID();
-		auto loaded = candidate->Load(source, &entity);
-		if (!loaded)
-			return loaded;
-		m_Instances.insert_or_assign(id, std::move(candidate));
-		return {};
+		}
+		try
+		{
+			auto& job = m_Pending[id];
+			if (job && job->Generation != entity.GetID())
+			{
+				m_Pending.erase(id);
+				return std::unexpected("Stale script entity");
+			}
+			// Drain a superseded compilation before launching another. Only one worker per player.
+			if (job && job->Revision != revision)
+			{
+				if (!wait && job->Compilation.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+					return false;
+				job.reset();
+			}
+			if (!job)
+			{
+				if (source.empty() || source.size() > 65536)
+				{
+					m_Pending.erase(id);
+					return std::unexpected("Source empty or over script budget");
+				}
+				job = std::make_unique<Pending>();
+				job->Revision = revision;
+				job->Generation = entity.GetID();
+				job->Compilation = std::async(std::launch::async, [text = std::string(source)]() -> std::expected<std::unique_ptr<Instance>, std::string>
+											  {
+auto candidate=std::make_unique<Instance>();
+auto compiled=candidate->Compile(text,true);
+if(!compiled)return std::unexpected(compiled.error());
+return candidate; });
+				if (!wait)
+					return false;
+			}
+			if (!wait && job->Compilation.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+				return false;
+			auto candidate = job->Compilation.get();
+			m_Pending.erase(id);
+			if (!candidate)
+				return std::unexpected(candidate.error());
+			(*candidate)->Generation = entity.GetID();
+			auto result = (*candidate)->Activate(entity);
+			if (!result)
+				return std::unexpected(result.error());
+			m_Instances.insert_or_assign(id, std::move(*candidate));
+			return true;
+		}
+		catch (const std::exception& error)
+		{
+			m_Pending.erase(id);
+			return std::unexpected(error.what());
+		}
 	}
 
 	auto ScriptRuntime::Update(UUID id, float dt, ActionState actions, float speed) -> std::expected<bool, std::string>
@@ -350,6 +420,7 @@ namespace Mixture
 
 	void ScriptRuntime::Destroy(UUID id)
 	{
+		m_Pending.erase(id);
 		m_Instances.erase(id);
 	}
 } // namespace Mixture

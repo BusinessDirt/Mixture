@@ -51,6 +51,30 @@ public sealed class Player : Script
 		EXPECT_EQ(pos.y, -2.f);
 	}
 
+	TEST(ScriptTests, PendingReloadKeepsPlayerAndRejectsStaleGeneration)
+	{
+		auto scene = Scene::Create();
+		auto actor = scene->CreateEntityWithUUID(202, "Player");
+		ScriptRuntime denied(scene);
+		EXPECT_FALSE(denied.PollReload(202, 1, Player));
+		ScriptRuntime runtime(scene, true);
+		ASSERT_TRUE(runtime.Start(202, Player));
+		auto pending = runtime.PollReload(202, 1, "bad syntax");
+		ASSERT_TRUE(pending);
+		EXPECT_FALSE(*pending);
+		ASSERT_TRUE(runtime.Update(202, .5f, {1, 0, false}, 2));
+		EXPECT_EQ(actor.GetComponent<TransformComponent>().Position.x, 1);
+		auto replaced = runtime.PollReload(202, 2, Player, true);
+		ASSERT_TRUE(replaced) << replaced.error();
+		EXPECT_TRUE(*replaced);
+		ASSERT_TRUE(runtime.PollReload(202, 3, Player));
+		scene->DestroyEntity(actor);
+		scene->CreateEntityWithUUID(202, "New player");
+		EXPECT_FALSE(runtime.PollReload(202, 3, Player, true));
+		runtime.Destroy(202);
+		EXPECT_FALSE(runtime.Active(202));
+	}
+
 	TEST(ScriptTests, BrokenInstanceIsolation)
 	{
 		auto scene = Scene::Create();

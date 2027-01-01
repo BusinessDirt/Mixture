@@ -55,15 +55,19 @@ internal static class Program
         Console.SetIn(TextReader.Null);
         try
         {
-            var mode = input.ReadLine()!.Split(' ');
+            var command = input.ReadLine();
             using var image = Compile(Encoding.UTF8.GetString(Convert.FromHexString(input.ReadLine()!)));
             // Inspection stops before loading any assembly or running module initializers.
-            if (mode[0] == "check")
+            if (command == "check")
             {
                 output.WriteLine("OK");
                 return;
             }
-            if (mode[0] != "start") return;
+            if (command != "prepare") return;
+            output.WriteLine("OK");
+            // Only the owner thread may authorize loading a still-current candidate.
+            var mode = input.ReadLine()?.Split(' ');
+            if (mode is null || mode[0] != "start") return;
             var type = Assembly.Load(image.ToArray()).GetType("Player", true)!;
             var instance = (Script)Activator.CreateInstance(type)!;
             instance.Bind(mode);
