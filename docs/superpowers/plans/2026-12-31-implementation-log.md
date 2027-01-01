@@ -189,3 +189,19 @@ zig c++ -target x86_64-windows-gnu -std=c++23 -IMixture/include -IOpal/include -
 ```
 
 [Run 53112585296](https://github.com/BusinessDirt/Mixture/actions/runs/53112585296) passed hosted macOS and Linux on 7e3abed only. All three hosted platforms remain pending for this change, including MSVC and the Windows process transport. No manual dispatch or hardware sign-off.
+
+### Windows capability linker regression
+
+[Build 94](https://github.com/BusinessDirt/Mixture/actions/runs/53150319242) on 35bb711 passed quick checks, Ubuntu and macOS. MSVC 14.44.35207 failed linking Tests with LNK2019 in CapabilitiesTests.obj. The Windows Unicode preprocessor expanded the engine return type to DeviceCapabilitiesW. A synthetic GDI macro before the public header reproduced the missing type before the fix. Preserve the caller macro across the header and remove it locally in the implementation. The regression now checks the return type before including additional platform headers.
+
+Cross-check with Zig 0.14.1 from the repository root, repeating with each source and its own object path.
+
+```sh
+for source in Mixture/src/Mixture/Render/RHI/DeviceCapabilities.cpp Tests/src/CapabilitiesTests.cpp; do
+  zig c++ -target x86_64-windows-gnu -std=c++23 -IMixture/include -IOpal/include -isystem vendor/glm -isystem vendor/spdlog/include -DOPAL_RELEASE -DUNICODE -D_UNICODE -I"$VULKAN_SDK/include" -Ivendor/flecs/include -Ivendor/glfw/include -Ivendor/imgui -Ivendor/googletest/googletest/include -c "$source" -o "/tmp/$(basename "$source").obj"
+done
+```
+
+Both objects compiled. Windows preprocessing with -E instead of -c shows DeviceCapabilities consistently. No native Windows link or execution claimed.
+
+Repeated the macOS verification prerequisites above with SDK 10.0.405. Python 52 passed, native Release XML 319 passed with no skips or failures, Editor built. clang-format -i and --dry-run --Werror passed on all three files. clang-tidy -p build passed on both translation units.

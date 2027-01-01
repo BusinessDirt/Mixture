@@ -6,6 +6,9 @@
 #include "Mixture/Render/RHI/DeviceCapabilities.hpp"
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 
+// Vulkan headers can import the Windows GDI macro in this translation unit.
+#undef DeviceCapabilities
+
 namespace Mixture::RHI
 {
 	auto GetCapabilities(const IGraphicsDevice& device) -> DeviceCapabilities
