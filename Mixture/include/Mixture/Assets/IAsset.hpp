@@ -26,6 +26,7 @@ namespace Mixture
 		Shader = 3,
 		Material = 4,
 		Scene = 5,
+		AudioClip = 6,
 		Count // Helper for array sizing
 	};
 
@@ -139,6 +140,8 @@ namespace Mixture
 				return "Material";
 			case AssetType::Scene:
 				return "Scene";
+			case AssetType::AudioClip:
+				return "AudioClip";
 			case AssetType::Count:
 				return "Count";
 			}

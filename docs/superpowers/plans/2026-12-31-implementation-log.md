@@ -61,3 +61,7 @@ Release Tests and Editor built. 296 native XML tests without skips, 50 Python, n
 ## controllers
 
 codex/playable-controllers. Actions.hpp absent at baseline. Poll mapped GLFW devices each frame to avoid owning the global joystick callback. Left stick or WASD moves and south or Space triggers. Tested radial clamp, finite bounds, disconnect, capture and edge retention across ticks. Release builds, 299 native XML cases, 50 Python, reopen, format and clang-tidy passed. Physical device, focus and unplug still pending. Playback consumes actions in the play slice.
+
+## sound
+
+codex/playable-sound. Mixer.hpp absent at baseline. Add AudioClip ID 6 and generated click 103. PCM16 mono or stereo at 48 kHz only, 2 MiB maximum. Sixteen atomic voice slots bound producer work and avoid callback locks and reference destruction. Pinned miniaudio 0.11.23 under MIT No Attribution with upstream hash and preserved vendor whitespace. Release builds, 302 native XML cases, 50 Python, reopen, format and clang-tidy passed. Exact offline samples, end, stop, loop, capacity and stale handle covered. Audible device, platform-specific teardown and non-macOS builds pending.

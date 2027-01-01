@@ -1,6 +1,8 @@
 """Regenerate the deterministic, self-contained playable mesh fixture."""
 
+import io
 import json
+import wave
 from pathlib import Path
 import struct
 
@@ -49,6 +51,12 @@ def stage_assets(root: Path, *, include_mesh: bool = True) -> None:
         path.write_bytes(payload)
         (root / (relative + ".meta")).write_text(f"GUID={identity}\nType={kind}\n", encoding="ascii")
 
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as click:
+        click.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        click.writeframes(b"".join(struct.pack("<h", (240 - i) * (40 if i < 12 else -4))
+                                   for i in range(240)))
+    write("AudioClip/click.wav", buffer.getvalue(), 103, 6)
     if include_mesh:
         write("Mesh/triangle.glb", TRIANGLE.read_bytes(), 71, 2)
     write("Material/surface", b"Material 2 Shader 101 Texture albedo 102 Parameters 3 "
