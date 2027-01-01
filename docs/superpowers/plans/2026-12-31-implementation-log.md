@@ -81,3 +81,7 @@ codex/playable-handoffs. Replayed existing graph contracts on the same source re
 ## pressure
 
 codex/playable-pressure. S1 replay. Measured two decoded triangle payloads at 524 bytes before admission. With that resident cap and 64 MiB pending, obsolete submission completed last and only one revision committed. CameraReversalDuringShaderReload recorded 2450 bytes versus historical 2354 and first residency 28907 us. Do not infer a speedup. No native GPU pressure or cold/warm distribution from this fake upload. Release builds, 305 XML, 51 Python, reopen, format and clang-tidy passed.
+
+## residency
+
+codex/playable-residency. S2 regression only. Overflow, zero range, unsupported last valid range, explicit whole fallback, desired detail, cancellation and priority passed with existing SharedDemand, MockSpatialProvider and Detach. Release builds, 306 native XML cases and 51 Python passed. Format and clang-tidy clean. No partial capabilities advertised.

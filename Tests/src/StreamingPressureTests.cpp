@@ -85,3 +85,40 @@ namespace Mixture::Tests
 		EXPECT_EQ(next.Status(), ResidencyStatus::Published);
 	}
 } // namespace Mixture::Tests
+
+namespace Mixture::Tests
+{
+	TEST(StreamingPressureTests, RangeOverflowAndExplicitFallback)
+	{
+		auto& assets = AssetManager::Get();
+		assets.Init();
+
+		struct Cleanup
+		{
+			~Cleanup()
+			{
+				AssetManager::Get().Shutdown();
+			}
+		} cleanup;
+
+		constexpr auto maximum = std::numeric_limits<uint32_t>::max();
+		EXPECT_EQ(assets.RequestMipRange(71, maximum - 1, 2, 0, FallbackPolicy::Whole).Status(), ResidencyStatus::Invalid);
+		EXPECT_EQ(assets.RequestMeshLOD(71, maximum, 0, FallbackPolicy::Whole).Status(), ResidencyStatus::Invalid);
+		EXPECT_EQ(assets.RequestMipRange(71, 0, 0).Status(), ResidencyStatus::Invalid);
+		auto unsupported = assets.RequestMipRange(71, maximum - 1, 1);
+		EXPECT_EQ(unsupported.Status(), ResidencyStatus::Unsupported);
+		EXPECT_FALSE(unsupported.Effective());
+		auto partial = assets.RequestMipRange(71, 1, 2, 10, FallbackPolicy::Whole);
+		auto whole = assets.RequestAsset(71, 20);
+		assets.CancelRequest(whole);
+		assets.SetStreamingPriority(partial, 30);
+		assets.PublishPending();
+		auto snapshot = assets.QueryResidency(71);
+		ASSERT_EQ(snapshot.Desired.size(), 1u);
+		EXPECT_EQ(snapshot.Desired.front(), (ResidencyDetail{DetailKind::Mips, 1, 2}));
+		EXPECT_EQ(snapshot.Effective, ResidencyDetail{});
+		EXPECT_EQ(snapshot.Priority, 30u);
+		EXPECT_EQ(whole.Status(), ResidencyStatus::Cancelled);
+		EXPECT_FALSE(snapshot.Active);
+	}
+} // namespace Mixture::Tests
