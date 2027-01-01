@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MaskedDraw.hpp"
+#include "Mixture/Render/RHI/DeviceCapabilities.hpp"
 #include "Mixture/Assets/RuntimeAssets.hpp"
 #include "Mixture/Core/Threading/TaskSystem.hpp"
 #include "Mixture/Render/RHI/IGraphicsContext.hpp"
@@ -18,6 +19,19 @@ namespace Mixture::Tests
 	{
 		auto& device = context.GetDevice();
 		const auto api = context.GetAPI();
+		if (api == RHI::GraphicsAPI::Vulkan)
+		{
+			const auto caps = RHI::GetCapabilities(device);
+			EXPECT_FALSE(caps.Adapter.empty());
+			EXPECT_TRUE(caps.GraphicsFamily);
+			EXPECT_TRUE(caps.AllocatedBytes);
+			EXPECT_TRUE(caps.MaxTexture2D);
+			EXPECT_TRUE(caps.SampledImagesPerStage);
+			EXPECT_EQ(caps.MaterialIndexing, device.SupportsMaterialIndexing());
+			EXPECT_FALSE(caps.RayShadows);
+			::testing::Test::RecordProperty("Adapter", caps.Adapter);
+			::testing::Test::RecordProperty("DriverVersion", std::to_string(caps.DriverVersion.value_or(0)));
+		}
 		TaskSystem::Init(2);
 
 		struct Stop

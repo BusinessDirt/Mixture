@@ -105,3 +105,7 @@ codex/playable-script-editor. Script is ID 7. Scene 3 reads versions 1 and 2, st
 ## capabilities
 
 codex/playable-capabilities. R1 portable fallback. A free query keeps the existing device vtable unchanged. Optional limits distinguish missing measurements from zero. Unsupported requests chose one sample and left optional features disabled. Release builds, 315 native XML, 52 Python, reopen, format and clang-tidy passed.
+
+## vulkan-probe
+
+codex/playable-vulkan-probe. Vulkan reports physical limits, selected families, driver version and VMA allocation bytes. Apple M2 via MoltenVK driver 10400. Material draw probe passed. Both Release builds, 315 native, 52 Python, format and tidy passed including both fixture translation units. No timestamp or ray flags inferred from extensions.
