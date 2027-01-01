@@ -1,4 +1,6 @@
 #include "mxpch.hpp"
+#include "Mixture/Assets/ChunkIndex.hpp"
+#include <cmath>
 #include "Mixture/Audio/AudioClip.hpp"
 #include "Mixture/Scene/SceneDocument.hpp"
 #include "Mixture/Assets/GltfImporter.hpp"
@@ -159,6 +161,14 @@ namespace Mixture
 			   EnqueueLoad({.Type = metadata.Type, .Path = metadata.FilePath, .ID = id, .Magic = 0}, true);
 	}
 
+	bool AssetManager::ReplaceCookedLevel(UUID id, uint32_t level, uint64_t revision)
+	{
+		const auto metadata = AssetRegistry::Get().GetMetadata(id);
+		if (level >= 32 || !metadata.ID.IsValid() || metadata.FilePath.extension() != ".mxch" || (metadata.Type != AssetType::Mesh && metadata.Type != AssetType::Texture))
+			return false;
+		return EnqueueLoad({.Type = metadata.Type, .Path = metadata.FilePath, .ID = id, .Magic = 0, .Detail = {metadata.Type == AssetType::Mesh ? DetailKind::MeshLOD : DetailKind::Mips, level, 1}, .CookRevision = revision}, true);
+	}
+
 	auto AssetManager::CancelLoad(UUID id) -> bool
 	{
 		std::scoped_lock lock(m_CacheMutex);
@@ -241,6 +251,12 @@ namespace Mixture
 
 	auto AssetManager::EnqueueLoad(LoadRequest request, bool replace) -> bool
 	{
+		if (request.Path.extension() == ".mxch" && request.Detail.Kind == DetailKind::Whole)
+		{
+			if (request.Type != AssetType::Mesh && request.Type != AssetType::Texture)
+				return false;
+			request.Detail.Kind = request.Type == AssetType::Mesh ? DetailKind::MeshLOD : DetailKind::Mips;
+		}
 		auto pending = CreateRef<LoadRequest>(std::move(request));
 		Ref<IAssetExecutor> executor;
 		{
@@ -503,7 +519,20 @@ namespace Mixture
 		}
 
 		const auto endOffset = static_cast<std::streamoff>(end);
-		const auto fileSize = static_cast<uintmax_t>(endOffset);
+		auto fileSize = static_cast<uintmax_t>(endOffset);
+		std::streamoff start = 0;
+		if (path.extension() == ".mxch")
+		{
+			auto row = LocateChunk(stream, request->ID, request->CookRevision, request->Detail);
+			if (!row)
+			{
+				OPAL_WARN("Assets", "{}", row.error());
+				return {};
+			}
+			start = static_cast<std::streamoff>(row->Offset);
+			fileSize = row->Stored;
+			request->CookRevision = row->Revision;
+		}
 		if (fileSize > std::numeric_limits<size_t>::max() || fileSize > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()))
 		{
 			OPAL_ERROR("AssetManager", "Asset file is too large to read safely: {}", fullPath->string());
@@ -514,7 +543,7 @@ namespace Mixture
 			std::scoped_lock lock(m_CacheMutex);
 			if (fileSize > m_CompressedLimit || (type == AssetType::AudioClip && fileSize > ClipLimit) || (type == AssetType::Scene && fileSize > SceneFileLimit) ||
 				(type == AssetType::Material && fileSize > 4096) ||
-				(type == AssetType::Mesh && fileSize > (path.extension() == ".glb" ? GlbInputLimit : 4096)))
+				(type == AssetType::Mesh && fileSize > ((path.extension() == ".glb" || path.extension() == ".mxch") ? GlbInputLimit : 4096)))
 			{
 				OPAL_WARN("AssetManager", "Input exceeds read budget: {}", path.string());
 				return {};
@@ -528,7 +557,7 @@ namespace Mixture
 			m_Compressed += request->Compressed;
 		}
 		OwnedBytes data(request->Compressed);
-		stream.seekg(0, std::ios::beg);
+		stream.seekg(start, std::ios::beg);
 
 		constexpr size_t ReadChunkSize = 1024 * 1024;
 		size_t offset = 0;
@@ -568,7 +597,7 @@ namespace Mixture
 		switch (request->Type)
 		{
 		case AssetType::Texture:
-			payload = TextureSerializer::DecodedBytes(data, request->Path);
+			payload = request->Path.extension() == ".mxch" ? data.size() : TextureSerializer::DecodedBytes(data, request->Path);
 			if (!payload || payload > SIZE_MAX / 4)
 				return false;
 			scratch = payload * 4;
@@ -599,7 +628,7 @@ namespace Mixture
 			break;
 		case AssetType::Material:
 		case AssetType::Mesh:
-			if (request->Type == AssetType::Mesh && request->Path.extension() == ".glb")
+			if (request->Type == AssetType::Mesh && (request->Path.extension() == ".glb" || request->Path.extension() == ".mxch"))
 			{
 				if (data.size() > GlbInputLimit)
 					return false;
@@ -642,6 +671,23 @@ namespace Mixture
 	// Consume the moved byte buffer before Complete releases its compressed-byte reservation.
 	Ref<IAsset> AssetManager::Decode(OwnedBytes data, const AssetMetadata& metadata) // NOLINT(performance-unnecessary-value-param)
 	{
+		if (metadata.FilePath.extension() == ".mxch")
+		{
+			if (metadata.Type == AssetType::Mesh)
+			{
+				auto mesh = ImportGlb(std::as_bytes(std::span(data)), metadata);
+				if (!mesh)
+				{
+					OPAL_WARN("Assets", "{}", mesh.error());
+					return {};
+				}
+				return *mesh;
+			}
+			const auto side = static_cast<uint32_t>(std::sqrt(data.size() / 4));
+			if (!side || size_t(side) * side * 4 != data.size())
+				return {};
+			return CreateRef<TextureAsset>(metadata.ID, metadata.FilePath.filename().string(), side, side, RHI::Format::R8G8B8A8_UNORM, Vector<uint8_t>(data.begin(), data.end()));
+		}
 		return m_Serializers.at(metadata.Type)->Load(data, metadata);
 	}
 
@@ -733,10 +779,10 @@ namespace Mixture
 		snapshot.Pending.reset();
 		std::scoped_lock lock(m_CacheMutex);
 		if (m_LoadingAssets.contains(id))
-			snapshot.Pending = ResidencyDetail{};
+			snapshot.Pending = m_LoadingAssets.at(id)->Detail;
 		if (auto asset = m_AssetCache.Get(id))
 		{
-			snapshot.Active = ResidencyDetail{};
+			snapshot.Active = m_Revisions.at(id).Detail;
 			snapshot.Pin = asset;
 			if (auto material = std::dynamic_pointer_cast<const Material>(asset))
 				snapshot.Bindings = material->Bindings();
@@ -1234,7 +1280,7 @@ namespace Mixture
 				}
 				m_LoadingAssets.erase(it);
 				auto prior = m_Revisions.find(request->ID);
-				if (!commit || (prior != m_Revisions.end() && prior->second.Generation != request->Generation) ||
+				if (!commit || (prior != m_Revisions.end() && request->CookRevision && request->CookRevision < prior->second.CookRevision) || (prior != m_Revisions.end() && prior->second.Generation != request->Generation) ||
 					!MakeRoom(request->ID, request->EffectivePriority(m_Boundary),
 							  candidate.Bytes + candidate.ReservedGPU))
 				{
@@ -1266,7 +1312,7 @@ namespace Mixture
 				// Private upload hooks ran before the lock. Subscribers run after release.
 				if (shaderSwap)
 					shaderGeneration = shaderSwap();
-				record->second = {request->Generation, m_NextRevision++, m_Boundary};
+				record->second = {request->Generation, m_NextRevision++, m_Boundary, request->Detail, request->CookRevision};
 				if (staged)
 					m_Dependencies = std::move(*staged);
 				for (auto& [material, bindings] : changes)

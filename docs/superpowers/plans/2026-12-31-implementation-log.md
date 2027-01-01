@@ -85,3 +85,7 @@ codex/playable-pressure. S1 replay. Measured two decoded triangle payloads at 52
 ## residency
 
 codex/playable-residency. S2 regression only. Overflow, zero range, unsupported last valid range, explicit whole fallback, desired detail, cancellation and priority passed with existing SharedDemand, MockSpatialProvider and Detach. Release builds, 306 native XML cases and 51 Python passed. Format and clang-tidy clean. No partial capabilities advertised.
+
+## chunks
+
+codex/playable-chunks. S3 partial. python3 Scripts/python/CookPlayable.py Tests/Fixtures/Playable/triangle.mxch generated two independent square RGBA levels and two triangle GLBs, versioned with backward-only dependencies. ReplaceCookedLevel uses worker reads and existing upload/pin publication. Up to two new spatial replacements per boundary, four-unit bounded prediction, nearest instance and 8–10 hysteresis. ObsoleteRange exercised 16 requests at 64 KiB resident and 64 MiB pending with CPU assets. Existing whole calls unchanged and generic sparse capabilities remain disabled. Release builds, 310 native XML cases, 52 Python, play smoke, format and clang-tidy passed. Hardware GPU budget, speculative bytes, latency distributions, arbitrary texture formats and sparse residency unverified. Header formatting follows .clang-format.

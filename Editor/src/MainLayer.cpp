@@ -141,6 +141,7 @@ namespace Mixture
                     found = true;
                 }
             });
+            m_Spatial.Begin(eye);
             // Match SceneView visibility. Procedural geometry has no catalog entry.
             m_Scene->Each([&](const MeshRendererComponent& mesh, const TransformComponent& pose)
             {
@@ -154,7 +155,11 @@ namespace Mixture
                 if (!id.IsValid() && !mesh.MeshPath.empty())
                     id=AssetRegistry::Get().FindByPath(AssetType::Mesh,mesh.MeshPath).ID;
                 if (id.IsValid())
+                {
                     demands.push_back({id,{},priority});
+                    if(AssetRegistry::Get().GetPath(id).extension()==".mxch")
+                        m_Spatial.Add(id,pose.Position);
+                }
                 if (mesh.MaterialID.IsValid())
                     demands.push_back({mesh.MaterialID,{},priority});
             });
@@ -207,6 +212,7 @@ namespace Mixture
 	void MainLayer::OnFrameBoundary()
 	{
 		const bool captured = ImGui::GetCurrentContext() && (ImGui::GetIO().WantCaptureKeyboard || ImGui::GetIO().WantTextInput);
+		m_Spatial.Apply(AssetManager::Get());
 		m_Actions.Poll(Application::Get().GetWindow(), captured);
 	}
 

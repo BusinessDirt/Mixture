@@ -6,6 +6,7 @@
  */
 
 #include "Mixture.hpp"
+#include "SpatialDemand.hpp"
 #include "Mixture/Input/Actions.hpp"
 #include "Mixture/Assets/ResidencyManager.hpp"
 #include "BenchmarkOptions.hpp"
@@ -43,6 +44,7 @@ namespace Mixture
 		/** Install a validated scene at the owner-thread boundary. */
 		void SetScene(Ref<Scene> scene)
 		{
+			m_Spatial = {};
 			m_View = {};
 			m_Scene = std::move(scene);
 		}
@@ -69,6 +71,7 @@ namespace Mixture
 		}
 
 	private:
+		SpatialDemand m_Spatial;
 		Actions m_Actions;
 		ActionState m_CurrentActions;
 		BenchmarkWorkload m_Workload;
