@@ -170,3 +170,6 @@ git diff --name-only de6b7c7 HEAD | grep -E '^(Editor|Mixture|Tests)/.*\.(cpp|mm
 | Advanced GPU | Per-backend repeated reference, successful D3D12 fixture parity, hardware ray support and forced fallback. No ray capability enabled |
 
 Opening the PR requests quick checks and native tests. Editor builds and hardware checks require separate evidence. No manual CI dispatch or direct master push.
+
+## PR 99 corrections
+Windows run 53112585296 failed at Bootstrap.cpp C1020 on 7e3abed. Moved mxpch.hpp outside the conditional. Windows x64 Zig syntax and clang-tidy passed. Local macOS Release repeated the commands above with 319 native and 52 Python passes and Editor built. MSVC rerun pending.
