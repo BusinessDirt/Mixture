@@ -77,3 +77,7 @@ codex/playable-retirement. PartialSubmitRetainsSlot injects a third submission f
 ## handoffs
 
 codex/playable-handoffs. Replayed existing graph contracts on the same source revision as the 304 native and 51 Python tests. Four Metal benchmark modes passed workload assertions. See Tests/Benchmarks/playable-handoffs.md for commands, results and limitations. No C++ changed. Retain existing pooled fallback. Native distinct queue families, committed GPU bytes and all-mode pixel comparison remain open.
+
+## pressure
+
+codex/playable-pressure. S1 replay. Measured two decoded triangle payloads at 524 bytes before admission. With that resident cap and 64 MiB pending, obsolete submission completed last and only one revision committed. CameraReversalDuringShaderReload recorded 2450 bytes versus historical 2354 and first residency 28907 us. Do not infer a speedup. No native GPU pressure or cold/warm distribution from this fake upload. Release builds, 305 XML, 51 Python, reopen, format and clang-tidy passed.
