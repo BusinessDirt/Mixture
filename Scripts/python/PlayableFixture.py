@@ -15,11 +15,19 @@ def chunk(kind: bytes, payload: bytes, padding: bytes) -> bytes:
     return struct.pack("<I4s", len(payload), kind) + payload
 
 
-def triangle_glb() -> bytes:
+def triangle_glb(*, subdivide: bool = False) -> bytes:
     positions = struct.pack("<9f", -1, -1, 0, 1, -1, 0, 0, 1, 0)
     normals = struct.pack("<9f", *((0, 0, 1) * 3))
     texcoords = struct.pack("<6f", 0, 0, 1, 0, 0.5, 1)
-    data = positions + normals + texcoords + struct.pack("<3H", 0, 1, 2)
+    indices = (0, 1, 2)
+    if subdivide:
+        positions += struct.pack("<3f", 0, -1, 0)
+        normals += struct.pack("<3f", 0, 0, 1)
+        texcoords += struct.pack("<2f", 0.5, 0)
+        indices = (0, 3, 2, 3, 1, 2)
+    vertices = len(positions) // 12
+    index_bytes = struct.pack(f"<{len(indices)}H", *indices)
+    data = positions + normals + texcoords + index_bytes
     document = {
         "asset": {"version": "2.0"},
         "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
@@ -27,13 +35,15 @@ def triangle_glb() -> bytes:
                                     "indices": 3}]}],
         "buffers": [{"byteLength": len(data)}],
         "bufferViews": [{"buffer": 0, "byteOffset": start, "byteLength": size}
-                        for start, size in [(0, 36), (36, 36), (72, 24), (96, 6)]],
+                        for start, size in [(0, len(positions)), (len(positions), len(normals)),
+                                            (len(positions + normals), len(texcoords)),
+                                            (len(data) - len(index_bytes), len(index_bytes))]],
         "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+            {"bufferView": 0, "componentType": 5126, "count": vertices, "type": "VEC3",
              "min": [-1, -1, 0], "max": [1, 1, 0]},
-            {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
-            {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"},
-            {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"},
+            {"bufferView": 1, "componentType": 5126, "count": vertices, "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5126, "count": vertices, "type": "VEC2"},
+            {"bufferView": 3, "componentType": 5123, "count": len(indices), "type": "SCALAR"},
         ],
     }
     body = chunk(b"JSON", json.dumps(document, separators=(",", ":")).encode(), b" ")
