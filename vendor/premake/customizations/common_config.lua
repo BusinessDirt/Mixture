@@ -88,7 +88,7 @@ function application_dist_settings()
 end
 
 function windows_settings()
-    links { "%{Library.vulkan}", "Psapi" }
+    links { "%{Library.vulkan}", "Psapi", "d3d12", "dxgi", "dxguid" }
     buildoptions { "/utf-8" }
 end
 
