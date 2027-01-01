@@ -103,6 +103,7 @@ namespace Mixture
 			std::scoped_lock lock(m_CacheMutex);
 			m_AssetCache.Clear();
 			m_Revisions.clear();
+			m_Deleted.clear();
 			m_Retired.clear();
 			m_Cancelled.clear();
 			m_ReservedGPU = 0;
@@ -176,6 +177,20 @@ namespace Mixture
 		std::scoped_lock lock(m_CacheMutex);
 		DropPending(id);
 		return m_LoadingAssets.erase(id) != 0;
+	}
+
+	void AssetManager::ForgetDeleted(const AssetMetadata& expected)
+	{
+		auto& registry = AssetRegistry::Get();
+		auto current = registry.GetMetadata(expected.ID);
+		if (!current.ID.IsValid() || current.Type != expected.Type || current.FilePath != expected.FilePath)
+			return;
+		registry.UnregisterAsset(expected.ID);
+		std::scoped_lock lock(m_CacheMutex);
+		DropPending(expected.ID);
+		m_LoadingAssets.erase(expected.ID);
+		m_AssetCache.EvictLowest([&](UUID key, const auto&)
+								 { return key == expected.ID ? uint64_t{0} : UINT64_MAX; });
 	}
 
 	void AssetManager::SetAssetRoot(const std::filesystem::path& rootPath)
@@ -417,8 +432,9 @@ namespace Mixture
 			AssetMetadata current;
 			if (metadataChanged && action != FileAction::Deleted && AssetSerializer::TryLoadMetadata(assetPath, current) && current.ID == metadata.ID && current.Type == metadata.Type)
 				return;
-			CancelLoad(metadata.ID);
-			AssetRegistry::Get().UnregisterAsset(metadata.ID);
+			// GPU retirement belongs to the next application-thread boundary.
+			std::scoped_lock lock(m_CacheMutex);
+			m_Deleted.insert_or_assign(metadata.ID, metadata);
 			return;
 		}
 		if (action != FileAction::Modified)
@@ -629,8 +645,9 @@ namespace Mixture
 		case AssetType::Scene:
 			if (data.size() > SceneFileLimit)
 				return false;
-			// Bound record and hierarchy storage by the minimum encoded record size.
-			payload = data.size() * (2 + sizeof(SceneRecord) / 76);
+			// Each scalar parameter uses at least nine encoded bytes. Reserve
+			// up to 144 bytes per short key including map nodes and string storage.
+			payload = data.size() * std::max<size_t>(16, 2 + sizeof(SceneRecord) / 76);
 			scratch = data.size() * 2;
 			break;
 		case AssetType::Material:
@@ -1009,6 +1026,13 @@ namespace Mixture
 
 	void AssetManager::CollectResidency()
 	{
+		decltype(m_Deleted) deleted;
+		{
+			std::scoped_lock lock(m_CacheMutex);
+			deleted.swap(m_Deleted);
+		}
+		for (const auto& item : deleted)
+			ForgetDeleted(item.second);
 		// Snapshot before admission so even synchronous executors retry at most once per boundary.
 		std::vector<Ref<LoadRequest>> retries;
 		Ref<IAssetExecutor> executor;

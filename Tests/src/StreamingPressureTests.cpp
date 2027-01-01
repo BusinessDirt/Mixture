@@ -1,3 +1,4 @@
+#include "Mixture/Assets/AssetRegistry.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
 #include "Mixture/Assets/GltfImporter.hpp"
 #include <gtest/gtest.h>
@@ -120,5 +121,55 @@ namespace Mixture::Tests
 		EXPECT_EQ(snapshot.Priority, 30u);
 		EXPECT_EQ(whole.Status(), ResidencyStatus::Cancelled);
 		EXPECT_FALSE(snapshot.Active);
+	}
+} // namespace Mixture::Tests
+
+namespace Mixture::Tests
+{
+	TEST(StreamingPressureTests, TrashRetiresOldPinAndRestorationReadsFreshBytes)
+	{
+		auto& assets = AssetManager::Get();
+		auto& registry = AssetRegistry::Get();
+		const auto root = std::filesystem::temp_directory_path() / std::to_string(static_cast<uint64_t>(UUID()));
+
+		struct Cleanup
+		{
+			AssetManager& Assets;
+			std::filesystem::path Root;
+
+			~Cleanup()
+			{
+				Assets.Shutdown();
+				std::error_code error;
+				std::filesystem::remove_all(Root, error);
+			}
+		} cleanup{assets, root};
+
+		assets.Init();
+		const auto path = root / "Mesh/triangle.glb";
+		std::filesystem::create_directories(path.parent_path());
+		std::filesystem::copy_file("Tests/Fixtures/Playable/triangle.glb", path);
+		ASSERT_TRUE(AssetSerializer::WriteMetadata({71, AssetType::Mesh, path}));
+		assets.SetAssetRoot(root);
+		auto first = assets.RequestAsset(71);
+		assets.WaitForIdle();
+		auto pin = assets.PinResident(71);
+		ASSERT_TRUE(pin.Asset);
+		auto original = registry.GetMetadata(71);
+		ASSERT_TRUE(AssetSerializer::MovePair(root, original, {}));
+		assets.ForgetDeleted(original);
+		assets.PublishPending();
+		EXPECT_FALSE(assets.PinResident(71).Asset);
+		EXPECT_GT(assets.GetMemoryUsage().Retiring, 0u);
+		EXPECT_EQ(pin.Asset->GetID(), UUID(71));
+		std::filesystem::copy_file("Tests/Fixtures/Playable/triangle.glb", path);
+		ASSERT_TRUE(AssetSerializer::WriteMetadata({71, AssetType::Mesh, path}));
+		ASSERT_TRUE(registry.RegisterAsset(original));
+		auto restored = assets.RequestAsset(71);
+		assets.WaitForIdle();
+		const auto next = assets.PinResident(71);
+		ASSERT_TRUE(next.Asset);
+		EXPECT_NE(next.Asset, pin.Asset);
+		EXPECT_NE(next.Revision, pin.Revision);
 	}
 } // namespace Mixture::Tests

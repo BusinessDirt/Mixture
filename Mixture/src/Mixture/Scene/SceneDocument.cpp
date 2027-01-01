@@ -253,7 +253,13 @@ namespace Mixture
 	{
 		size_t bytes = sizeof(*this) + Name.capacity() + Records.capacity() * sizeof(SceneRecord);
 		for (const auto& record : Records)
+		{
 			bytes += record.Tag.Name.capacity();
+			// std::map does not expose node size. Charge the key capacity plus
+			// storage for the pair, three links, tree color and alignment.
+			for (const auto& parameter : record.ScriptParameters)
+				bytes += sizeof(parameter) + 4 * sizeof(void*) + parameter.first.capacity() + 1;
+		}
 		return bytes;
 	}
 
