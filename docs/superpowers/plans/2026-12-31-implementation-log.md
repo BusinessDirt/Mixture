@@ -173,3 +173,5 @@ Opening the PR requests quick checks and native tests. Editor builds and hardwar
 
 ## PR 99 corrections
 Windows run 53112585296 failed at Bootstrap.cpp C1020 on 7e3abed. Moved mxpch.hpp outside the conditional. Windows x64 Zig syntax and clang-tidy passed. Local macOS Release repeated the commands above with 319 native and 52 Python passes and Editor built. MSVC rerun pending.
+
+Submodules. Compared both upstream headers with diff -qw and checked git ls-files -s for mode 160000. Repeated macOS verification with 319 native and 52 Python passes and Editor built. No first-party C++ changed.
