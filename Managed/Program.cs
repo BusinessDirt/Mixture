@@ -6,6 +6,19 @@ using System.Text;
 
 public abstract class Script
 {
+    private readonly Dictionary<string, float> parameters = new(StringComparer.Ordinal);
+    public ulong EntityId { get; private set; }
+    public (float X, float Y, float Z) Position { get; internal set; }
+    public float Parameter(string name, float fallback = 0) => parameters.GetValueOrDefault(name, fallback);
+
+    internal void Bind(string[] fields)
+    {
+        EntityId = ulong.Parse(fields[1]);
+        Position = (float.Parse(fields[2]), float.Parse(fields[3]), float.Parse(fields[4]));
+        for (int i = 5; i < fields.Length; i += 2)
+            parameters.Add(Encoding.UTF8.GetString(Convert.FromHexString(fields[i])), float.Parse(fields[i + 1]));
+    }
+
     public virtual void Create() { }
     public abstract (float X, float Y, bool Click) Update(float dt, float x, float y, bool trigger, float speed);
     public virtual void Destroy() { }
@@ -42,17 +55,18 @@ internal static class Program
         Console.SetIn(TextReader.Null);
         try
         {
-            var mode = input.ReadLine();
+            var mode = input.ReadLine()!.Split(' ');
             using var image = Compile(Encoding.UTF8.GetString(Convert.FromHexString(input.ReadLine()!)));
             // Inspection stops before loading any assembly or running module initializers.
-            if (mode == "check")
+            if (mode[0] == "check")
             {
                 output.WriteLine("OK");
                 return;
             }
-            if (mode != "start") return;
+            if (mode[0] != "start") return;
             var type = Assembly.Load(image.ToArray()).GetType("Player", true)!;
             var instance = (Script)Activator.CreateInstance(type)!;
+            instance.Bind(mode);
             instance.Create();
             try
             {
@@ -60,6 +74,7 @@ internal static class Program
                 while (input.ReadLine() is string line && line != "stop")
                 {
                     var fields = line.Split(' ');
+                    instance.Position = (float.Parse(fields[5]), float.Parse(fields[6]), float.Parse(fields[7]));
                     var move = instance.Update(float.Parse(fields[0]), float.Parse(fields[1]),
                         float.Parse(fields[2]), fields[3] == "1", float.Parse(fields[4]));
                     output.WriteLine($"OK {move.X:R} {move.Y:R} {(move.Click ? 1 : 0)}");
