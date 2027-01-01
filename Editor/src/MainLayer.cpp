@@ -8,6 +8,7 @@
 #include "Mixture/Scene/Entity.hpp"
 
 #include <cmath>
+#include <imgui.h>
 #include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string>
@@ -203,8 +204,15 @@ namespace Mixture
 		}
 	}
 
+	void MainLayer::OnFrameBoundary()
+	{
+		const bool captured = ImGui::GetCurrentContext() && (ImGui::GetIO().WantCaptureKeyboard || ImGui::GetIO().WantTextInput);
+		m_Actions.Poll(Application::Get().GetWindow(), captured);
+	}
+
 	void MainLayer::OnFixedUpdate(float dt, const TickInput&)
 	{
+		m_Actions.ConsumeTick();
 		if (m_Scene)
 			m_Scene->OnUpdate(dt);
 	}
