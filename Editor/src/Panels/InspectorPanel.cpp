@@ -1,5 +1,6 @@
 #include "Panels/InspectorPanel.hpp"
 
+#include "ScriptEditing.hpp"
 #include <imgui.h>
 #include <cstring>
 #include <imgui_internal.h>
@@ -8,6 +9,52 @@
 
 namespace Mixture
 {
+	namespace
+	{
+		bool DrawScriptParameters(MeshRendererComponent& mesh, std::array<char, 65>& name)
+		{
+			auto& fields = mesh.ScriptParameters;
+			bool changed = false;
+			float speed = fields.contains("speed") ? fields.at("speed") : 1.f;
+			ImGui::BeginDisabled(fields.size() >= 32 && !fields.contains("speed"));
+			if (ImGui::DragFloat("Speed", &speed, 0.05f, 0, 100, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+				changed |= SetScriptParameter(mesh, "speed", speed);
+			ImGui::EndDisabled();
+			int index = 0;
+			for (auto it = fields.begin(); it != fields.end();)
+			{
+				if (it->first == "speed")
+				{
+					++it;
+					continue;
+				}
+				ImGui::PushID(index++);
+				ImGui::TextUnformatted(it->first.c_str());
+				float value = it->second;
+				if (ImGui::DragFloat("##value", &value, .05f))
+					changed |= SetScriptParameter(mesh, it->first, value);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Remove"))
+				{
+					it = fields.erase(it);
+					changed = true;
+				}
+				else
+					++it;
+				ImGui::PopID();
+			}
+			ImGui::InputText("Parameter", name.data(), name.size());
+			ImGui::BeginDisabled(!name.front() || fields.size() >= 32 || fields.contains(name.data()) || std::string_view(name.data()) == "speed");
+			if (ImGui::Button("Add float") && SetScriptParameter(mesh, name.data(), 1.f))
+			{
+				name.fill(0);
+				changed = true;
+			}
+			ImGui::EndDisabled();
+			return changed;
+		}
+	} // namespace
+
 	InspectorPanel::InspectorPanel(Ref<EditorContext> context)
 		: IEditorPanel("Inspector", true), m_Context(std::move(context))
 	{
@@ -166,12 +213,10 @@ namespace Mixture
             };
             slot("Mesh",AssetType::Mesh,meshRenderer.MeshID);
             slot("Material",AssetType::Material,meshRenderer.MaterialID);
-slot("Trigger clip",AssetType::AudioClip,meshRenderer.TriggerClip);
-slot("Player script",AssetType::Script,meshRenderer.ScriptID);
-if(meshRenderer.ScriptID.IsValid()){
-float speed=meshRenderer.ScriptParameters.contains("speed")?meshRenderer.ScriptParameters.at("speed"):1.f;
-if(ImGui::DragFloat("Speed",&speed,0.05f,0,100))meshRenderer.ScriptParameters["speed"]=speed;
-}
+            slot("Trigger clip", AssetType::AudioClip, meshRenderer.TriggerClip);
+            slot("Player script", AssetType::Script, meshRenderer.ScriptID);
+            if (meshRenderer.ScriptID.IsValid())
+                changed |= DrawScriptParameters(meshRenderer,m_ParameterName);
             ImGui::BeginDisabled(meshRenderer.MeshID.IsValid());
             char pathBuf[256];
             memset(pathBuf, 0, sizeof(pathBuf));

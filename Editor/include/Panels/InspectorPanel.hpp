@@ -10,6 +10,7 @@
 #include "Mixture/Scene/Entity.hpp"
 #include "Mixture/Scene/Components.hpp"
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -36,5 +37,6 @@ namespace Mixture
 
 	private:
 		Ref<EditorContext> m_Context;
+		std::array<char, 65> m_ParameterName{};
 	};
 } // namespace Mixture

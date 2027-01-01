@@ -1,5 +1,6 @@
 #include "Panels/ScriptEditorPanel.hpp"
 #include "EditorContext.hpp"
+#include "ScriptEditing.hpp"
 #include "Mixture/Assets/AssetFileResolver.hpp"
 #include "Mixture/Scripting/ScriptRuntime.hpp"
 #include <imgui.h>
@@ -109,7 +110,13 @@ namespace Mixture
 				ImGui::TextUnformatted(AssetRegistry::Get().GetPath(m_ID).string().c_str());
 				if (ImGui::InputTextMultiline("##script", m_Buffer.data(), m_Buffer.size(), ImVec2(-1, 300), ImGuiInputTextFlags_AllowTabInput))
 					m_Message.clear();
-				bool check = ImGui::Button("Check syntax");
+				if (!m_Buffer.front() && ImGui::Button("Insert C# player template"))
+				{
+					std::ranges::copy(PlayerTemplate, m_Buffer.begin());
+					m_Buffer[PlayerTemplate.size()] = 0;
+					m_Message.clear();
+				}
+				bool check = ImGui::Button("Compile without running");
 				ImGui::SameLine();
 				bool save = ImGui::Button("Save");
 				ImGui::SameLine();
@@ -125,7 +132,7 @@ namespace Mixture
 					}
 					else
 					{
-						m_Message = "Syntax valid";
+						m_Message = "C# compilation succeeded";
 						if (save)
 							Save();
 					}

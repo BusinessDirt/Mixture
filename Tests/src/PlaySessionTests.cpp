@@ -1,9 +1,28 @@
+#include "../../Editor/include/ScriptEditing.hpp"
 #include <fstream>
+#include <limits>
 #include "../../Editor/include/PlaySession.hpp"
 #include <gtest/gtest.h>
 
 namespace Mixture::Tests
 {
+	TEST(PlaySessionTests, InspectorReportsScriptEditsAndHonorsSceneLimits)
+	{
+		MeshRendererComponent mesh;
+		EXPECT_TRUE(SetScriptParameter(mesh, "speed", 2));
+		EXPECT_FALSE(SetScriptParameter(mesh, "speed", 2));
+		EXPECT_FALSE(SetScriptParameter(mesh, "", 2));
+		EXPECT_FALSE(SetScriptParameter(mesh, std::string(65, 'a'), 1));
+		EXPECT_FALSE(SetScriptParameter(mesh, "speed", std::numeric_limits<float>::infinity()));
+		EXPECT_EQ(mesh.ScriptParameters.at("speed"), 2);
+		for (int i = 0; i < 31; ++i)
+			ASSERT_TRUE(SetScriptParameter(mesh, std::to_string(i), 0));
+		EXPECT_FALSE(SetScriptParameter(mesh, "overflow", 1));
+		EXPECT_TRUE(SetScriptParameter(mesh, "speed", 3));
+		EXPECT_EQ(mesh.ScriptParameters.size(), 32);
+		EXPECT_TRUE(ScriptRuntime::Validate(PlayerTemplate));
+	}
+
 	TEST(PlaySessionTests, TwoRestarts)
 	{
 		auto author = Scene::Create();
@@ -63,8 +82,8 @@ namespace Mixture::Tests
 
 		assets.Init();
 		std::filesystem::create_directories(root / "Script");
-		const auto path = root / "Script/player.cs";
-		std::ofstream(path) << "public sealed class Player : Script { public override (float X,float Y,bool Click) Update(float dt,float x,float y,bool t,float s) => (x*s*dt,y*s*dt,t); }";
+		const auto path = root / "Script/Player.cs";
+		ASSERT_TRUE(std::filesystem::copy_file("Tests/Fixtures/Playable/Player.cs", path));
 		ASSERT_TRUE(AssetSerializer::WriteMetadata({104, AssetType::Script, path}));
 		assets.SetAssetRoot(root);
 		auto& registry = AssetRegistry::Get();
@@ -74,7 +93,9 @@ namespace Mixture::Tests
 		auto& mesh = player.AddComponent<MeshRendererComponent>();
 		mesh.TriggerClip = 103;
 		mesh.ScriptID = 104;
-		mesh.ScriptParameters = {{"speed", 2}, {"future", 17}};
+		ASSERT_TRUE(SetScriptParameter(mesh, "speed", 2));
+		ASSERT_TRUE(SetScriptParameter(mesh, "boost", 1.5f));
+		ASSERT_TRUE(SetScriptParameter(mesh, "future", 17));
 		SceneSerializer{}.Save(root / "world", CaptureScene(*scene));
 		auto saved = ReadSceneFile(root / "world");
 		ASSERT_TRUE(saved);
@@ -91,17 +112,17 @@ namespace Mixture::Tests
 		ASSERT_TRUE(session.Start(editor, true, true));
 		assets.WaitForIdle();
 		session.Tick(.25f, {1, 0, false});
-		EXPECT_EQ(position(), .5f);
+		EXPECT_EQ(position(), .75f);
 		std::ofstream(path) << "return syntax(";
 		ASSERT_TRUE(assets.ReloadAsset(104));
 		assets.WaitForIdle();
 		session.Tick(.25f, {1, 0, false});
-		EXPECT_EQ(position(), 1.f);
+		EXPECT_EQ(position(), 1.5f);
 		std::ofstream(path) << "public sealed class Player : Script { public override (float X,float Y,bool Click) Update(float dt,float x,float y,bool t,float s) => (2*x*s*dt,y*s*dt,t); }";
 		ASSERT_TRUE(assets.ReloadAsset(104));
 		assets.WaitForIdle();
 		session.Tick(.25f, {1, 0, false});
-		EXPECT_EQ(position(), 2.f);
+		EXPECT_EQ(position(), 2.5f);
 		session.Stop();
 		session.Stop();
 		EXPECT_EQ(position(), 0.f);
