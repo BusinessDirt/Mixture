@@ -96,6 +96,26 @@ namespace Mixture
 			return Active() && AssetManager::Get().PinResident(m_Clip).Asset != nullptr;
 		}
 
+		/** Publish only the latest revision. Offline tools may wait without simulating an extra tick. */
+		void RefreshScripts(bool wait = false)
+		{
+			if (m_Runtime)
+			{
+				const auto pin = AssetManager::Get().PinResident(m_Script);
+				if (pin.Asset && pin.Revision != m_Revision)
+				{
+					if (auto script = std::dynamic_pointer_cast<const ScriptAsset>(pin.Asset))
+					{
+						auto loaded = m_Runtime->PollReload(m_Actor, pin.Revision, script->Source, wait);
+						if (!loaded || *loaded)
+							m_Revision = pin.Revision;
+						if (!loaded)
+							OPAL_ERROR("Script", "{}", loaded.error());
+					}
+				}
+			}
+		}
+
 		bool Tick(float dt, const ActionState& input)
 		{
 			if (!Active())
@@ -104,20 +124,7 @@ namespace Mixture
 			if (!entity.IsValid())
 				return false;
 			bool click = input.TriggerPressed;
-			if (m_Runtime)
-			{
-				const auto pin = AssetManager::Get().PinResident(m_Script);
-				if (pin.Asset && pin.Revision != m_Revision)
-				{
-					m_Revision = pin.Revision;
-					if (auto script = std::dynamic_pointer_cast<const ScriptAsset>(pin.Asset))
-					{
-						auto loaded = m_Runtime->Reload(m_Actor, script->Source);
-						if (!loaded)
-							OPAL_ERROR("Script", "{}", loaded.error());
-					}
-				}
-			}
+			RefreshScripts();
 			if (m_Runtime && m_Runtime->Active(m_Actor))
 			{
 				auto* player = entity.TryGetComponent<MeshRendererComponent>();
