@@ -30,11 +30,18 @@ float4 pixelMain() : SV_Target { return tint.color; }
 		EXPECT_NE(vs.Bytecode, ps.Bytecode);
 		ASSERT_EQ(ps.Reflection.UniformBuffers.size(), 1u);
 		EXPECT_EQ(ps.Reflection.UniformBuffers.front().Binding, 2u);
+		EXPECT_EQ(ps.Reflection.UniformBuffers.front().Size, 16u);
+		EXPECT_EQ(ps.Reflection.UniformBuffers.front().Name, "tint");
 		EXPECT_FALSE(ShaderCompiler::CompileDxilStage(MeshShader, RHI::ShaderStage::Compute).Succeeded());
 	}
 } // namespace Mixture::Tests
 #if defined(_WIN32)
 #include "Platform/D3D12/Bootstrap.hpp"
+#include "Mixture/Assets/GltfImporter.hpp"
+#include <fstream>
+#include <iterator>
+#include <vector>
+#include <span>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -72,10 +79,28 @@ namespace Mixture::Tests
 		constexpr std::array<uint8_t, 4> pixel{0, 255, 0, 255};
 		ASSERT_TRUE(context.PresentClear(green));
 		EXPECT_EQ(context.ReadPixel(), pixel);
+		std::ifstream file("Tests/Fixtures/Playable/triangle.glb", std::ios::binary);
+		std::vector<char> bytes(std::istreambuf_iterator<char>{file}, {});
+		auto mesh = ImportGlb(std::as_bytes(std::span(bytes)), {71, AssetType::Mesh, "triangle.glb"});
+		ASSERT_TRUE(mesh);
+		auto vs = ShaderCompiler::CompileDxilStage(MeshShader, RHI::ShaderStage::Vertex);
+		auto ps = ShaderCompiler::CompileDxilStage(MeshShader, RHI::ShaderStage::Fragment);
+		ASSERT_TRUE(vs.Succeeded() && ps.Succeeded()) << vs.Diagnostics << ps.Diagnostics;
+		context.SetMesh(**mesh, vs, ps);
+		constexpr std::array<float, 4> red{1, 0, 0, 1};
+		constexpr std::array<uint8_t, 4> redPixel{255, 0, 0, 255};
+		ASSERT_TRUE(context.PresentMesh(red));
+		EXPECT_EQ(context.ReadPixel(), redPixel);
+		ASSERT_TRUE(context.PresentMesh(green));
+		context.SetMesh(**mesh, vs, ps);
+		EXPECT_THROW(context.SetMesh(**mesh, vs, ShaderCompileResult{}), std::invalid_argument);
+		ASSERT_TRUE(context.PresentMesh(red));
+		EXPECT_EQ(context.ReadPixel(), redPixel);
 		const auto previous = context.LastFence();
 		ShowWindow(window.Handle, SW_MINIMIZE);
 		context.Resize(0, 0);
 		EXPECT_FALSE(context.PresentClear(green));
+		EXPECT_FALSE(context.PresentMesh(red));
 		EXPECT_EQ(context.LastFence(), previous);
 		ShowWindow(window.Handle, SW_RESTORE);
 		ASSERT_TRUE(SetWindowPos(window.Handle, nullptr, 0, 0, 640, 360, SWP_NOMOVE | SWP_NOZORDER));
@@ -84,6 +109,8 @@ namespace Mixture::Tests
 			ASSERT_TRUE(context.PresentClear(green));
 		EXPECT_GT(context.LastFence(), previous);
 		EXPECT_EQ(context.ReadPixel(), pixel);
+		ASSERT_TRUE(context.PresentMesh(red));
+		EXPECT_EQ(context.ReadPixel(), redPixel);
 		EXPECT_EQ(context.DebugErrors(), 0u);
 	}
 } // namespace Mixture::Tests

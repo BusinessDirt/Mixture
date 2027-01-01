@@ -285,3 +285,7 @@ The extra activation call precedes the second layout transition.
 `VulkanGraphicsTests.PlacedImagesRetireAsOneRegion` checks pinning and slot
 isolation. The Metal `MetalFrameTests.Unsupported` case requires distinct
 images and identical green pixels with either setting.
+
+### Windows indexed draw diagnostic
+
+Install Graphics Tools and use an interactive Windows desktop. Set `MIXTURE_D3D12_TEST=warp` or `hardware` and run the Release Tests executable from the repository root with `--gtest_filter=D3D12GraphicsTests.*`. BootstrapResize checks the imported GLB center pixel, pipeline replacement with a frame in flight, invalid replacement, minimize and resize, and debug errors. Record the adapter and XML separately for each mode. Unset the variable after the check.
