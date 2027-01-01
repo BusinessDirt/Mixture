@@ -235,3 +235,9 @@ codex/playable-d3d12-indexed. Windows fixture failed compilation before SetMesh 
 ### Metal directional shadows
 
 codex/playable-metal-shadows. DirectionalShadowFallbackAndMotion failed before the prototype existed. The Metal mask now caches a triangle acceleration structure, rebuilds a translated instance structure and falls back to indexed rasterization when disabled or unsupported. A separate opt-in prototype keeps general editor capabilities unchanged. Three validation trials and pixel comparison results are in Tests/GRAPHICS.md. Repeated Premake xcode4 and compdb generation, clang-format and clang-tidy on changed files, 324 native passes with zero skips, 52 Python passes and Release Editor built. No other device claimed.
+
+### Vulkan visibility reference
+
+codex/playable-portable-shadows. PortableShadowTests.VulkanComputeMatchesMovingMask failed before DirectionalShadow existed. Vulkan compute now tests directional rays against up to 64 triangles using ordinary storage buffers. Transfer, compute and readback declare graph resources explicitly. Compared 1280×720 masks with Metal raster output at offsets 0, 0.65 and 0 using MoltenVK on M2. Zero differing pixels and no validation errors. This synchronous reference uses no Vulkan hardware ray query extensions and is outside the editor frame loop. Additional devices pending.
+
+Regenerated Xcode and compile commands. Repeated formatting and tidy, fixed the return initializer diagnostic, cross-compiled both Windows objects, reran macOS Release XML 325 passed, zero failures or skips, 52 Python passed, Editor built.
