@@ -1,0 +1,61 @@
+{
+  "commit": "848dabf89eaf50ba8289e67dc92b813e7374783e",
+  "os": "macOS-26.5-arm64-arm-64bit",
+  "driver_os_build": "25F71",
+  "sdk": "26.0",
+  "gpu": "Apple M2",
+  "backend": "Metal",
+  "configuration": "Release",
+  "samples": 1,
+  "resolution": [
+    1280,
+    720
+  ],
+  "color": "RGBA8 UNORM linear UV visualization",
+  "depth": "D32 float, triangle 0.25, receiver 0.75",
+  "camera": "fixed clip-space projection",
+  "warmup_per_trial": 120,
+  "frames_per_trial": 600,
+  "timing": "offscreen submit and wait idle per frame, no presentation",
+  "trials": [
+    {
+      "peak_device_allocated_bytes": 8732672,
+      "wall_ms": {
+        "p50": 0.335271,
+        "p95": 0.426083,
+        "p99": 0.450458
+      },
+      "gpu_ms": {
+        "p50": 0.09710415,
+        "p95": 0.105,
+        "p99": 0.11025
+      }
+    },
+    {
+      "peak_device_allocated_bytes": 8732672,
+      "wall_ms": {
+        "p50": 0.4473335,
+        "p95": 0.541667,
+        "p99": 0.785959
+      },
+      "gpu_ms": {
+        "p50": 0.102542,
+        "p95": 0.110375,
+        "p99": 0.326875
+      }
+    },
+    {
+      "peak_device_allocated_bytes": 8732672,
+      "wall_ms": {
+        "p50": 0.498771,
+        "p95": 0.58725,
+        "p99": 0.735
+      },
+      "gpu_ms": {
+        "p50": 0.102604,
+        "p95": 0.111125,
+        "p99": 0.234
+      }
+    }
+  ]
+}

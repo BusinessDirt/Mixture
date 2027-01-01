@@ -1,4 +1,7 @@
 #include "mxpch.hpp"
+#if defined(OPAL_PLATFORM_DARWIN)
+#include "Platform/Metal/Device.hpp"
+#endif
 #include "Platform/Vulkan/Device.hpp"
 #include "Mixture/Render/RHI/DeviceCapabilities.hpp"
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
@@ -29,6 +32,18 @@ namespace Mixture::RHI
 			vmaCalculateStatistics(vk->GetAllocator(), &stats);
 			result.AllocatedBytes = stats.total.statistics.allocationBytes;
 		}
+#if defined(OPAL_PLATFORM_DARWIN)
+		if (const auto* metal = dynamic_cast<const Metal::Device*>(&device))
+		{
+			if (auto* handle = metal->GetHandle())
+			{
+				result.Adapter = handle->name()->utf8String();
+				result.MaxBufferBytes = handle->maxBufferLength();
+				result.AllocatedBytes = handle->currentAllocatedSize();
+				result.FrameTimestamps = true;
+			}
+		}
+#endif
 		return result;
 	}
 } // namespace Mixture::RHI
