@@ -3,6 +3,11 @@
 #include <optional>
 #include <string>
 
+// Windows GDI maps DeviceCapabilities to an ANSI or Unicode function.
+// Keep the public return type identical regardless of header order.
+#pragma push_macro("DeviceCapabilities")
+#undef DeviceCapabilities
+
 namespace Mixture::RHI
 {
 	class IGraphicsDevice;
@@ -23,3 +28,5 @@ namespace Mixture::RHI
 	 * Samples describe RGBA8 UNORM and D32 float. Use ChooseSamples for other formats. */
 	auto GetCapabilities(const IGraphicsDevice& device) -> DeviceCapabilities;
 } // namespace Mixture::RHI
+
+#pragma pop_macro("DeviceCapabilities")

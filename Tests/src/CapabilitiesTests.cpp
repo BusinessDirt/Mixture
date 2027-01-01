@@ -1,4 +1,16 @@
+// Model a translation unit where Windows GDI was included before the RHI.
+// The header must preserve both the engine type name and the caller's macro.
+#define DeviceCapabilities DeviceCapabilitiesW
 #include "Mixture/Render/RHI/DeviceCapabilities.hpp"
+#ifndef DeviceCapabilities
+#error "RHI header removed the caller's DeviceCapabilities macro"
+#endif
+#undef DeviceCapabilities
+#include <type_traits>
+#include <utility>
+
+static_assert(std::is_same_v<decltype(Mixture::RHI::GetCapabilities(std::declval<const Mixture::RHI::IGraphicsDevice&>())), Mixture::RHI::DeviceCapabilities>);
+
 #include "Mixture/Render/RHI/IGraphicsDevice.hpp"
 #include <gtest/gtest.h>
 #include <array>
