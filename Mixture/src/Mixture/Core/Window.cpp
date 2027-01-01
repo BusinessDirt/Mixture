@@ -38,6 +38,10 @@ namespace Mixture
 
 		{
 			OPAL_INFO("Core/Window", "Initializing GLFW");
+#if defined(OPAL_PLATFORM_DARWIN)
+			// Preserve the selected project directory when launched from an app bundle.
+			glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
+#endif
 			const int success = glfwInit();
 			if (success != GLFW_TRUE)
 				throw std::runtime_error("Could not initialize GLFW");

@@ -1,4 +1,5 @@
 #include "UILayer.hpp"
+#include "SceneCommands.hpp"
 #include "Mixture/Render/ImGui/Context.hpp"
 #include "Panels/ViewportPanel.hpp"
 #include "Panels/SceneHierarchyPanel.hpp"
@@ -280,6 +281,24 @@ namespace Mixture
 		{
 			if (ImGui::BeginMenu("File"))
 			{
+				const bool save = ImGui::MenuItem("Save Main.mxscene");
+				const bool open = ImGui::MenuItem("Open Main.mxscene");
+				if (save || open)
+					m_Context->Defer([save](EditorContext& editor)
+									 {
+                        try
+                        {
+                            const auto root=IAssetFileResolver::DefaultRoot();
+                            if (save)
+                                SaveProjectScene(editor,root);
+                            else
+                                OpenProjectScene(editor,root);
+                            OPAL_INFO("Scene","{} Main.mxscene",save?"Saved":"Opened");
+                        }
+                        catch (const std::exception& error)
+                        {
+                            OPAL_ERROR("Scene","{}",error.what());
+                        } });
 				if (ImGui::MenuItem("Exit"))
 				{
 					Application::Get().Close();

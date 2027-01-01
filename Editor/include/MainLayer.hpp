@@ -39,6 +39,13 @@ namespace Mixture
 			return m_DrewScene;
 		}
 
+		/** Install a validated scene at the owner-thread boundary. */
+		void SetScene(Ref<Scene> scene)
+		{
+			m_View = {};
+			m_Scene = std::move(scene);
+		}
+
 		void OnAttach() override;
 		void OnDetach() override;
 
