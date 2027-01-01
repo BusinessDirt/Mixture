@@ -109,3 +109,7 @@ codex/playable-capabilities. R1 portable fallback. A free query keeps the existi
 ## vulkan-probe
 
 codex/playable-vulkan-probe. Vulkan reports physical limits, selected families, driver version and VMA allocation bytes. Apple M2 via MoltenVK driver 10400. Material draw probe passed. Both Release builds, 315 native, 52 Python, format and tidy passed including both fixture translation units. No timestamp or ray flags inferred from extensions.
+
+## metal-probe
+
+codex/playable-metal-probe. R1 Metal. Corrected a preprocessor guard and the expected V axis using the GLB apex V=1. XML explicitly includes MetalReferenceTests.PlayableUVAndDepth. Release builds, 316 native cases, 52 Python, format and tidy passed. Ran python3 Scripts/python/MetalReference.py bin/Release-macosx-AARCH64/Tests/Tests test-results/metal-848dabf. See Tests/Benchmarks/PlayableMetal for 1280×720 single-sample fixed projection PNG and 3×600 measured frames after 120 warmup each. Device allocations are snapshots, not process RAM. UV shader with depth-tested receiver, no raster shadow or ray path. Metal texture and binding maxima left unavailable.
