@@ -1,6 +1,4 @@
-#if defined(_MSC_VER)
 #include "mxpch.hpp"
-#endif
 #include "Platform/D3D12/Bootstrap.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
