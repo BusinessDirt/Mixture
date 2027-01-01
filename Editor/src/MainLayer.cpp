@@ -179,7 +179,9 @@ namespace Mixture
 		if (m_Renderer && m_Renderer->DrewScene() && (!m_SmokeTest || m_SmokeSeconds >= 2.0f))
 			m_DrewScene = true;
 		if (m_SmokeTest && m_Renderer && m_Renderer->DrewScene() && int((m_SmokeSeconds + dt) * 4) != int(m_SmokeSeconds * 4))
+		{
 			OPAL_INFO("Client", "Smoke scene draw");
+		}
 		if (m_SmokeTest && !m_SmokeTestFinished && (m_SmokeSeconds += dt) >= 4.0f)
 		{
 			m_SmokeTestFinished = true;
@@ -215,6 +217,10 @@ namespace Mixture
 		const auto& target = graph.GetTextureDesc(output);
 		if (!target.Width || !target.Height)
 			return;
+		if (m_SmokeTest && m_Renderer && m_Renderer->DrewScene() && m_SmokeSeconds >= 2.f)
+			for (const auto& draw : m_View.Draws)
+				if (draw.IndexCount == 3 && draw.AuthoredFields)
+					OPAL_INFO("Client", "Playable indexed material");
 		auto view = std::move(m_View);
 		if (m_Workload.Parallel)
 			graph.SetParallelRecording(true);
