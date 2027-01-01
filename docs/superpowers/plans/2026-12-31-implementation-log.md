@@ -57,3 +57,7 @@ The assignment and preview batch passed 293 native tests. The subsequent paired-
 codex/playable-scenes. Bounded little-endian Scene 1 snapshots, checked hierarchy and components, UUID references and same-directory replacement. File commands swap the scene after reconstruction. The first fixture run exposed GLFW changing the macOS project directory. Keep the launch directory and retain the existing bundled asset fallback.
 
 Release Tests and Editor built. 296 native XML tests without skips, 50 Python, normal and recovery smoke, clang-format and clang-tidy passed. Ran python3 Scripts/python/SmokePlayable.py --editor bin/Release-macosx-AARCH64/Editor/Editor.app/Contents/MacOS/Editor --scenario reopen with Metal validation. A new process retained the scene bytes, parent, transform and IDs after both file pairs moved, and extracted indexed geometry with authored fields while rendering. This does not verify final pixel color or physical input. Only Main.mxscene has UI commands. Windows and Linux still pending.
+
+## controllers
+
+codex/playable-controllers. Actions.hpp absent at baseline. Poll mapped GLFW devices each frame to avoid owning the global joystick callback. Left stick or WASD moves and south or Space triggers. Tested radial clamp, finite bounds, disconnect, capture and edge retention across ticks. Release builds, 299 native XML cases, 50 Python, reopen, format and clang-tidy passed. Physical device, focus and unplug still pending. Playback consumes actions in the play slice.

@@ -6,6 +6,7 @@
  */
 
 #include "Mixture.hpp"
+#include "Mixture/Input/Actions.hpp"
 #include "Mixture/Assets/ResidencyManager.hpp"
 #include "BenchmarkOptions.hpp"
 #include "Mixture/Scene/Scene.hpp"
@@ -51,6 +52,7 @@ namespace Mixture
 
 		void OnEvent(Event& event) override;
 
+		void OnFrameBoundary() override;
 		void OnFixedUpdate(float dt, const TickInput&) override;
 		void OnUpdate(float dt) override;
 		void OnRender(RenderGraph& graph) override;
@@ -62,6 +64,7 @@ namespace Mixture
 		}
 
 	private:
+		Actions m_Actions;
 		BenchmarkWorkload m_Workload;
 		bool m_SmokeTest = false;
 		bool m_SmokeTestFinished = false;
