@@ -1,5 +1,6 @@
 #include "Panels/ShaderEditorPanel.hpp"
 #include "UILayer.hpp"
+#include "Panels/ScriptEditorPanel.hpp"
 #include "SceneCommands.hpp"
 #include "Mixture/Render/ImGui/Context.hpp"
 #include "Panels/ViewportPanel.hpp"
@@ -28,6 +29,7 @@ namespace Mixture
 			RegisterPanel<ContentBrowserPanel>(IAssetFileResolver::DefaultRoot(), m_Context);
 			RegisterPanel<ConsolePanel>();
 			RegisterPanel<ShaderEditorPanel>();
+			RegisterPanel<ScriptEditorPanel>();
 			RegisterPanel<StatsPanel>(Application::Get().GetRenderStats());
 		}
 
@@ -312,6 +314,7 @@ namespace Mixture
 			if (ImGui::BeginMenu("File"))
 			{
 				ImGui::BeginDisabled(m_Play.Active() || m_TogglePlay);
+				ImGui::MenuItem("Trust project scripts for next Play", nullptr, &m_Trusted);
 				const bool save = ImGui::MenuItem("Save Main.mxscene");
 				const bool open = ImGui::MenuItem("Open Main.mxscene");
 				ImGui::EndDisabled();

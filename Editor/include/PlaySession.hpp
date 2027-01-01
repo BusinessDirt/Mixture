@@ -1,5 +1,7 @@
 #pragma once
 #include "EditorContext.hpp"
+#include "Mixture/Scripting/ScriptAsset.hpp"
+#include "Mixture/Scripting/ScriptRuntime.hpp"
 #include "Mixture/Scene/SceneDocument.hpp"
 #include "Mixture/Audio/Mixer.hpp"
 #include "Mixture/Assets/AssetManager.hpp"
@@ -23,7 +25,7 @@ namespace Mixture
 			return m_Context != nullptr;
 		}
 
-		bool Start(EditorContext& context, bool offline = false)
+		bool Start(EditorContext& context, bool offline = false, bool trusted = false)
 		{
 			if (Active() || !context.GetScene())
 				return false;
@@ -61,6 +63,18 @@ namespace Mixture
 				context = std::move(simulation);
 				m_Context = &context;
 				m_Actor = actor;
+				const auto& player = (*world)->GetEntityByUUID(actor).GetComponent<MeshRendererComponent>();
+				if (player.ScriptID.IsValid())
+				{
+					if (trusted && AssetRegistry::Get().Matches(player.ScriptID, AssetType::Script))
+					{
+						m_Script = player.ScriptID;
+						m_Runtime.emplace(*world, true);
+						m_ScriptTicket.emplace(AssetManager::Get().RequestAsset(m_Script, 100));
+					}
+					else
+						OPAL_WARN("Play", "Script disabled. Verify the source and grant trust for this play session.");
+				}
 				m_Clip = clip;
 				m_Ticket.emplace(std::move(ticket));
 				m_Mixer.emplace();
@@ -89,11 +103,41 @@ namespace Mixture
 			auto entity = m_Context->GetScene()->GetEntityByUUID(m_Actor);
 			if (!entity.IsValid())
 				return false;
-			auto& pose = entity.GetComponent<TransformComponent>();
-			pose.Position.x += input.MoveX * dt;
-			pose.Position.y += input.MoveY * dt;
+			bool click = input.TriggerPressed;
+			if (m_Runtime)
+			{
+				const auto pin = AssetManager::Get().PinResident(m_Script);
+				if (pin.Asset && pin.Revision != m_Revision)
+				{
+					m_Revision = pin.Revision;
+					if (auto script = std::dynamic_pointer_cast<const ScriptAsset>(pin.Asset))
+					{
+						auto loaded = m_Runtime->Reload(m_Actor, script->Source);
+						if (!loaded)
+							OPAL_ERROR("Script", "{}", loaded.error());
+					}
+				}
+			}
+			if (m_Runtime && m_Runtime->Active(m_Actor))
+			{
+				auto* player = entity.TryGetComponent<MeshRendererComponent>();
+				const float speed = player && player->ScriptParameters.contains("speed") ? player->ScriptParameters.at("speed") : 1.f;
+				const auto result = m_Runtime->Update(m_Actor, dt, input, speed);
+				if (!result)
+				{
+					OPAL_ERROR("Script", "{}", result.error());
+					return false;
+				}
+				click = *result;
+			}
+			else
+			{
+				auto& pose = entity.GetComponent<TransformComponent>();
+				pose.Position.x += input.MoveX * dt;
+				pose.Position.y += input.MoveY * dt;
+			}
 			bool triggered = false;
-			if (input.TriggerPressed)
+			if (click)
 			{
 				auto clip = std::dynamic_pointer_cast<const AudioClip>(AssetManager::Get().PinResident(m_Clip).Asset);
 				triggered = static_cast<bool>(m_Mixer->Play(std::move(clip), 1, false));
@@ -115,6 +159,10 @@ namespace Mixture
 		{
 			if (!Active())
 				return;
+			m_Runtime.reset();
+			m_ScriptTicket.reset();
+			m_Script = 0;
+			m_Revision = 0;
 			m_Device.Stop();
 			m_Mixer.reset();
 
@@ -128,7 +176,10 @@ namespace Mixture
 		EditorContext* m_Context = nullptr;
 		std::optional<EditorContext> m_Original;
 		UUID m_Actor = 0, m_Clip = 0;
-		std::optional<ResidencyManager::Ticket> m_Ticket;
+		std::optional<ResidencyManager::Ticket> m_Ticket, m_ScriptTicket;
+		std::optional<ScriptRuntime> m_Runtime;
+		UUID m_Script = 0;
+		uint64_t m_Revision = 0;
 		std::optional<Mixer> m_Mixer;
 		AudioDevice m_Device;
 		bool m_Online = false;

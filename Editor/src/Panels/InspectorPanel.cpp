@@ -167,6 +167,11 @@ namespace Mixture
             slot("Mesh",AssetType::Mesh,meshRenderer.MeshID);
             slot("Material",AssetType::Material,meshRenderer.MaterialID);
 slot("Trigger clip",AssetType::AudioClip,meshRenderer.TriggerClip);
+slot("Player script",AssetType::Script,meshRenderer.ScriptID);
+if(meshRenderer.ScriptID.IsValid()){
+float speed=meshRenderer.ScriptParameters.contains("speed")?meshRenderer.ScriptParameters.at("speed"):1.f;
+if(ImGui::DragFloat("Speed",&speed,0.05f,0,100))meshRenderer.ScriptParameters["speed"]=speed;
+}
             ImGui::BeginDisabled(meshRenderer.MeshID.IsValid());
             char pathBuf[256];
             memset(pathBuf, 0, sizeof(pathBuf));
