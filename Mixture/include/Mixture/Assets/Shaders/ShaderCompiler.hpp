@@ -48,5 +48,7 @@ namespace Mixture
 
 		/** @brief Compiles source into bytecode for the requested graphics API. */
 		static ShaderCompileResult CompileDetailed(const std::string& source, RHI::GraphicsAPI graphicsAPI);
+		/** Compile exactly one matching DXIL entry point for a pipeline. Returns diagnostics for absent or ambiguous stages. */
+		static ShaderCompileResult CompileDxilStage(const std::string& source, RHI::ShaderStage stage);
 	};
 } // namespace Mixture

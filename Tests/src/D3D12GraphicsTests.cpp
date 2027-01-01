@@ -1,4 +1,38 @@
+#include "Mixture/Assets/Shaders/ShaderCompiler.hpp"
+#include "Mixture/Assets/Shaders/SlangShaderReflector.hpp"
 #include <gtest/gtest.h>
+
+namespace Mixture::Tests
+{
+	namespace
+	{
+		const std::string MeshShader = R"slang(
+struct Tint { float4 color; };
+ConstantBuffer<Tint> tint : register(b2, space0);
+[shader("vertex")]
+float4 vertexMain(float3 position : POSITION) : SV_Position
+{
+    return float4(position.xy, 0.5, 1.0);
+}
+[shader("fragment")]
+float4 pixelMain() : SV_Target { return tint.color; }
+)slang";
+	}
+
+	TEST(D3D12GraphicsTests, ReflectsIndexedDrawStages)
+	{
+		if (!ShaderCompiler::IsAvailable())
+			GTEST_SKIP() << "Slang unavailable";
+		auto vs = ShaderCompiler::CompileDxilStage(MeshShader, RHI::ShaderStage::Vertex);
+		auto ps = ShaderCompiler::CompileDxilStage(MeshShader, RHI::ShaderStage::Fragment);
+		ASSERT_TRUE(vs.Succeeded()) << vs.Diagnostics;
+		ASSERT_TRUE(ps.Succeeded()) << ps.Diagnostics;
+		EXPECT_NE(vs.Bytecode, ps.Bytecode);
+		ASSERT_EQ(ps.Reflection.UniformBuffers.size(), 1u);
+		EXPECT_EQ(ps.Reflection.UniformBuffers.front().Binding, 2u);
+		EXPECT_FALSE(ShaderCompiler::CompileDxilStage(MeshShader, RHI::ShaderStage::Compute).Succeeded());
+	}
+} // namespace Mixture::Tests
 #if defined(_WIN32)
 #include "Platform/D3D12/Bootstrap.hpp"
 #ifndef NOMINMAX
