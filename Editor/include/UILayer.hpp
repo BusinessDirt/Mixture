@@ -44,6 +44,8 @@ namespace Mixture
 		{
 			auto previous = m_Context->GetScene();
 			m_Context->ApplyEdits();
+			if (previous != m_Context->GetScene())
+				m_Trusted = false;
 			if (std::exchange(m_TogglePlay, false))
 			{
 				if (m_Play.Active())
@@ -57,7 +59,7 @@ namespace Mixture
 						m_TogglePlay = m_Sessions < 3;
 					}
 				}
-				else if (!m_Play.Start(*m_Context, m_PlayTest) && m_PlayTest)
+				else if (!m_Play.Start(*m_Context, m_PlayTest, std::exchange(m_Trusted, false)) && m_PlayTest)
 					throw std::runtime_error("Play clone failed");
 			}
 			if (previous != m_Context->GetScene() && m_SceneChanged)
@@ -142,6 +144,7 @@ namespace Mixture
 		Ref<EditorContext> m_Context;
 		PlaySession m_Play;
 		std::function<ActionState()> m_ReadActions;
+		bool m_Trusted = false;
 		bool m_TogglePlay = false, m_PlayTest = false;
 		int m_Sessions = 0, m_TestTicks = 0, m_Triggers = 0;
 		Actions m_Injected;

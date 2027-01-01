@@ -168,10 +168,10 @@ namespace Mixture
 
 			void Document(SceneDocument& document)
 			{
-				uint32_t magic = 0x4353584d, version = 2;
+				uint32_t magic = 0x4353584d, version = 3;
 				Number(magic);
 				Number(version);
-				if (magic != 0x4353584d || (version != 1 && version != 2))
+				if (magic != 0x4353584d || (version < 1 || version > 3))
 					throw std::invalid_argument("Unknown scene format");
 				Text(document.Name);
 				if (document.Records.size() > MaxRecords)
@@ -187,6 +187,38 @@ namespace Mixture
 					Record(record);
 					if (version >= 2)
 						Identity(record.TriggerClip);
+					if (version >= 3)
+					{
+						Identity(record.ScriptID);
+						if (record.ScriptParameters.size() > 32)
+							throw std::invalid_argument("Too many script parameters");
+						auto total = static_cast<uint32_t>(record.ScriptParameters.size());
+						Number(total);
+						if (total > 32)
+							throw std::invalid_argument("Too many script parameters");
+						if (m_Output)
+						{
+							for (const auto& entry : record.ScriptParameters)
+							{
+								auto key = entry.first;
+								auto value = entry.second;
+								if (key.empty() || key.size() > 64)
+									throw std::invalid_argument("Invalid script parameter");
+								Text(key);
+								Scalar(value);
+							}
+						}
+						else
+							for (uint32_t i = 0; i < total; ++i)
+							{
+								std::string key;
+								float value = 0;
+								Text(key);
+								Scalar(value);
+								if (key.empty() || key.size() > 64 || !record.ScriptParameters.emplace(key, value).second)
+									throw std::invalid_argument("Invalid script parameter");
+							}
+					}
 				}
 				if (!m_Input.empty())
 					throw std::invalid_argument("Trailing scene data");
@@ -250,6 +282,8 @@ namespace Mixture
 				}
 				r.MaterialID = mesh->MaterialID;
 				r.TriggerClip = mesh->TriggerClip;
+				r.ScriptID = mesh->ScriptID;
+				r.ScriptParameters = mesh->ScriptParameters;
 				if (mesh->MaterialAsset)
 					r.Surface = static_cast<const Material&>(*mesh->MaterialAsset).GetData();
 			}
@@ -281,6 +315,8 @@ namespace Mixture
 					mesh.MeshID = r.Mesh;
 					mesh.MaterialID = r.MaterialID;
 					mesh.TriggerClip = r.TriggerClip;
+					mesh.ScriptID = r.ScriptID;
+					mesh.ScriptParameters = r.ScriptParameters;
 					mesh.Enabled = r.Enabled;
 					mesh.MaterialAsset->GetData() = r.Surface;
 					for (const auto& [id, type] : {std::pair{r.Mesh, AssetType::Mesh}, std::pair{r.MaterialID, AssetType::Material}})

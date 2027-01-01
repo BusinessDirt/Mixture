@@ -97,3 +97,7 @@ codex/playable-shaders. Preview coalesces a 250 ms burst and keeps last good ref
 ## scripts
 
 codex/playable-scripts. Lua 5.4.8 core plus lauxlib pinned by verified archive digest. Upstream whitespace preserved. See scripting-runtime.md for decision. Wren reviewed at API level only. No script libraries opened. Denied by default. Generation checks, protected callbacks, instruction and memory caps, candidate reload. Broken instance isolation, infinite loop, stale entity, failed reload and denied execution passed. 313 validated native XML cases, 52 Python, Release Editor, reopen and first-party formatting and tidy passed. No Windows/Linux runtime verification.
+
+## script-editor
+
+codex/playable-script-editor. Script is ID 7. Scene 3 reads versions 1 and 2, stores per-player script UUID and up to 32 named float properties, preserving unrecognized names. Drop registered scripts for inspection. Syntax checking does not execute. File menu grants execution only for next Play. Reopened scene test covers denied and trusted sessions, broken reload, repair, duplicate stop, unknown parameter and unchanged authoring scene. Release builds, 314 native cases, 52 Python, reopen, format and clang-tidy passed. Manual text editor and watcher interaction pending. Only float properties supported.

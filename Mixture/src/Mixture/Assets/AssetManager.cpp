@@ -1,4 +1,5 @@
 #include "mxpch.hpp"
+#include "Mixture/Scripting/ScriptAsset.hpp"
 #include "Mixture/Assets/ChunkIndex.hpp"
 #include <cmath>
 #include "Mixture/Audio/AudioClip.hpp"
@@ -35,6 +36,7 @@ namespace Mixture
 
 		m_Serializers[AssetType::Shader] = CreateScope<ShaderSerializer>();
 		m_Serializers[AssetType::Texture] = CreateScope<TextureSerializer>();
+		m_Serializers[AssetType::Script] = CreateScope<ScriptSerializer>();
 		m_Serializers[AssetType::AudioClip] = CreateScope<AudioSerializer>();
 		m_Serializers[AssetType::Scene] = CreateScope<SceneSerializer>();
 		m_Serializers[AssetType::Mesh] = CreateScope<RuntimeAssetSerializer>();
@@ -541,7 +543,7 @@ namespace Mixture
 
 		{
 			std::scoped_lock lock(m_CacheMutex);
-			if (fileSize > m_CompressedLimit || (type == AssetType::AudioClip && fileSize > ClipLimit) || (type == AssetType::Scene && fileSize > SceneFileLimit) ||
+			if (fileSize > m_CompressedLimit || (type == AssetType::Script && fileSize > ScriptLimit) || (type == AssetType::AudioClip && fileSize > ClipLimit) || (type == AssetType::Scene && fileSize > SceneFileLimit) ||
 				(type == AssetType::Material && fileSize > 4096) ||
 				(type == AssetType::Mesh && fileSize > ((path.extension() == ".glb" || path.extension() == ".mxch") ? GlbInputLimit : 4096)))
 			{
@@ -613,6 +615,11 @@ namespace Mixture
 			}
 			else
 				payload = data.size();
+			break;
+		case AssetType::Script:
+			if (data.size() > ScriptLimit)
+				return false;
+			payload = data.size();
 			break;
 		case AssetType::AudioClip:
 			if (data.size() > ClipLimit)
