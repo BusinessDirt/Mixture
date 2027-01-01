@@ -35,6 +35,12 @@ PY
 
 For the Shader Editor, open Default.slang or drop a registered shader. A failed preview must leave the previous rendering intact. The Script Editor accepts registered C# (`.cs`) files under `Assets/Script`. The script sidecar type is 7. Define a Player class derived from Script. Trusted code runs with your user permissions. Inspection and syntax checking do not execute the source. Only for a project you trust, select **File → Trust project scripts for next Play**. A scene change clears this grant. The Inspector binds **Player script** and numeric speed. See the [runtime contract](../docs/superpowers/specs/scripting-runtime.md).
 
+### C# player check
+
+The scratch project includes `Script/Player.cs` with GUID 104. Drop it on **Player script** and set **Speed** to 2. Enter `boost` under **Parameter**, click **Add float** and set its value to 1.5. Save and reopen. Check both values, inspect the source and choose **Compile without running**. An empty registered source also offers **Insert C# player template**.
+
+For trusted code only, grant one Play session. At full horizontal input the fixture should move three units per second. An invalid edit should show compiler diagnostics and preserve the running player. Stop should restore the authoring transform. Remove `boost`, save and reopen, and verify the next trusted session uses two units per second.
+
 ## Native rendering evidence
 
 See [graphics validation](GRAPHICS.md), [graph replay](Benchmarks/playable-handoffs.md), the [single-sample Metal reference](Benchmarks/PlayableMetal/reference.png) and its [timing manifest](Benchmarks/PlayableMetal/manifest.json). Recreate the image in a new directory with the Release build.

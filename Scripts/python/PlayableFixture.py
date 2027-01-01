@@ -67,6 +67,7 @@ def stage_assets(root: Path, *, include_mesh: bool = True) -> None:
         click.writeframes(b"".join(struct.pack("<h", (240 - i) * (40 if i < 12 else -4))
                                    for i in range(240)))
     write("AudioClip/click.wav", buffer.getvalue(), 103, 6)
+    write("Script/Player.cs", TRIANGLE.with_name("Player.cs").read_bytes(), 104, 7)
     if include_mesh:
         write("Mesh/triangle.glb", TRIANGLE.read_bytes(), 71, 2)
     write("Material/surface", b"Material 2 Shader 101 Texture albedo 102 Parameters 3 "
